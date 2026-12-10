@@ -1,0 +1,130 @@
+// Which purr builds the game: the one the plugin's options name, then the one PURR_COMMAND names, then this
+// package's own (the one its purr.json names, fetched once a machine and version into the folder the Unity package
+// and the Godot addon keep theirs in: notes/three/purr-fetch.md), then, only where the package names none (a
+// checkout's), the `purr` on PATH.
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { fetchPurr } from "./fetch.js";
+/** Where the archives are, in place of the release's `source` (a mirror, a test's server). */
+const SOURCE_VARIABLE = "PURR_RELEASES";
+/** The folder fetched purrs are kept in, in place of the user's own. */
+const FOLDER_VARIABLE = "PURR_TOOLCHAINS";
+const NAME_ANOTHER = "name another purr with purr({ purr }) in vite.config or PURR_COMMAND";
+let release = null;
+/** Each folder's fetch while it goes on: a build that asks meanwhile waits for the same one. */
+const fetching = new Map();
+/**
+ * Which release file and version the package's own purr is read from: its own purr.json and package.json's version
+ * unless a test names others (`file` null goes back to the package's own).
+ */
+export function useRelease(file, version, retryMs = 1000) {
+    release = file === null ? null : { file: resolve(file), version: version ?? packageVersion(), retryMs };
+}
+/** The purr to run, or a refusal that says how to get one. Waits for the package's own while it's fetched. */
+export async function findPurr(named, root) {
+    const given = named ?? process.env.PURR_COMMAND;
+    if (given) {
+        const path = isAbsolute(given) ? given : resolve(root, given);
+        if (!existsSync(path)) {
+            throw new Error(`purr: ${named ? "purr({ purr })" : "PURR_COMMAND"} names ${path}, which isn't there: ` +
+                "name the purr program of a purr installation (its bin/purr)");
+        }
+        return path;
+    }
+    const job = ownPurr(root);
+    if (job) {
+        if (!existsSync(job.command)) {
+            let going = fetching.get(job.folder);
+            if (!going) {
+                going = fetchPurr(job).finally(() => fetching.delete(job.folder));
+                fetching.set(job.folder, going);
+            }
+            await going;
+        }
+        return job.command;
+    }
+    for (const folder of (process.env.PATH ?? "").split(delimiter)) {
+        for (const name of process.platform === "win32" ? ["purr.exe", "purr.cmd"] : ["purr"]) {
+            if (folder && existsSync(join(folder, name)))
+                return join(folder, name);
+        }
+    }
+    throw new Error("purr: no purr was found to build the game: install it (https://purrnet.dev), or name it with " +
+        "purr({ purr: \"<its bin/purr>\" }) in vite.config or the environment variable PURR_COMMAND");
+}
+/** The package's own purr, from its purr.json: null where it names none (a checkout's); a refusal where it can't be had. */
+function ownPurr(root) {
+    const { file, version, retryMs } = release ?? {
+        file: fileURLToPath(new URL("../purr.json", import.meta.url)), version: packageVersion(), retryMs: 1000,
+    };
+    if (!existsSync(file))
+        return null;
+    let read;
+    try {
+        read = JSON.parse(readFileSync(file, "utf8"));
+        if (!read || typeof read !== "object" || (read.archives !== undefined && !Array.isArray(read.archives)))
+            throw 0;
+    }
+    catch {
+        throw new Error(`purr: @purrnet/vite's purr.json (${file}), which names the purr it is built with, can't be ` +
+            `read: install @purrnet/vite again, or ${NAME_ANOTHER}`);
+    }
+    const archives = (read.archives ?? []);
+    if (archives.length === 0)
+        return null;
+    const host = hostName();
+    const of = (name) => archives.find(a => a && typeof a === "object" && a.host === name);
+    // An x64 purr runs on Windows on Arm
+    const archive = of(host) ?? (host === "windows-arm64" ? of("windows-x64") : undefined);
+    if (!archive) {
+        throw new Error(`purr: purr ${version} wasn't released for this system (${host}), so the game isn't built: ` +
+            "build purr from its repository and name it with purr({ purr }) in vite.config, or in the environment " +
+            "variable PURR_COMMAND");
+    }
+    const sha256 = String(archive.sha256 ?? "").trim().toLowerCase();
+    const name = String(archive.name ?? "");
+    const bytes = Number(archive.bytes ?? 0);
+    if (!/^[0-9a-f]{64}$/.test(sha256) || !(Number.isSafeInteger(bytes) && bytes > 0) || !name || /[\\/]/.test(name)) {
+        throw new Error(`purr: @purrnet/vite's purr.json (${file}) names an archive for ${host} with no size, no ` +
+            `SHA-256 or no plain file name: install @purrnet/vite again, or ${NAME_ANOTHER}`);
+    }
+    const source = process.env[SOURCE_VARIABLE] || String(read.source ?? "");
+    const url = source.includes("{name}")
+        ? source.replaceAll("{version}", version).replaceAll("{name}", name)
+        : `${source.replace(/\/+$/, "")}/v${version}/${name}`;
+    const folder = join(resolve(process.env[FOLDER_VARIABLE] || join(localData(), "PurrNet", "Simulation", "purr")), `${version}-${sha256.slice(0, 12)}`);
+    // What is half fetched is a project's own: two projects fetching one version write two files, and the first to
+    // finish makes the folder
+    const mark = createHash("sha256").update(resolve(root)).digest("hex").slice(0, 8);
+    const executable = process.platform === "win32" ? "purr.exe" : "purr";
+    return {
+        version, url, folder, bytes, sha256, executable, retryMs,
+        command: join(folder, "bin", executable),
+        part: `${folder}.${mark}.part`,
+        unpacking: `${folder}.${mark}.unpacking`,
+        otherwise: "It is tried again by the next build (the dev server's start, a save, vite build). To do without " +
+            `it: download ${url}, unpack it as the folder ${folder}, or ${NAME_ANOTHER}`,
+    };
+}
+function packageVersion() {
+    const read = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
+    return String(read.version);
+}
+function hostName() {
+    const cpu = process.arch === "arm64" ? "arm64" : "x64";
+    const system = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
+    return `${system}-${cpu}`;
+}
+// The user's local application data, as .NET's LocalApplicationData names it, so the Unity package's purr, the Godot
+// addon's and this package's are one folder
+function localData() {
+    if (process.platform === "win32")
+        return process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    if (process.platform !== "darwin" && process.env.XDG_DATA_HOME)
+        return process.env.XDG_DATA_HOME;
+    return join(homedir(), ".local", "share");
+}
+//# sourceMappingURL=toolchain.js.map

@@ -1,0 +1,95 @@
+// The simulated classes of a TypeScript program, as the lowering reads them (notes/three/typescript.md): each class
+// that extends Simulated or Input, its fields, statics and methods, and what each method is.
+import ts from "@typescript/typescript6";
+export const FLOAT = { k: "float" };
+export const INT = { k: "int" };
+export const BOOL = { k: "bool" };
+export const VEC2 = { k: "vec2" };
+export const VEC3 = { k: "vec3" };
+export const QUAT = { k: "quat" };
+export const PLAYER = { k: "player" };
+export const VOID = { k: "void" };
+export const TEXT = { k: "text" };
+/** The type as Purr writes it. */
+export function purrType(type) {
+    switch (type.k) {
+        case "float": return "float";
+        case "int": return "int";
+        case "bool": return "bool";
+        case "vec2": return "float2";
+        case "vec3": return "float3";
+        case "quat": return "quaternion";
+        case "player": return "PlayerID";
+        case "void": return "void";
+        case "text": return "string";
+        case "list": return `List<${purrType(type.of)}>`;
+        case "entity": return type.of ? `Entity<${type.of.name}>` : "Entity";
+        case "devices": return "Devices";
+        case "input": return type.of.name;
+        case "event": return type.name;
+    }
+}
+/** The type as TypeScript's author would say it, in a message. */
+export function spoken(type) {
+    switch (type.k) {
+        case "float": return "a number";
+        case "int": return "an i32";
+        case "bool": return "a boolean";
+        case "vec2": return "a Vec2";
+        case "vec3": return "a Vec3";
+        case "quat": return "a Quat";
+        case "player": return "a PlayerID";
+        case "void": return "nothing";
+        case "text": return "a string";
+        case "list": return `a list of ${spoken(type.of).replace(/^an? /, "")}s`;
+        case "entity": return type.of ? `a ${type.of.name}` : "an entity";
+        case "devices": return "the devices";
+        case "input": return `a ${type.of.name}`;
+        case "event": return type.of ? `a ${type.name}` : `an Events.${type.name}`;
+    }
+}
+export function sameType(a, b) {
+    if (a.k !== b.k)
+        return false;
+    if (a.k === "entity" && b.k === "entity")
+        return a.of === b.of;
+    if (a.k === "input" && b.k === "input")
+        return a.of === b.of;
+    if (a.k === "event" && b.k === "event")
+        return a.name === b.name;
+    if (a.k === "list" && b.k === "list")
+        return sameType(a.of, b.of);
+    return true;
+}
+export function problemAt(code, node, message) {
+    const file = node.getSourceFile();
+    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+    return { code, file: file.fileName, line: line + 1, column: character + 1, message };
+}
+/** The JSDoc of a node, as plain lines. */
+export function docOf(node) {
+    const docs = node.jsDoc;
+    if (!docs?.length)
+        return "";
+    return docs.map(d => (typeof d.comment === "string" ? d.comment : ts.getTextOfJSDocComment(d.comment) ?? "")).join("\n").trim();
+}
+/** Purr's words a TypeScript name may be: a name that is one gets a _ in Purr. */
+export const KEYWORDS = new Set([
+    "var", "mut", "foreach", "in", "system", "component", "singleton", "event", "command", "input", "struct", "enum",
+    "query", "with", "without", "default", "this", "scene", "settings", "string", "float", "int", "bool", "double",
+    "long", "byte", "out", "ref", "switch", "case", "break", "continue", "return", "if", "else", "while", "for",
+    "parallel", "indexed", "by", "offset", "true", "false", "null", "new", "async", "await", "void", "Entity", "World",
+    "Time", "Math", "Spawn", "Owner", "Transform", "PlayerID", "Devices", "quaternion", "float2", "float3", "float4",
+    "int2", "int3", "int4", "is", "as", "using", "namespace", "extern", "const", "static", "local", "view", "prefab",
+    "data", "function", "match", "Random", "Debug", "Main", "Input", "Events", "Rect", "Color", "List", "Map", "Set",
+    "Grid", "Text", "char", "uint", "short", "ushort", "sbyte", "ulong", "object", "private", "public", "readonly",
+]);
+/** A name of the TypeScript in Purr: a Purr keyword gets a _. */
+export function purrWord(name) {
+    return KEYWORDS.has(name) ? `${name}_` : name;
+}
+/** A local's or a parameter's name in Purr: a Purr keyword or a class's name gets a _. */
+export function purrLocal(name, classes) {
+    return KEYWORDS.has(name) || classes.some(c => c.name === name) ? `${name}_` : name;
+}
+//# sourceMappingURL=model.js.map

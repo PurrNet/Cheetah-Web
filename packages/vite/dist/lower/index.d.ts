@@ -1,0 +1,83 @@
+import { type Problem } from "./model.js";
+import { type Origin } from "./out.js";
+export type { Origin } from "./out.js";
+export type { Problem } from "./model.js";
+/** The game's settings (Purr's `settings`): the title always, the rest where the project says them. */
+export interface Settings {
+    readonly title: string;
+    /** Ticks a second (60 when left out). */
+    readonly tickRate?: number;
+    /** Players a match takes (16 when left out). */
+    readonly maxPlayers?: number;
+}
+/** What the page's bundle keeps of a simulated class, and what it's bound to in the game's module. */
+export interface Binding {
+    readonly name: string;
+    readonly kind: "simulated" | "input" | "event";
+    /** Where the class ends in its file: the binding's call goes after the file. */
+    readonly end: number;
+    /** The parts of the file the bundle leaves out (the match's fields, simulated methods, the marks), as spaces. */
+    readonly blank: readonly {
+        readonly start: number;
+        readonly end: number;
+    }[];
+    /** Each field of the match's, TypeScript's name to Purr's (a Purr keyword gets a _), and so on below. */
+    readonly fields: Readonly<Record<string, string>>;
+    readonly staticFields: Readonly<Record<string, string>>;
+    readonly commands: readonly {
+        readonly name: string;
+        readonly purr: string;
+        readonly values: Readonly<Record<string, string>>;
+    }[];
+    readonly views: readonly string[];
+    /** Its `@on(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
+    readonly heard: readonly {
+        readonly event: string;
+        readonly method: string;
+        readonly isStatic: boolean;
+        readonly verified: boolean;
+    }[];
+    /** Its `View(() => ...)`s: each the simulated method it's written in, its lambda, and what the lambda reads. */
+    readonly shown: readonly {
+        readonly event: string;
+        readonly method: string;
+        readonly isStatic: boolean;
+        readonly verified: boolean;
+        /** The simulated method's place, and the lambda's in it. */
+        readonly in: {
+            readonly start: number;
+            readonly end: number;
+        };
+        readonly arrow: {
+            readonly start: number;
+            readonly end: number;
+        };
+        readonly reads: readonly {
+            readonly start: number;
+            readonly end: number;
+            readonly text: string;
+        }[];
+    }[];
+}
+export interface Lowered {
+    /** The game, as Purr. */
+    readonly purr: string;
+    /** Where each of its lines came from: `origins[line - 1]`. */
+    readonly origins: readonly (Origin | null)[];
+    readonly problems: readonly Problem[];
+    /** Each file's simulated classes, by the file's path as TypeScript has it. */
+    readonly files: ReadonlyMap<string, readonly Binding[]>;
+    /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */
+    readonly texts: ReadonlyMap<string, string>;
+    /** The program had no simulated class. */
+    readonly empty: boolean;
+}
+/** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
+export declare class Frontend {
+    private program;
+    private readonly root;
+    /** `root`: the project's folder, where its tsconfig.json is. */
+    constructor(root: string);
+    lower(settings: Settings): Lowered;
+}
+//# sourceMappingURL=index.d.ts.map

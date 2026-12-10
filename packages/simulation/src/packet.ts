@@ -1,0 +1,368 @@
+// The frame's view packet (engine/include/purr/embed_game.h says its bytes): the entities, then a section a type,
+// read where the program wrote it, in its memory, until the next frame. Its values are blended between ticks already.
+
+import type { Entity } from "./types.js";
+
+const MAGIC = 0x56444954; // "TIDV"
+const VERSION = 6;
+const HEADER = 48;
+const ROW = 32;
+const SECTION_HEADER = 24;
+const NONE = 0xffffffff;
+const LOCAL = 4; // An entity row's flag: this machine's own
+const MINE = 1; // ...its Owner is this machine's player
+
+export const SectionKind = {
+    Component: 1,
+    Singleton: 2,
+    ComponentLocal: 3,
+    SingletonLocal: 4,
+    Strings: 5,
+    Events: 6,
+} as const;
+export type SectionKind = (typeof SectionKind)[keyof typeof SectionKind];
+
+/** One of the match's entities, as the packets show it: the same object for as long as it lives. */
+export class PacketEntity implements Entity {
+    /** Its row in this frame's packet. */
+    row = 0;
+    mine = false;
+    alive = true;
+    /** The frame it was last in. */
+    seen = 0;
+    /** When it was born, as the packet says it (0 for unknown): another number at the same identity is another entity. */
+    born = 0;
+    /** Its parent this frame, or null for a root. */
+    parent: PacketEntity | null = null;
+
+    constructor(
+        readonly key: string,
+        readonly local: boolean,
+        /** Its identity's words: birth low and high, lineage low and high, as the program says them. */
+        readonly words: readonly [number, number, number, number],
+    ) {}
+}
+
+/** An entity's key in `byKey`, from its identity's words. */
+function keyOf(local: boolean, b0: number, b1: number, l0: number, l1: number): string {
+    return `${local ? "l" : "m"}${b0.toString(16)}.${b1.toString(16)}.${l0.toString(16)}.${l1.toString(16)}`;
+}
+
+/** A section's place in the packet: its rows (entity row numbers) and values. */
+export interface Section {
+    readonly kind: SectionKind;
+    readonly type: number;
+    readonly count: number;
+    readonly stride: number;
+    /** Where its row numbers are (Component, ComponentLocal): `count` u32s. */
+    readonly rows: number;
+    /** Where its values are: `count` values `stride` bytes apart. */
+    readonly values: number;
+    /** Which of its values each entity row has (-1: none), worked out when first asked. */
+    indexOfRow: Int32Array | null;
+}
+
+/** An event the packet holds (EVENTS): heard on this machine since the last packet, in the order it was heard. */
+export interface HeardEvent {
+    /** The schema's type. */
+    readonly type: number;
+    /** Heard as predicted (false: once the server confirmed its tick). */
+    readonly predicted: boolean;
+    readonly verified: boolean;
+    readonly tick: number;
+    /** The entity it was sent to: its identity's words (all zero for the world). */
+    readonly target: readonly [number, number, number, number];
+    /** Where its value is (a byte offset of `view`), and its bytes. */
+    readonly value: number;
+    readonly size: number;
+}
+
+const EVENT_HEADER = 40;
+
+/** What a packet's header says. */
+export interface PacketHeader {
+    readonly gameHash: bigint;
+    readonly inMatch: boolean;
+    readonly tick: number;
+    readonly alpha: number;
+}
+
+/**
+ * The frame's packet, read in place. `parse` is called once a frame with where the program put it; the entities keep
+ * their objects from frame to frame.
+ */
+export class FramePacket {
+    frame = 0;
+    view: DataView | null = null;
+    header: PacketHeader | null = null;
+    /** This frame's entities, in row order. */
+    entities: PacketEntity[] = [];
+    /** This frame's sections by their schema type, a component's own and its local fields' apart. */
+    readonly sections = new Map<number, Section>();
+    readonly localSections = new Map<number, Section>();
+    /** Where this frame's STRINGS are (a byte offset of `view`): its entry count, then entries, then bytes; -1 for none. */
+    strings = -1;
+    /** The events this machine heard since the last packet, in order. */
+    readonly heard: HeardEvent[] = [];
+    /** Every live entity by its identity. */
+    private readonly byKey = new Map<string, PacketEntity>();
+    /** The last frame's identities in row order (5 words a row), so a row that's the same entity needs no lookup. */
+    private lastIds = new Uint32Array(0);
+    private ids = new Uint32Array(0);
+    /** The entities the last parse found gone. */
+    gone: PacketEntity[] = [];
+    /** The entities the last parse found that no packet before had. */
+    readonly fresh: PacketEntity[] = [];
+
+    /** Reads the packet at `at` (`size` bytes) of `buffer`. False, saying why in `problem`, for one that isn't one. */
+    parse(buffer: ArrayBufferLike, at: number, size: number): string | null {
+        this.frame++;
+        this.gone.length = 0;
+        this.fresh.length = 0;
+        this.sections.clear();
+        this.localSections.clear();
+        this.strings = -1;
+        this.heard.length = 0;
+        this.unseen.clear();
+        if (!at || size < HEADER) {
+            this.view = null;
+            this.header = null;
+            this.retire();
+            return null; // No packet yet (before the first frame): nothing to show
+        }
+        const view = new DataView(buffer, at, size);
+        if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== VERSION) {
+            return `the program's view packet is version ${view.getUint32(4, true)} where this package reads ${VERSION}: ` +
+                "the program and @purrnet/simulation are of two releases; build the game again with the purr this package came with";
+        }
+        this.view = view;
+        this.header = {
+            gameHash: view.getBigUint64(8, true),
+            inMatch: (view.getUint32(20, true) & 2) !== 0,
+            tick: view.getUint32(24, true),
+            alpha: view.getFloat32(32, true),
+        };
+        const count = view.getUint32(36, true);
+        const sectionCount = view.getUint32(40, true);
+        this.readEntities(view, count);
+        this.readSections(view, HEADER + count * ROW, sectionCount, size);
+        return null;
+    }
+
+    /**
+     * Re-reads the same frame's packet after `purr_page_view_again`: entities stay in the same rows, so `fresh`,
+     * `gone`, `unseen` and `frame` stay intact while sections, strings and event offsets refresh from the rewritten
+     * buffer. Falls back to a full `parse` if the entity count or game layout changed.
+     */
+    reread(buffer: ArrayBufferLike, at: number, size: number): string | null {
+        if (!at || size < HEADER || !this.view) return this.parse(buffer, at, size);
+        const view = new DataView(buffer, at, size);
+        if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== VERSION) {
+            return `the program's view packet is version ${view.getUint32(4, true)} where this package reads ${VERSION}: ` +
+                "the program and @purrnet/simulation are of two releases; build the game again with the purr this package came with";
+        }
+        const count = view.getUint32(36, true);
+        const sectionCount = view.getUint32(40, true);
+        const gameHash = view.getBigUint64(8, true);
+        if (count !== this.entities.length || (this.header && this.header.gameHash !== gameHash)) {
+            return this.parse(buffer, at, size);
+        }
+        this.view = view;
+        this.header = {
+            gameHash,
+            inMatch: (view.getUint32(20, true) & 2) !== 0,
+            tick: view.getUint32(24, true),
+            alpha: view.getFloat32(32, true),
+        };
+        this.sections.clear();
+        this.localSections.clear();
+        this.strings = -1;
+        this.heard.length = 0;
+        this.readSections(view, HEADER + count * ROW, sectionCount, size);
+        return null;
+    }
+
+    private readSections(view: DataView, start: number, sectionCount: number, size: number): void {
+        // The sections, each from an 8-byte boundary
+        let place = start;
+        for (let s = 0; s < sectionCount && place + SECTION_HEADER <= size; s++) {
+            place = (place + 7) & ~7;
+            const kind = view.getUint32(place, true) as SectionKind;
+            const type = view.getUint32(place + 4, true);
+            const n = view.getUint32(place + 8, true);
+            const stride = view.getUint32(place + 12, true);
+            const bytes = view.getUint32(place + 16, true);
+            const body = place + SECTION_HEADER;
+            if (kind === SectionKind.Component || kind === SectionKind.ComponentLocal) {
+                const values = (body + n * 4 + 7) & ~7;
+                const section: Section = { kind, type, count: n, stride, rows: body, values, indexOfRow: null };
+                (kind === SectionKind.Component ? this.sections : this.localSections).set(type, section);
+            } else if (kind === SectionKind.Singleton || kind === SectionKind.SingletonLocal) {
+                const section: Section = { kind, type, count: 1, stride, rows: 0, values: body, indexOfRow: null };
+                (kind === SectionKind.Singleton ? this.sections : this.localSections).set(type, section);
+            } else if (kind === SectionKind.Strings) {
+                this.strings = place; // Its count is the section's
+            } else if (kind === SectionKind.Events) {
+                this.readHeard(view, body, n, bytes);
+            }
+            place = body + bytes;
+        }
+    }
+
+    /** EVENTS' records, each a 40-byte header and its value; a record that isn't whole ends them. */
+    private readHeard(view: DataView, body: number, count: number, bytes: number): void {
+        let at = 0;
+        for (let i = 0; i < count && at + EVENT_HEADER <= bytes; i++) {
+            const record = view.getUint32(body + at, true);
+            if (record < EVENT_HEADER || (record & 7) !== 0 || at + record > bytes) return;
+            const p = body + at;
+            const flags = view.getUint32(p + 8, true);
+            this.heard.push({
+                type: view.getUint32(p + 4, true),
+                predicted: (flags & 1) !== 0,
+                verified: (flags & 2) !== 0,
+                tick: view.getUint32(p + 12, true),
+                target: [view.getUint32(p + 16, true), view.getUint32(p + 20, true), view.getUint32(p + 24, true),
+                         view.getUint32(p + 28, true)],
+                value: p + EVENT_HEADER,
+                size: record - EVENT_HEADER,
+            });
+            at += record;
+        }
+    }
+
+    private readEntities(view: DataView, count: number): void {
+        if (this.ids.length < count * 5) this.ids = new Uint32Array(Math.max(count * 5, this.ids.length * 2));
+        const ids = this.ids;
+        const last = this.lastIds;
+        const entities = this.entities;
+        entities.length = count;
+        const frame = this.frame;
+        for (let row = 0; row < count; row++) {
+            const at = HEADER + row * ROW;
+            const b0 = view.getUint32(at, true), b1 = view.getUint32(at + 4, true);
+            const l0 = view.getUint32(at + 8, true), l1 = view.getUint32(at + 12, true);
+            const flags = view.getUint32(at + 16, true);
+            const local = (flags & LOCAL) !== 0 ? 1 : 0;
+            const w = row * 5;
+            ids[w] = b0; ids[w + 1] = b1; ids[w + 2] = l0; ids[w + 3] = l1; ids[w + 4] = local;
+            let entity: PacketEntity | undefined;
+            // The same entity in the same row as last frame, the common case: no lookup
+            if (w + 4 < last.length && last[w] === b0 && last[w + 1] === b1 && last[w + 2] === l0 && last[w + 3] === l1
+                && last[w + 4] === local) {
+                entity = this.previous[row];
+            }
+            if (!entity) {
+                const key = keyOf(local === 1, b0, b1, l0, l1);
+                entity = this.byKey.get(key);
+                if (!entity) {
+                    entity = new PacketEntity(key, local === 1, [b0, b1, l0, l1]);
+                    this.byKey.set(key, entity);
+                    this.fresh.push(entity);
+                }
+            }
+            const born = view.getUint32(at + 28, true);
+            if (entity.born && born && entity.born !== born) { // Another entity at the identity of one destroyed
+                entity.alive = false;
+                this.gone.push(entity);
+                entity = new PacketEntity(entity.key, local === 1, entity.words);
+                this.byKey.set(entity.key, entity);
+                this.fresh.push(entity);
+            }
+            entity.born = born || entity.born;
+            entity.row = row;
+            entity.mine = (flags & MINE) !== 0;
+            entity.seen = frame;
+            entities[row] = entity;
+        }
+        // Parents, now each row has its entity
+        for (let row = 0; row < count; row++) {
+            const parent = view.getUint32(HEADER + row * ROW + 24, true);
+            entities[row]!.parent = parent !== NONE && parent < count ? entities[parent]! : null;
+        }
+        this.lastIds = ids.slice(0, count * 5);
+        this.previous = entities.slice();
+        this.retire();
+    }
+
+    private previous: PacketEntity[] = [];
+
+    /** Those no longer in the packet: gone, said in `gone` until the next parse. */
+    private retire(): void {
+        const frame = this.frame;
+        const gone = this.gone;
+        for (const [key, entity] of this.byKey) {
+            if (entity.seen !== frame) {
+                entity.alive = false;
+                gone.push(entity);
+                this.byKey.delete(key);
+            }
+        }
+    }
+
+    /** The match's entity of this identity, when it's in this frame's packet; null for none (all zeros) or one gone. */
+    entityOf(b0: number, b1: number, l0: number, l1: number): PacketEntity | null {
+        if (!b0 && !b1 && !l0 && !l1) return null;
+        return this.byKey.get(keyOf(false, b0, b1, l0, l1)) ?? null;
+    }
+
+    /**
+     * The match's entity an event of this frame names: in the packet, gone in this frame, or (made and gone between two
+     * frames) one the page never saw, gone already. null for none (all zeros).
+     */
+    heardEntity(b0: number, b1: number, l0: number, l1: number): PacketEntity | null {
+        if (!b0 && !b1 && !l0 && !l1) return null;
+        const key = keyOf(false, b0, b1, l0, l1);
+        let entity = this.byKey.get(key) ?? this.gone.find(e => e.key === key) ?? this.unseen.get(key);
+        if (!entity) {
+            entity = new PacketEntity(key, false, [b0, b1, l0, l1]);
+            entity.alive = false;
+            this.unseen.set(key, entity);
+        }
+        return entity;
+    }
+
+    /** The entities this frame's events named that no packet had: one object each, for this frame. */
+    private readonly unseen = new Map<string, PacketEntity>();
+
+    /** STRINGS' entry `handle` (its place + 1, as a field holds it): where its bytes are and how many; null for none. */
+    entry(handle: number): { at: number; length: number } | null {
+        const view = this.view;
+        if (!handle || !view || this.strings < 0) return null;
+        const count = view.getUint32(this.strings + 8, true);
+        if (handle > count) return null;
+        const entries = this.strings + SECTION_HEADER;
+        const offset = view.getUint32(entries + (handle - 1) * 8, true);
+        const length = view.getUint32(entries + (handle - 1) * 8 + 4, true);
+        return { at: entries + count * 8 + offset, length };
+    }
+
+    /** Where `entity`'s value of `type` is in this frame's packet (a byte offset of `view`), or -1 if it has none. */
+    valueOf(type: number, entity: PacketEntity, local = false): number {
+        const section = (local ? this.localSections : this.sections).get(type);
+        if (!section || !this.view || entity.seen !== this.frame) return -1;
+        if (!section.indexOfRow) {
+            const index = new Int32Array(this.entities.length).fill(-1);
+            for (let i = 0; i < section.count; i++) {
+                const row = this.view.getUint32(section.rows + i * 4, true);
+                if (row < index.length) index[row] = i;
+            }
+            section.indexOfRow = index;
+        }
+        const i = section.indexOfRow[entity.row] ?? -1;
+        return i < 0 ? -1 : section.values + i * section.stride;
+    }
+
+    /** The entities that have `type` this frame, in the packet's order. */
+    entitiesWith(type: number, into: PacketEntity[]): PacketEntity[] {
+        into.length = 0;
+        const section = this.sections.get(type);
+        if (!section || !this.view) return into;
+        for (let i = 0; i < section.count; i++) {
+            const row = this.view.getUint32(section.rows + i * 4, true);
+            const entity = this.entities[row];
+            if (entity) into.push(entity);
+        }
+        return into;
+    }
+}

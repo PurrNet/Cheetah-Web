@@ -1,0 +1,408 @@
+// @purrnet/vite: a PurrNet Framework game in a Vite project, written in TypeScript (notes/three/typescript.md). The
+// project's simulated classes (those that extend Simulated or Input) are lowered to Purr and built by purr web into a
+// folder the page imports (`import { game } from "./game/game.js"`): as the dev server starts, again each time the
+// TypeScript changes, and before `vite build` bundles the page. In the page's bundle each simulated class keeps what's
+// the page's (its views, its @local fields) and is bound to the game's module, so the page reads its entities.
+// Errors are Vite's overlay's and the terminal's, at the TypeScript's file and line; a build that worked says nothing.
+//
+//   // vite.config.ts
+//   import purr from "@purrnet/vite";
+//   export default { plugins: [purr()] };
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import MagicString from "magic-string";
+import { Frontend } from "./lower/index.js";
+import { said } from "./output.js";
+import { findPurr } from "./toolchain.js";
+const MODES = ["debug", "release", "distribution"];
+const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers"];
+// The dev server's page hears its game's program fail (@purrnet/simulation's `purr:failure` event, PWB0005) and says
+// so to the server, which puts it in the terminal and the overlay, as a build's error is
+const FAILURES = "/@purrnet/vite/failures.js";
+const FAILURES_CLIENT = `addEventListener("purr:failure", event => {
+    const error = event.detail;
+    import.meta.hot?.send("purr:failure", { message: String(error?.message ?? error), at: error?.at ?? null });
+});
+`;
+/** A file's path as TypeScript and Vite name it: forward slashes, no query; the drive's letter in one case. */
+function pathKey(path) {
+    const plain = path.split("?")[0].replace(/\\/g, "/");
+    return process.platform === "win32" ? plain.toLowerCase() : plain;
+}
+export default function purr(options = {}) {
+    check(options);
+    let config;
+    let out = "";
+    /** Where the Purr the TypeScript was lowered to is written, for purr web: node_modules/.purr/game. */
+    let generated = "";
+    let frontend;
+    let logger;
+    let server = null;
+    /** The last build's error for the overlay, sent again to a page that connects (a reload) while it stands. */
+    let failure = null;
+    let building = null;
+    let again = false;
+    let timer = null;
+    /** The last lowering: the bundle binds each file's classes by it, and purr's lines are said by its origins. */
+    let lowered = null;
+    let bindings = new Map();
+    let texts = new Map();
+    /** The Purr purr web last built without an error: the same Purr isn't built again. */
+    let builtPurr = null;
+    async function build() {
+        if (building) {
+            again = true; // A change while it builds: built once more when it's done
+            return building;
+        }
+        building = (async () => {
+            let ok = false;
+            do {
+                again = false;
+                ok = await buildOnce();
+            } while (again);
+            return ok;
+        })();
+        try {
+            return await building;
+        }
+        finally {
+            building = null;
+        }
+    }
+    async function buildOnce() {
+        lowered = frontend.lower(settings());
+        bindings = new Map([...lowered.files].map(([file, list]) => [pathKey(file), list]));
+        texts = new Map([...lowered.texts].map(([file, text]) => [pathKey(file), text]));
+        if (lowered.problems.length) {
+            return fail(lowered.problems.map(p => ({
+                kind: "error",
+                text: `${shown(p.file, config.root)}:${p.line}:${p.column}: error ${p.code}: ${p.message}`,
+                file: p.file, line: p.line, column: p.column,
+            })));
+        }
+        if (lowered.empty) {
+            return fail([{ kind: "error", text: "the project has no simulated class: the game is the classes that " +
+                        "extend Simulated (export class Player extends Simulated { ... }), imported from @purrnet/simulation, " +
+                        "in the files tsconfig.json includes" }]);
+        }
+        const purrFile = join(generated, "game.purr");
+        if (!existsSync(purrFile) || readFileSync(purrFile, "utf8") !== lowered.purr) {
+            mkdirSync(generated, { recursive: true });
+            writeFileSync(purrFile, lowered.purr);
+        }
+        // node_modules is ignored where a project is made by npm create purr, and this is so where it isn't
+        const ignore = join(generated, ".gitignore");
+        if (!existsSync(ignore))
+            writeFileSync(ignore, "# Written by @purrnet/vite: the game the TypeScript was lowered to\n*\n");
+        if (builtPurr === lowered.purr && existsSync(join(out, "game.js"))) {
+            clearFailure();
+            return true;
+        }
+        const mode = options.mode ?? (config.command === "build" ? "distribution" : "debug");
+        let command;
+        try {
+            command = await findPurr(options.purr, config.root); // Waits for the package's own while it's fetched
+        }
+        catch (e) {
+            // No purr, or the package's own wasn't fetched: said as a build's error, and the next build asks again
+            return fail([{ kind: "error", text: e instanceof Error ? e.message : String(e) }]);
+        }
+        const args = ["web", generated, "-o", out];
+        if (mode !== "debug")
+            args.push(`--${mode}`);
+        const result = await run(command, args, config.root);
+        const messages = said(result.output, config.root).map(m => inTypeScript(m, purrFile));
+        if (result.code !== 0 && !messages.some(m => m.kind === "error")) {
+            // It failed without an error of its own (a crash, a compiler that isn't there): everything it said
+            const lines = result.output.trim();
+            messages.push({ kind: "error", text: `purr web ended with ${result.code}` +
+                    (lines ? `, having said:\n${lines}` : " and said nothing") });
+        }
+        if (result.code !== 0)
+            return fail(messages);
+        for (const m of messages)
+            logger.warn(prefixed(m.text), { timestamp: true });
+        builtPurr = lowered.purr;
+        ignoreOutput();
+        clearFailure();
+        return true;
+    }
+    function settings() {
+        let title = options.title;
+        if (title === undefined) {
+            try {
+                title = String(JSON.parse(readFileSync(join(config.root, "package.json"), "utf8")).name ?? "");
+            }
+            catch {
+                title = "";
+            }
+        }
+        return {
+            title: title || "game",
+            ...(options.tickRate !== undefined ? { tickRate: options.tickRate } : {}),
+            ...(options.maxPlayers !== undefined ? { maxPlayers: options.maxPlayers } : {}),
+        };
+    }
+    /** A message of purr's at a line of the Purr the TypeScript became: said at the TypeScript's line. */
+    function inTypeScript(message, purrFile) {
+        if (!message.file || !message.line || pathKey(message.file) !== pathKey(purrFile))
+            return message;
+        const origin = lowered?.origins[message.line - 1];
+        if (!origin)
+            return message;
+        const [first, ...rest] = message.text.split("\n");
+        const words = first.replace(/^((?:[A-Za-z]:)?[^:\n]+):(\d+):(\d+): /, "");
+        const purrLine = lowered.purr.split("\n")[message.line - 1]?.trim();
+        const text = `${shown(origin.file, config.root)}:${origin.line}:${origin.column}: ${words}` +
+            (purrLine ? `\n    in the Purr it became (${shown(purrFile, config.root)}:${message.line}): ${purrLine}` : "") +
+            (rest.some(l => /^\s*= (note|help)/.test(l)) ? `\n${rest.filter(l => /^\s*= (note|help)/.test(l)).join("\n")}` : "");
+        return { kind: message.kind, text, file: origin.file, line: origin.line, column: origin.column };
+    }
+    function fail(messages) {
+        for (const m of messages)
+            (m.kind === "error" ? logger.error : logger.warn)(prefixed(m.text), { timestamp: true });
+        failure = messages.find(m => m.kind === "error") ?? messages[0] ?? null;
+        if (failure)
+            showError(failure);
+        return false;
+    }
+    function clearFailure() {
+        // A page whose overlay showed the last error gets the new game (game.js changed) or, where only a file's
+        // binding did, that file again, and Vite takes its overlay down with it
+        failure = null;
+    }
+    function showError(error) {
+        if (!server)
+            return;
+        const id = error.file;
+        server.ws.send({
+            type: "error",
+            err: {
+                message: error.text,
+                stack: "",
+                plugin: "@purrnet/vite",
+                ...(id ? { id, loc: { file: id, line: error.line ?? 1, column: error.column ?? 1 } } : {}),
+                ...(id && error.line ? { frame: codeFrame(id, error.line) } : {}),
+            },
+        });
+    }
+    // What's written into the module's folder is purr's, and git's to leave alone
+    function ignoreOutput() {
+        const ignore = join(out, ".gitignore");
+        if (!existsSync(ignore)) {
+            writeFileSync(ignore, "# Written by @purrnet/vite (purr web): built again as the dev server starts and by vite build\n*\n");
+        }
+    }
+    function schedule() {
+        if (timer)
+            clearTimeout(timer);
+        timer = setTimeout(() => {
+            timer = null;
+            void build();
+        }, 50); // An editor's save that writes several files is one build
+    }
+    /**
+     * A file's code as the bundle has it: the match's parts left out, each method with Views made into a method of the
+     * page's for each lambda (handed what it reads of the match as `__purrV`), and each class bound to the game.
+     */
+    function bound(code, id, classes) {
+        const s = new MagicString(code);
+        for (const { start, end } of classes.flatMap(c => c.blank))
+            if (end > start)
+                s.remove(start, end);
+        for (const c of classes) {
+            const byMethod = new Map();
+            for (const shown of c.shown) {
+                const list = byMethod.get(shown.in.start) ?? [];
+                list.push(shown);
+                byMethod.set(shown.in.start, list);
+            }
+            for (const list of byMethod.values()) {
+                list.sort((a, b) => a.arrow.start - b.arrow.start);
+                let at = list[0].in.start;
+                list.forEach((shown, i) => {
+                    const head = `${shown.isStatic ? "static " : ""}${shown.method}(__purrV) { return (`;
+                    s.overwrite(at, shown.arrow.start, i === 0 ? head : `)(); } ${head}`);
+                    for (const read of shown.reads)
+                        s.overwrite(read.start, read.end, read.text);
+                    at = shown.arrow.end;
+                });
+                s.overwrite(at, list[0].in.end, ")(); }");
+            }
+        }
+        let module = relative(dirname(id.split("?")[0]), join(out, "game.js")).split(sep).join("/");
+        if (!module.startsWith("."))
+            module = `./${module}`;
+        const lines = [
+            "",
+            `import { bindEvent as __purrBindEvent, bindSimulated as __purrBind } from "@purrnet/simulation/binding";`,
+            `import * as __purrGame from ${JSON.stringify(module)};`,
+        ];
+        for (const c of classes) {
+            if (c.kind === "event") {
+                lines.push(`__purrBindEvent(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
+                    `fields: ${JSON.stringify(c.fields)} });`);
+                continue;
+            }
+            if (c.kind !== "simulated")
+                continue;
+            const commands = c.commands.map(m => `${JSON.stringify(m.name)}: { command: __purrGame[${JSON.stringify(m.purr)}], values: ${JSON.stringify(m.values)} }`);
+            const shown = c.shown.map(v => ({ event: v.event, method: v.method, isStatic: v.isStatic, verified: v.verified }));
+            lines.push(`__purrBind(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
+                `component: __purrGame[${JSON.stringify(c.name)}], ` +
+                `statics: ${Object.keys(c.staticFields).length ? `__purrGame[${JSON.stringify(`${c.name}Statics`)}]` : "null"}, ` +
+                `fields: ${JSON.stringify(c.fields)}, staticFields: ${JSON.stringify(c.staticFields)}, ` +
+                `commands: { ${commands.join(", ")} }, views: ${JSON.stringify(c.views)}, ` +
+                `heard: ${JSON.stringify(c.heard)}, shown: ${JSON.stringify(shown)} });`);
+        }
+        s.append(lines.join("\n") + "\n");
+        return { code: s.toString(), map: s.generateMap({ hires: true, source: id.split("?")[0], includeContent: true }) };
+    }
+    return {
+        name: "@purrnet/vite",
+        enforce: "pre",
+        configResolved(resolved) {
+            config = resolved;
+            logger = resolved.logger;
+            out = resolve(resolved.root, options.out ?? "src/game");
+            generated = resolve(resolved.root, "node_modules", ".purr", "game");
+            if (inside(out, resolve(resolved.root, "node_modules"))) {
+                throw new Error(prefixed(`purr({ out }) is a folder of the page's code, like "src/game", and ` +
+                    `${shown(out, resolved.root)} is in node_modules`));
+            }
+            frontend = new Frontend(resolved.root);
+            mkdirSync(out, { recursive: true });
+        },
+        async buildStart() {
+            const ok = await build();
+            // `vite build` stops on it; the dev server serves on, its overlay saying what's wrong
+            if (!ok && config.command === "build")
+                throw new Error(prefixed(`the game didn't build: ${failure?.text ?? ""}`));
+        },
+        async transform(code, id) {
+            if (!/\.(m|c)?tsx?(\?|$)/.test(id) || id.startsWith("\0"))
+                return null;
+            if (building)
+                await building;
+            const key = pathKey(id);
+            // A file saved since the last lowering (or a new one with a simulated class) is lowered again first, so
+            // its classes are where its code has them
+            const lowered = texts.get(key);
+            if (lowered === undefined ? /\bextends\s+(Simulated|Input|MatchEvent)\b/.test(code) : lowered !== code)
+                await build();
+            const classes = bindings.get(key);
+            if (!classes?.length)
+                return null;
+            if (texts.get(key) !== code) {
+                throw new Error(prefixed(`${shown(id.split("?")[0], config.root)} changed as its game was built: save ` +
+                    "it again"));
+            }
+            return bound(code, id, classes);
+        },
+        configureServer(dev) {
+            server = dev;
+            const changed = (file) => {
+                // The project's TypeScript and its tsconfig, not the module purr writes nor what's installed
+                if (inside(file, out) || inside(file, resolve(config.root, "node_modules")))
+                    return;
+                if (/\.(m|c)?tsx?$/.test(file) || /[\\/]tsconfig[^\\/]*\.json$/.test(file))
+                    schedule();
+            };
+            dev.watcher.on("change", changed);
+            dev.watcher.on("add", changed);
+            dev.watcher.on("unlink", changed);
+            dev.ws.on("connection", () => {
+                if (failure)
+                    setTimeout(() => failure && showError(failure), 100);
+            });
+            dev.ws.on("purr:failure", (data) => {
+                const text = String(data?.message ?? "");
+                const file = typeof data?.at?.file === "string" ? data.at.file : undefined;
+                const line = typeof data?.at?.line === "number" ? data.at.line : undefined;
+                // A line of the Purr the TypeScript became: said at the TypeScript's
+                const origin = file && line && pathKey(file) === pathKey(join(generated, "game.purr"))
+                    ? lowered?.origins[line - 1] : null;
+                const at = origin ? `\n    in the TypeScript: ${shown(origin.file, config.root)}:${origin.line}` : "";
+                logger.error(prefixed(text + at), { timestamp: true });
+                showError(origin ? { kind: "error", text: text + at, file: origin.file, line: origin.line, column: origin.column }
+                    : { kind: "error", text, ...(file && line ? { file, line } : {}) });
+            });
+        },
+        transformIndexHtml() {
+            if (config.command !== "serve")
+                return undefined;
+            return [{ tag: "script", attrs: { type: "module", src: FAILURES }, injectTo: "head" }];
+        },
+        resolveId(id) {
+            return id === FAILURES ? `\0${FAILURES}` : null;
+        },
+        load(id) {
+            return id === `\0${FAILURES}` ? FAILURES_CLIENT : null;
+        },
+    };
+}
+function check(options) {
+    if (!options || typeof options !== "object") {
+        throw new Error(prefixed(`purr() takes its options as an object, like purr({ title: "My game" }), and was given ${String(options)}`));
+    }
+    for (const key of Object.keys(options)) {
+        if (key === "game") {
+            throw new Error(prefixed("purr() has no option \"game\": the game is the project's simulated TypeScript " +
+                "(classes that extend Simulated), found through tsconfig.json"));
+        }
+        if (!OPTIONS.includes(key))
+            throw new Error(prefixed(`purr() has no option "${key}"; it takes ${OPTIONS.join(", ")}`));
+    }
+    if (options.mode !== undefined && !MODES.includes(options.mode)) {
+        throw new Error(prefixed(`purr({ mode }) is "debug", "release" or "distribution", and was ${JSON.stringify(options.mode)}`));
+    }
+    for (const key of ["tickRate", "maxPlayers"]) {
+        const value = options[key];
+        if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
+            throw new Error(prefixed(`purr({ ${key} }) is a whole number from 1, and was ${JSON.stringify(value)}`));
+        }
+    }
+    if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
+        throw new Error(prefixed(`purr({ title }) is the game's name, a string, and was ${JSON.stringify(options.title)}`));
+    }
+}
+function prefixed(text) {
+    return text.startsWith("purr: ") ? text : `purr: ${text}`;
+}
+function shown(path, root) {
+    const r = relative(root, path).split(sep).join("/");
+    return r.startsWith("..") || isAbsolute(r) ? path.replace(/\\/g, "/") : r || ".";
+}
+function inside(path, folder) {
+    const r = relative(folder, path);
+    return r === "" || (r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r));
+}
+/** Runs purr: its exit code, and both its streams together, as it said them. */
+function run(command, args, cwd) {
+    return new Promise(done => {
+        let output = "";
+        const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        child.stdout.on("data", chunk => { output += chunk; });
+        child.stderr.on("data", chunk => { output += chunk; });
+        child.on("error", error => done({ code: -1, output: `purr: can't run ${command}: ${error.message}` }));
+        child.on("close", code => done({ code: code ?? -1, output }));
+    });
+}
+/** The lines around a file's line, as the overlay shows them under its message: "" where the file can't be read. */
+function codeFrame(file, line) {
+    let lines;
+    try {
+        lines = readFileSync(file, "utf8").split(/\r?\n/);
+    }
+    catch {
+        return "";
+    }
+    const first = Math.max(1, line - 2), last = Math.min(lines.length, line + 2);
+    const width = String(last).length;
+    const shown = [];
+    for (let n = first; n <= last; n++)
+        shown.push(`${n === line ? ">" : " "} ${String(n).padStart(width)} | ${lines[n - 1]}`);
+    return shown.join("\n");
+}
+//# sourceMappingURL=index.js.map

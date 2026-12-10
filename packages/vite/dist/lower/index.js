@@ -1,0 +1,746 @@
+// The TypeScript front end (notes/three/typescript.md): a project's simulated classes, read through TypeScript's own
+// checker, lowered to one Purr file that purr builds. Each Purr line knows the TypeScript it came from, and what the
+// lowering refuses is said at its TypeScript place. Also what the page's bundle keeps of each class (Binding).
+import { dirname, resolve } from "node:path";
+import ts from "@typescript/typescript6";
+import { Classes, ownName } from "./classes.js";
+import { anyNeeds, Code, componentName, componentsOf, floatText, Needs, purrText, sortedStatics, SUPPORT, textOf, zeroOf, } from "./code.js";
+import { problemAt, purrLocal, purrType, } from "./model.js";
+import { Out } from "./out.js";
+import { Tree } from "./tree.js";
+/** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
+export class Frontend {
+    program;
+    root;
+    /** `root`: the project's folder, where its tsconfig.json is. */
+    constructor(root) {
+        this.root = resolve(root).replace(/\\/g, "/");
+    }
+    lower(settings) {
+        const configPath = ts.sys.fileExists(`${this.root}/tsconfig.json`) ? `${this.root}/tsconfig.json` : undefined;
+        if (!configPath) {
+            return failed(`${this.root}`, "PTS0010", "the project has no tsconfig.json, which says which files are " +
+                "its TypeScript: npm create purr writes one");
+        }
+        const read = ts.readConfigFile(configPath, ts.sys.readFile);
+        if (read.error)
+            return failed(configPath, "PTS0010", flatten(read.error.messageText));
+        const config = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(configPath), undefined, configPath);
+        const program = ts.createProgram({
+            rootNames: config.fileNames,
+            options: { ...config.options, noEmit: true },
+            ...(this.program ? { oldProgram: this.program } : {}),
+        });
+        this.program = program;
+        const checker = program.getTypeChecker();
+        const files = program.getSourceFiles().filter(f => !f.isDeclarationFile
+            && !/[\\/]node_modules[\\/]/.test(f.fileName) && /\b(Simulated|Input|MatchEvent)\b/.test(f.text));
+        const classes = new Classes(checker, files);
+        const problems = [...classes.problems];
+        // TypeScript's own errors in a file with simulated classes: the lowering reads what TypeScript worked out
+        const withClasses = new Set(classes.all.map(c => c.file));
+        for (const file of withClasses) {
+            for (const d of [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]) {
+                if (d.category !== ts.DiagnosticCategory.Error || d.start === undefined || !d.file)
+                    continue;
+                const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
+                // Where the lowering said what to write, its word is the one said
+                if (classes.problems.some(p => p.file === d.file.fileName && p.line === line + 1
+                    && p.column === character + 1))
+                    continue;
+                problems.push({ code: "PTS0010", file: d.file.fileName, line: line + 1, column: character + 1,
+                    message: `TypeScript says: ${flatten(d.messageText)}` });
+            }
+        }
+        const writer = new Writer(checker, classes, problems, settings);
+        const out = writer.write();
+        const bindings = new Map();
+        const texts = new Map();
+        for (const cls of classes.all) {
+            texts.set(cls.file.fileName, cls.file.text);
+            const list = bindings.get(cls.file.fileName) ?? [];
+            list.push(bindingOf(cls, classes.all, writer.shown.filter(s => s.owner === cls)));
+            bindings.set(cls.file.fileName, list);
+        }
+        return { purr: out.text(), origins: out.origins, problems, files: bindings, texts,
+            empty: classes.all.length === 0 };
+    }
+}
+function failed(file, code, message) {
+    return { purr: "", origins: [], problems: [{ code, file, line: 1, column: 1, message }], files: new Map(),
+        texts: new Map(), empty: true };
+}
+function flatten(text) {
+    return ts.flattenDiagnosticMessageText(text, "\n");
+}
+class Writer {
+    checker;
+    classes;
+    problems;
+    settings;
+    out = new Out();
+    /** Each function's needs, by its variant's key (a method compiled for a set of classes). */
+    helperNeeds = new Map();
+    tree;
+    /** The functions written, by their keys, and those the code calls that are still to write. */
+    written = new Set();
+    pending = [];
+    /** Each entry's systems or handlers, by the entry's Purr name: what @after and @before name. */
+    systemsOf = new Map();
+    /** Each `View(...)` call of a class's simulated methods, numbered in the order they're written. */
+    shownIndex = new Map();
+    /** The functions of SUPPORT the game's code calls, written once after it. */
+    support = new Set();
+    /** The Views, as their methods were lowered. */
+    shown = [];
+    constructor(checker, classes, problems, settings) {
+        this.checker = checker;
+        this.classes = classes;
+        this.problems = problems;
+        this.settings = settings;
+        this.tree = new Tree(classes.all);
+    }
+    write() {
+        const out = this.out;
+        out.line(0, "// Written by @purrnet/vite from the game's simulated TypeScript. Don't edit it: it's written again", null);
+        out.line(0, "// each time the TypeScript changes, and purr's errors in it are said at the TypeScript's lines.", null);
+        out.line(0, "settings", null);
+        out.line(0, "{", null);
+        out.line(1, `title = ${JSON.stringify(this.settings.title)};`, null);
+        if (this.settings.tickRate !== undefined)
+            out.line(1, `tickRate = ${this.settings.tickRate};`, null);
+        if (this.settings.maxPlayers !== undefined)
+            out.line(1, `maxPlayers = ${this.settings.maxPlayers};`, null);
+        out.line(0, "}", null);
+        out.blank();
+        out.line(0, "scene Main { }", null);
+        for (const cls of this.classes.all) {
+            this.numberViews(cls);
+            this.declare(cls);
+        }
+        this.settleHelpers();
+        this.planSystems();
+        for (const cls of this.classes.all) {
+            for (const method of cls.methods) {
+                if (method.kind === "view")
+                    this.checkView(method);
+                else if (method.kind === "local")
+                    this.heard(method);
+                else if (method.kind === "sample" || method.isAbstract)
+                    continue;
+                else if (method.kind === "helper") {
+                    // Its own class's body; the bodies of the classes under it whose calls resolve otherwise, where called
+                    if (method.isStatic || !this.tree.abstractIn(method, cls)) {
+                        this.function(this.tree.variant(method, cls, "function"));
+                    }
+                }
+                else if (method.isStatic || method.kind === "command") {
+                    this.entry(method, null);
+                }
+                else {
+                    for (const region of this.tree.regions(method))
+                        if (region.written)
+                            this.entry(method, region);
+                }
+            }
+        }
+        // What the code called that isn't written yet: bodies for other classes, entries as functions, picks
+        while (this.pending.length) {
+            const next = this.pending.shift();
+            if (this.written.has(next.key))
+                continue;
+            if ("cases" in next)
+                this.anyFunction(next);
+            else
+                this.function(next);
+        }
+        for (const shown of this.shown)
+            this.shownEvent(shown);
+        for (const name of [...this.support].sort()) {
+            out.blank();
+            for (const line of SUPPORT[name])
+                out.line(0, line, null);
+        }
+        return out;
+    }
+    /** The `View(...)` calls of a class's simulated methods, in the order they're written. */
+    numberViews(cls) {
+        let n = 0;
+        const visit = (node) => {
+            if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+                && ownName(this.checker, this.checker.getSymbolAtLocation(node.expression)) === "View") {
+                this.shownIndex.set(node, n++);
+            }
+            node.forEachChild(visit);
+        };
+        for (const method of cls.methods) {
+            if (method.kind !== "view" && method.kind !== "local" && method.node.body)
+                visit(method.node.body);
+        }
+    }
+    /** A View's event: whose and which line, then what the lambda reads, copied at the line. */
+    shownEvent(shown) {
+        const out = this.out;
+        out.blank();
+        out.line(0, `/// ${shown.owner.name}'s View(() => ...) in ${shown.in.name}: sent at its line, heard by the page`, shown.arrow);
+        out.line(0, "[Shown]", shown.arrow);
+        out.line(0, `event ${shown.event}`, shown.arrow);
+        out.line(0, "{", null);
+        out.line(1, "Entity self;", null);
+        out.line(1, "int line;", null);
+        for (const f of shown.fields)
+            out.line(1, `${purrType(f.type)} ${f.name};`, shown.arrow);
+        out.line(0, "}", null);
+    }
+    /** An `@on(...) @local` method: the page's, as a view is. Purr's own events are heard for it by a tap. */
+    heard(method) {
+        this.checkView(method);
+        if (method.eventOf)
+            return; // The game's own events are heard already
+        const cls = method.owner;
+        const out = this.out;
+        out.blank();
+        out.line(0, `/// What the page hears for ${cls.name}.${method.name}`, method.node.name);
+        out.line(0, "[Embed]", method.node.name);
+        out.line(0, `local event(${method.verified ? "verified " : ""}${method.event} heard) ` +
+            `PurrHeard_${cls.name}_${method.name}(${method.isStatic ? ""
+                : `with ${cls.name}`}) { }`, method.node.name);
+    }
+    /** A class's component (or input) and its statics' singleton. */
+    declare(cls) {
+        const out = this.out;
+        out.blank();
+        out.doc(0, cls.doc, cls.node);
+        out.line(0, `${cls.kind === "simulated" ? "component" : cls.kind} ${cls.name}`, cls.node.name ?? cls.node);
+        out.line(0, "{", null);
+        for (const field of cls.fields)
+            this.field(field, cls.kind !== "input");
+        const sample = cls.methods.find(m => m.kind === "sample");
+        if (sample) {
+            if (cls.fields.length)
+                out.blank();
+            const body = new Out();
+            const code = this.code(sample, body);
+            if (code.body(2)) {
+                out.line(1, `Sample(Devices ${code.purrName(sample.params[0]?.name ?? "devices")})`, sample.node.name);
+                out.line(1, "{", null);
+                out.append(body);
+                out.line(1, "}", null);
+            }
+        }
+        else if (cls.kind === "input") {
+            this.problems.push(problemAt("PTS0008", cls.node.name ?? cls.node, `${cls.name} is an input, which reads ` +
+                "the player's devices: give it sample(devices: Devices) { ... }"));
+        }
+        out.line(0, "}", null);
+        if (cls.statics.length) {
+            out.blank();
+            out.line(0, `/// ${cls.name}'s statics: one value of each for the match`, cls.node.name ?? cls.node);
+            out.line(0, `singleton ${cls.staticsName}`, cls.node.name ?? cls.node);
+            out.line(0, "{", null);
+            for (const field of cls.statics)
+                this.field(field, true);
+            out.line(0, "}", null);
+        }
+    }
+    field(field, withDefault) {
+        this.out.doc(1, field.doc, field.node);
+        const value = withDefault && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
+        this.out.line(1, `${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
+    }
+    /** A field's initializer, as Purr's default: a constant. null for the type's zero. */
+    constant(node, type) {
+        const number = (e) => {
+            if (ts.isNumericLiteral(e))
+                return Number(e.text.replace(/_/g, ""));
+            if (ts.isIdentifier(e)) {
+                // A constant of the file (const SPEED = 4)
+                const declared = this.checker.getSymbolAtLocation(e)?.valueDeclaration;
+                if (declared && ts.isVariableDeclaration(declared) && declared.initializer
+                    && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
+                    return number(declared.initializer);
+                return null;
+            }
+            if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken) {
+                const n = number(e.operand);
+                return n === null ? null : -n;
+            }
+            if (ts.isParenthesizedExpression(e))
+                return number(e.expression);
+            return null;
+        };
+        const refuse = (why) => {
+            this.problems.push(problemAt("PTS0002", node, `a field of the match starts as a constant (${why}); a value ` +
+                "worked out when it's made is set in an @on(Events.EarlySpawned) method, or by spawn"));
+            return null;
+        };
+        switch (type.k) {
+            case "float":
+            case "int": {
+                const n = number(node);
+                if (n === null)
+                    return refuse("a number written there");
+                if (type.k === "int" && !Number.isInteger(n)) {
+                    this.problems.push(problemAt("PTS0005", node, `this field is an i32, and ${node.getText()} is a fraction`));
+                    return null;
+                }
+                if (n === 0)
+                    return null;
+                return type.k === "int" ? String(n) : floatText(n);
+            }
+            case "bool":
+                if (node.kind === ts.SyntaxKind.TrueKeyword)
+                    return "true";
+                if (node.kind === ts.SyntaxKind.FalseKeyword)
+                    return null;
+                return refuse("true or false");
+            case "text": {
+                // Written there, or a constant of the file (const CALLED = "bumper")
+                let written = node;
+                const declared = ts.isIdentifier(node) ? this.checker.getSymbolAtLocation(node)?.valueDeclaration : undefined;
+                if (declared && ts.isVariableDeclaration(declared) && declared.initializer
+                    && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
+                    written = declared.initializer;
+                const text = textOf(written);
+                if (text === null)
+                    return refuse("a string written there");
+                if (text === "")
+                    return null;
+                return purrText(text) ?? refuse("text of characters the match writes: no control character but a line end or a tab");
+            }
+            case "list": {
+                if (!ts.isArrayLiteralExpression(node))
+                    return refuse("a list written there, [] or [1, 2]");
+                const items = [];
+                for (const element of node.elements) {
+                    const before = this.problems.length;
+                    const item = ts.isSpreadElement(element) ? refuse("each element written there")
+                        : this.constant(element, type.of);
+                    if (this.problems.length !== before)
+                        return null;
+                    items.push(item ?? zeroOf(type.of));
+                }
+                return items.length ? `[${items.join(", ")}]` : null;
+            }
+            case "entity":
+                if (node.kind === ts.SyntaxKind.NullKeyword)
+                    return null;
+                return refuse("null: an entity is set once it's made");
+            case "player":
+                if (ts.isIdentifier(node) && node.text === "noPlayer")
+                    return null;
+                return refuse("noPlayer: a player is set once one joins");
+            case "vec2":
+            case "vec3":
+            case "quat": {
+                const text = node.getText().replace(/\s+/g, "");
+                const known = {
+                    "Vec2.zero": null, "Vec3.zero": null, "Vec2.one": "float2(1, 1)", "Vec3.one": "float3(1, 1, 1)",
+                    "Vec3.up": "float3(0, 1, 0)", "Vec3.down": "float3(0, -1, 0)", "Vec3.right": "float3(1, 0, 0)",
+                    "Vec3.left": "float3(-1, 0, 0)", "Vec3.forward": "float3(0, 0, 1)", "Vec3.back": "float3(0, 0, -1)",
+                    "Quat.identity": "quaternion.identity",
+                };
+                if (text in known)
+                    return known[text];
+                if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
+                    const parts = (node.arguments ?? []).map(number);
+                    const size = type.k === "vec2" ? 2 : type.k === "vec3" ? 3 : 4;
+                    if (parts.every(p => p !== null) && parts.length <= size) {
+                        const values = parts;
+                        while (values.length < size)
+                            values.push(type.k === "quat" && values.length === 3 ? 1 : 0);
+                        if (type.k !== "quat" && values.every(v => v === 0))
+                            return null;
+                        return `${type.k === "quat" ? "quaternion" : `float${size}`}(${values.map(v => floatText(v)).join(", ")})`;
+                    }
+                }
+                return refuse(`${type.k === "quat" ? "Quat.identity" : "Vec3.zero"}, or new ${type.k === "vec2" ? "Vec2"
+                    : type.k === "vec3" ? "Vec3" : "Quat"}(...) of numbers written there`);
+            }
+            default:
+                return refuse("a value written there");
+        }
+    }
+    /**
+     * Each function's needs (every method of no mark for each set of classes it runs for, and each entry `super`
+     * calls as a function), worked out until no call changes them: a function hands on what the ones it calls need.
+     */
+    settleHelpers() {
+        const variants = new Map();
+        const add = (v) => { if (!variants.has(v.key))
+            variants.set(v.key, v); };
+        for (const cls of this.classes.all) {
+            for (const m of cls.methods) {
+                if (m.isAbstract)
+                    continue;
+                if (m.kind === "helper") {
+                    if (m.isStatic)
+                        add(this.tree.variant(m, cls, "function"));
+                    else
+                        for (const view of this.tree.subtree(cls))
+                            add(this.tree.variant(m, view, "function"));
+                }
+                for (const target of this.tree.calls(m).supers) {
+                    if (target.kind !== "simulate" && target.kind !== "on")
+                        continue;
+                    for (const view of this.tree.subtree(cls))
+                        add(this.tree.variant(target, view, "base"));
+                }
+            }
+        }
+        const all = [...variants.values()];
+        for (const v of all)
+            this.helperNeeds.set(v.key, new Needs());
+        for (let round = 0; round < all.length + 1; round++) {
+            let changed = false;
+            for (const v of all) {
+                const before = this.helperNeeds.get(v.key).key();
+                const code = this.code(v.method, new Out(), [], this.compileOf(v), false);
+                code.body(1);
+                if (code.needs.key() !== before) {
+                    this.helperNeeds.set(v.key, code.needs);
+                    changed = true;
+                }
+            }
+            if (!changed)
+                break;
+        }
+    }
+    compileOf(v) {
+        return { view: v.view, form: v.form === "base" ? "base" : "function" };
+    }
+    code(method, out, problems = this.problems, as, writing = true) {
+        const context = {
+            checker: this.checker, classes: this.classes, tree: this.tree, helperNeeds: this.helperNeeds,
+            shownIndex: this.shownIndex, support: this.support,
+            use: v => { if (writing && !this.written.has(v.key))
+                this.pending.push(v); },
+            useAny: d => { if (writing && !this.written.has(d.key))
+                this.pending.push(d); },
+        };
+        return new Code(context, method, out, problems, as);
+    }
+    /**
+     * Each entry's systems by name, for @after and @before, which name the entry: its regions', and those of each
+     * override of it under its class (after Unit.prototype.tick is after every unit's tick).
+     */
+    planSystems() {
+        for (const cls of this.classes.all) {
+            for (const m of cls.methods) {
+                if ((m.kind !== "simulate" && m.kind !== "on") || m.isStatic)
+                    continue;
+                const names = [];
+                for (const under of this.tree.subtree(cls)) {
+                    const own = under.methods.find(x => x.name === m.name && !x.isStatic);
+                    if (own)
+                        names.push(...this.tree.regions(own).filter(r => r.written).map(r => r.purr));
+                }
+                this.systemsOf.set(m.purr, names);
+            }
+        }
+    }
+    /** The views the code reaches of what's written, deduplicated: a body compiled twice has its Views once. */
+    keepShown(code) {
+        for (const shown of code.shown)
+            if (!this.shown.some(s => s.event === shown.event))
+                this.shown.push(shown);
+    }
+    /** A function: a method of no mark compiled for a set of classes, or an entry as one, for `super`. */
+    function(variant) {
+        if (this.written.has(variant.key))
+            return;
+        this.written.add(variant.key);
+        const method = variant.method;
+        const body = new Out();
+        const code = this.code(method, body, this.problems, this.compileOf(variant));
+        if (!code.body(1))
+            return;
+        this.keepShown(code);
+        const needs = code.needs;
+        const cls = method.owner;
+        const out = this.out;
+        const name = (n) => code.purrName(n);
+        const params = [];
+        for (const [c, access] of componentsOf(needs, cls)) {
+            params.push(`${access === 2 ? "mut " : ""}${c.name} ${componentName(c, cls)}`);
+        }
+        if (!method.isStatic) {
+            if (needs.transform)
+                params.push(`${needs.transform === 2 ? "mut " : ""}Transform purrTransform`);
+            if (needs.entity)
+                params.push(`Entity<${cls.name}> purrEntity`);
+        }
+        if (needs.time)
+            params.push("Time purrTime");
+        for (const s of sortedStatics(needs))
+            params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+        if (needs.world)
+            params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
+        for (const p of method.params)
+            params.push(`${purrType(p.type)} ${name(p.name)}`);
+        out.blank();
+        if (variant.form === "base") {
+            out.line(0, `/// ${cls.name}.${method.name} as a function, for super.${method.name}() in an override` +
+                (variant.view === cls ? "" : `, run for ${variant.view.name}`), method.node.name);
+        }
+        else if (variant.view !== cls) {
+            out.line(0, `/// ${cls.name}.${method.name}, run for ${variant.view.name}: its calls on this run ` +
+                `${variant.view.name}'s overrides`, method.node.name);
+        }
+        else {
+            out.doc(0, method.doc, method.node);
+        }
+        out.line(0, `${purrType(method.returns)} ${variant.purr}(${params.join(", ")})`, method.node.name);
+        out.line(0, "{", null);
+        out.append(body);
+        out.line(0, "}", null);
+    }
+    /**
+     * A call through a reference whose classes under it run other bodies: tests the entity's class, deepest first,
+     * and runs that class's body in an Edit of the components it changes; the last case untested.
+     */
+    anyFunction(dispatch) {
+        this.written.add(dispatch.key);
+        const method = this.tree.method(dispatch.name, dispatch.on);
+        const { needs } = anyNeeds(dispatch, this.helperNeeds);
+        const origin = method.node.name;
+        const out = this.out;
+        const on = dispatch.on;
+        const target = (cls) => cls === on ? "purrTarget" : `Entity<${cls.name}>(purrTarget)`;
+        const values = method.params.map(p => purrLocal(p.name, this.classes.all));
+        const params = [`Entity<${on.name}> purrTarget`];
+        if (needs.time)
+            params.push("Time purrTime");
+        for (const s of sortedStatics(needs))
+            params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+        params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
+        method.params.forEach((p, i) => params.push(`${purrType(p.type)} ${values[i]}`));
+        out.blank();
+        out.line(0, `/// ${on.name}.${dispatch.name} called through a reference: the body that runs for the entity's class`, origin);
+        out.line(0, `${purrType(method.returns)} ${dispatch.purr}(${params.join(", ")})`, origin);
+        out.line(0, "{", null);
+        dispatch.cases.forEach((c, i) => {
+            const last = i === dispatch.cases.length - 1;
+            const v = c.variant;
+            if (!this.written.has(v.key))
+                this.pending.push(v);
+            const n = this.helperNeeds.get(v.key) ?? new Needs();
+            const owner = v.method.owner;
+            const indent = last ? 1 : 2;
+            if (!last) {
+                out.line(1, `if (purrWorld.Has<${c.cls.name}>(purrTarget))`, origin);
+                out.line(1, "{", null);
+            }
+            const edits = [];
+            const passed = [];
+            const component = (name, access, entity) => {
+                if (access === 1)
+                    return `purrWorld.Get<${name}>(${entity})`;
+                const edit = `purrEdit${edits.length + 1}`;
+                edits.push(`purrWorld.Edit<${name}>(${entity}, ${edit})`);
+                return edit;
+            };
+            for (const [cls, access] of componentsOf(n, owner))
+                passed.push(component(cls.name, access, target(cls)));
+            if (n.transform)
+                passed.push(component("Transform", n.transform, "purrTarget"));
+            if (n.entity)
+                passed.push(target(owner));
+            if (n.time)
+                passed.push("purrTime");
+            for (const s of sortedStatics(n))
+                passed.push(`purr${s.name}Statics`);
+            if (n.world)
+                passed.push("purrWorld");
+            const call = `${v.purr}(${[...passed, ...values].join(", ")})`;
+            if (edits.length) {
+                out.line(indent, edits.join(", "), origin);
+                out.line(indent, "{", null);
+                out.line(indent + 1, `${call};`, origin);
+                out.line(indent, "}", null);
+            }
+            else {
+                out.line(indent, method.returns.k === "void" ? `${call};` : `return ${call};`, origin);
+            }
+            if (!last) {
+                if (method.returns.k === "void")
+                    out.line(2, "return;", origin);
+                out.line(1, "}", null);
+            }
+        });
+        out.line(0, "}", null);
+    }
+    /**
+     * A command, an event's handler or a tick's system: for an entry a class under overrides, or whose calls on `this`
+     * resolve otherwise for classes under it, one region's (`region`), with those it isn't for left out.
+     */
+    entry(method, region) {
+        if (method.kind === "command" && this.commandOverridden(method))
+            return;
+        const body = new Out();
+        const code = this.code(method, body, this.problems, { view: region?.root ?? method.owner, form: "entry" });
+        if (!code.body(1))
+            return;
+        this.keepShown(code);
+        const needs = code.needs;
+        const cls = method.owner;
+        const out = this.out;
+        const params = [];
+        const name = (n) => code.purrName(n);
+        for (const p of method.params)
+            if (p.type.k === "input")
+                params.push(`${purrType(p.type)} ${name(p.name)}`);
+        if (!method.isStatic) {
+            params.push(needs.self === 2 ? `mut ${cls.name} purrSelf` : needs.self ? `${cls.name} purrSelf` : `with ${cls.name}`);
+            for (const [c, access] of componentsOf(needs, cls)) {
+                if (c !== cls)
+                    params.push(`${access === 2 ? "mut " : ""}${c.name} ${componentName(c, cls)}`);
+            }
+            if (needs.transform)
+                params.push(`${needs.transform === 2 ? "mut " : ""}Transform purrTransform`);
+        }
+        else if (method.event === "Started") {
+            params.push("with Main");
+        }
+        if (needs.time)
+            params.push("Time purrTime");
+        for (const s of sortedStatics(needs))
+            params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+        for (const [q, reads] of [...needs.queries].sort(([a], [b]) => a.name < b.name ? -1 : 1)) {
+            params.push(`query (${reads ? `${q.name} purr${q.name}` : `with ${q.name}`}) purrAll${q.name}`);
+        }
+        if (needs.world)
+            params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
+        if (region) {
+            // The classes it runs for: its region's, not those under it that run another body
+            if (region.root !== cls && !needs.components.has(region.root))
+                params.push(`with ${region.root.name}`);
+            for (const w of region.without)
+                params.push(`without ${w.name}`);
+        }
+        const purr = region?.purr ?? method.purr;
+        out.blank();
+        out.doc(0, method.doc, method.node);
+        const ordered = (names) => [...new Set(names.flatMap(n => this.systemsOf.get(n) ?? [n]))]
+            .filter(n => n !== purr);
+        const after = ordered(method.after), before = ordered(method.before);
+        const order = [...after.length ? [`After(${after.join(", ")})`] : [],
+            ...before.length ? [`Before(${before.join(", ")})`] : []];
+        if (order.length)
+            out.line(0, `[${order.join(", ")}]`, method.node.name);
+        if (method.kind === "simulate") {
+            out.line(0, `system ${purr}(${params.join(", ")})`, method.node.name);
+        }
+        else if (method.kind === "on") {
+            const event = method.event === "Started" ? "EarlySpawned" : method.event;
+            const param = method.params.find(p => p.type.k === "event");
+            out.line(0, `event(${event}${param ? ` ${name(param.name)}` : ""}) ${purr}(${params.join(", ")})`, method.node.name);
+        }
+        else {
+            const values = method.params.map(p => `${purrType(p.type)} ${name(p.name)}`);
+            params.push(`PlayerID ${name(method.sender.name)}`);
+            out.line(0, `command(${values.join(", ")}) ${purr}(${params.join(", ")})`, method.node.name);
+        }
+        out.line(0, "{", null);
+        out.append(body);
+        out.line(0, "}", null);
+    }
+    /** A command is one for every class under its own: one that calls what a class under overrides is refused. */
+    commandOverridden(method) {
+        const own = this.tree.reach(method, method.owner);
+        for (const cls of this.tree.subtree(method.owner)) {
+            for (const [called, body] of this.tree.reach(method, cls)) {
+                if (own.get(called) === body)
+                    continue;
+                this.problems.push(problemAt("PTS0004", method.node.name, `${method.name} is a command, one for every ` +
+                    `class under ${method.owner.name}, and it calls ${called}, which ${body.owner.name} overrides: send ` +
+                    `an event in the command (this.send(Upgrade, { ... })) and hear it in an @on(Upgrade) method ` +
+                    `${body.owner.name} overrides`));
+                return true;
+            }
+        }
+        return false;
+    }
+    /** A view, or a method that hears an event here, is the page's: it reads the match, and doesn't set it. */
+    checkView(method) {
+        const cls = method.owner;
+        const what = method.kind === "view" ? "a @view" : "an @on(...) @local method";
+        const visit = (node) => {
+            if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+                && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isPropertyAccessExpression(node.left)
+                && node.left.expression.kind === ts.SyntaxKind.ThisKeyword) {
+                const field = node.left.name.text;
+                if (this.tree.field(field, cls) || field === "position" || field === "rotation") {
+                    this.problems.push(problemAt("PTS0009", node, `${method.name} is ${what}, this machine's, and ` +
+                        `${field} is the match's: a view shows it (on its model) and simulated code changes it. A value ` +
+                        `of this machine's own is a @local field`));
+                }
+            }
+            if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+                && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+                const called = this.tree.method(node.expression.name.text, cls);
+                if (called && called.kind !== "view" && called.kind !== "local" && called.kind !== "command") {
+                    this.problems.push(problemAt("PTS0007", node, `${method.name} is ${what}, this machine's, and ` +
+                        `${called.name} is the match's code, which the page doesn't have: compute what the view needs ` +
+                        "in the view, or keep it in a field the view reads"));
+                }
+            }
+            node.forEachChild(visit);
+        };
+        if (method.node.body)
+            visit(method.node.body);
+    }
+}
+/** What the bundle keeps of a class: its views and @local fields; the rest is the match's. */
+function bindingOf(cls, all, shown) {
+    const file = cls.file;
+    const blank = [];
+    const whole = (node) => blank.push({ start: node.getStart(file), end: node.end });
+    const withViews = new Set(shown.map(s => s.in.node));
+    for (const member of cls.node.members) {
+        const decorators = ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : [];
+        const name = member.name && ts.isIdentifier(member.name) ? member.name.text : "";
+        if (ts.isPropertyDeclaration(member)) {
+            if (cls.locals.includes(name))
+                decorators.forEach(whole);
+            else
+                whole(member);
+        }
+        else if (ts.isMethodDeclaration(member)) {
+            const method = cls.methods.find(m => m.node === member);
+            if (method?.kind === "view" || method?.kind === "local")
+                decorators.forEach(whole);
+            else if (!withViews.has(member))
+                whole(member); // One with Views is made into the Views' methods
+        }
+    }
+    return {
+        name: cls.name,
+        kind: cls.kind,
+        end: cls.node.end,
+        blank,
+        fields: Object.fromEntries(cls.fields.map(f => [f.name, f.purr])),
+        staticFields: Object.fromEntries(cls.statics.map(f => [f.name, f.purr])),
+        commands: cls.methods.filter(m => m.kind === "command").map(m => ({
+            name: m.name, purr: m.purr, values: Object.fromEntries(m.params.map(p => [p.name, purrLocal(p.name, all)])),
+        })),
+        // Its own views and those above it: an object of the class runs each, an override in its place
+        views: [...new Set([cls, ...ancestors(cls)].flatMap(c => c.methods.filter(m => m.kind === "view").map(m => m.name)))],
+        heard: cls.methods.filter(m => m.kind === "local").map(m => ({
+            event: m.event, method: m.name, isStatic: m.isStatic, verified: m.verified,
+        })),
+        shown: shown.map(s => ({
+            event: s.event, method: s.method, isStatic: s.in.isStatic, verified: s.verified,
+            in: { start: s.in.node.getStart(file), end: s.in.node.end },
+            arrow: { start: s.arrow.getStart(file), end: s.arrow.end },
+            reads: s.reads,
+        })),
+    };
+}
+function ancestors(cls) {
+    const out = [];
+    for (let at = cls.base; at; at = at.base)
+        out.push(at);
+    return out;
+}
+//# sourceMappingURL=index.js.map

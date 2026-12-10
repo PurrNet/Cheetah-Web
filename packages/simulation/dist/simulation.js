@@ -1,0 +1,807 @@
+// A game on the page: purr.js runs its program (built by purr web), whose frames the page runs from its own loop
+// (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
+import { boundClasses, boundEvents, entityOfObject, eventObject, hostStarted, hostStopped, simulatedInfo, simulatedObject, } from "./authoring.js";
+import { described, PurrError } from "./errors.js";
+import { described as failure, Output, reportFailure } from "./failure.js";
+import { Quat, Vec3 } from "./math.js";
+import { PageDevices } from "./input.js";
+import { FramePacket, PacketEntity } from "./packet.js";
+import { Values } from "./values.js";
+const STATES = ["offline", "connecting", "connected"];
+/** The page's one simulation, while it's loading or running: purr.js runs one program a page. */
+let current = null;
+export class Simulation {
+    /** The game this runs. */
+    game;
+    /** Each simulated class's objects, one an entity, made as the page first asks for it. */
+    objects = new Map();
+    /** The values the page read of an entity this frame, by component: read once a frame. */
+    read = new WeakMap();
+    readFrame = -1;
+    transformNumber;
+    ownerNumber;
+    page;
+    devices;
+    packet = new FramePacket();
+    typeOf = new Map();
+    schema;
+    /** The simulated class each entity is of, found as it first shows (a class's entities have its component). */
+    classOfEntity = new WeakMap();
+    /** The page's methods that hear each event, by its type; made again when more classes are bound. */
+    hearers = new Map();
+    /** Those that hear it once the server confirmed its tick (@verified). */
+    verifiedHearers = new Map();
+    hearersOf = -1;
+    /** The bound classes of this game, with their component's type. */
+    classes = [];
+    values;
+    listeners = [];
+    /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
+    wanted;
+    /** The bitset the packet currently in hand was written with. */
+    sent;
+    /** Names of wanted types, kept so a layout change remaps them by name. */
+    wantedNames = new Set();
+    wantedDirty = false;
+    wantedSent = false;
+    sentAll = true;
+    viewWantEnabled = true;
+    lastGameHash = null;
+    closed = false;
+    failure = null;
+    lastStatus = null;
+    statusFrame = -1;
+    /** @internal Made by load(), through create(). */
+    constructor(game, page, schema, options) {
+        this.game = game;
+        this.page = page;
+        this.schema = schema;
+        this.devices = new PageDevices(window, options.canvas ?? null);
+        schema.types.forEach((type, i) => {
+            if (!this.typeOf.has(type.name))
+                this.typeOf.set(type.name, i);
+        });
+        this.values = new Values(schema.types, schema.enums ?? [], game.flags ?? []);
+        this.transformNumber = this.typeOf.get("Transform") ?? -1;
+        this.ownerNumber = this.typeOf.get("Owner") ?? -1;
+        const words = (schema.types.length + 63) >>> 6;
+        this.wanted = new Uint32Array(words * 2);
+        this.sent = new Uint32Array(words * 2);
+        this.wantedDirty = schema.types.length > 0;
+        if (this.transformNumber >= 0)
+            this.markWanted(this.transformNumber);
+        this.bindHearers();
+        hostStarted(this);
+    }
+    /**
+     * Loads the game's program and starts it: its match is Main's, or the one `options` says. Resolves once it's ready
+     * for its first frame, which the page runs with `frame()`.
+     */
+    static async load(game, options) {
+        const given = (options ?? {});
+        checkGame(game);
+        checkOptions(given, this.optionNames);
+        this.checkOwnOptions(given);
+        if (typeof window === "undefined" || typeof document === "undefined") {
+            throw new PurrError("PWB0001", "Simulation.load runs in a web page, and this is no page (no `window`): " +
+                "load the game from the page's own script, not on a server or in a worker");
+        }
+        if (current) {
+            throw new PurrError("PWB0002", "the page has a simulation already, and one page runs one: " +
+                "call close() on the first before loading another, or keep the first");
+        }
+        current = "loading";
+        try {
+            const simulation = await start(game, given, (page, schema) => this.create(game, page, schema, given));
+            current = simulation;
+            return simulation;
+        }
+        catch (error) {
+            current = null;
+            throw error;
+        }
+    }
+    /** @internal The options load takes. */
+    static optionNames = ["host", "join", "relay", "projectKey", "print", "printErr", "canvas"];
+    /** @internal A binding's options, checked by its class. */
+    static checkOwnOptions(_options) { }
+    /** @internal */
+    static create(game, page, schema, _options) {
+        return new Simulation(game, page, schema, _options);
+    }
+    /**
+     * Runs a frame of the game: the page's devices since the last frame go in, the match ticks as many times as the
+     * time since then needs, and what it shows is read. Call it once a frame, from the page's own loop
+     * (`renderer.setAnimationLoop`), before drawing.
+     */
+    frame() {
+        this.check();
+        const exports = this.page.exports();
+        const memory = this.page.memory();
+        if (!exports || !memory)
+            return;
+        if (this.hearersOf !== boundClasses.length)
+            this.bindHearers();
+        if (this.wantedDirty && this.viewWantEnabled)
+            this.sendWant();
+        this.devices.write(this.page.memory().buffer, exports.purr_page_input());
+        const [width, height] = this.devices.size();
+        exports.purr_page_frame_info(0, width, height);
+        this.page.frame();
+        if (this.failure)
+            throw this.failure;
+        // The program's memory may have grown in the frame: read it as it is now
+        const buffer = this.page.memory().buffer;
+        const problem = this.packet.parse(buffer, exports.purr_page_view(), exports.purr_page_view_size());
+        if (problem)
+            throw this.fail(new PurrError("PWB0007", problem));
+        const gameHash = this.packet.header?.gameHash ?? null;
+        if (gameHash !== null && this.lastGameHash !== null && gameHash !== this.lastGameHash) {
+            this.lastGameHash = gameHash;
+            this.reloadLayout(exports);
+        }
+        else {
+            if (gameHash !== null)
+                this.lastGameHash = gameHash;
+            this.takeSent();
+        }
+        this.hear();
+        for (const listener of this.listeners)
+            listener(this.packet);
+    }
+    /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
+    hear() {
+        if (this.hearersOf !== boundClasses.length) {
+            this.bindHearers();
+            this.syncWantAfterBind();
+        }
+        for (const entity of this.packet.fresh)
+            this.classify(entity);
+        if (!this.packet.heard.length || (!this.hearers.size && !this.verifiedHearers.size))
+            return;
+        for (let i = 0; i < this.packet.heard.length; i++) {
+            const event = this.packet.heard[i];
+            const hearers = (event.verified ? this.verifiedHearers : this.hearers).get(event.type);
+            if (!hearers)
+                continue;
+            const values = this.values.read(this.packet, event.type, event.value);
+            for (const hearer of hearers)
+                hearer(event, values);
+        }
+    }
+    /**
+     * Which bound class an entity is of, as it first shows: the deepest whose component it has (an entity of Harvester,
+     * which extends Unit, has both components, and is a Harvester).
+     */
+    classify(entity) {
+        for (const c of this.classes) {
+            if (this.packet.valueOf(c.component, entity) >= 0) {
+                this.classOfEntity.set(entity, c.type);
+                return c.type;
+            }
+        }
+        return undefined;
+    }
+    /** The entity's class, found now where it wasn't yet (a reference read before the entity's first frame here). */
+    classOf(entity) {
+        const known = this.classOfEntity.get(entity);
+        if (known || !entity.alive)
+            return known;
+        if (this.hearersOf !== boundClasses.length) {
+            this.bindHearers();
+            this.syncWantAfterBind();
+        }
+        return this.classify(entity);
+    }
+    bindHearers() {
+        this.hearersOf = boundClasses.length;
+        this.hearers = new Map();
+        this.verifiedHearers = new Map();
+        this.classes = [];
+        const ours = (game) => game === this.game || game.typesHash === this.game.typesHash;
+        for (const { type, info } of boundClasses) {
+            if (!ours(info.game))
+                continue;
+            const component = this.typeOf.get(info.component.name);
+            if (component !== undefined) {
+                this.classes.push({ type, info, component });
+                this.markWanted(component);
+            }
+        }
+        // The classes under others first: an entity is of the deepest class whose component it has
+        const depth = (type) => {
+            let n = 0;
+            for (let at = Object.getPrototypeOf(type); at && at !== Function.prototype; at = Object.getPrototypeOf(at))
+                n++;
+            return n;
+        };
+        this.classes.sort((a, b) => depth(b.type) - depth(a.type));
+        const add = (name, verified, hearer) => {
+            const number = this.typeOf.get(name);
+            if (number === undefined)
+                return; // A program of another build: PWB0007 says so where it matters
+            this.markWanted(number);
+            const hearers = verified ? this.verifiedHearers : this.hearers;
+            const list = hearers.get(number) ?? [];
+            list.push(hearer);
+            hearers.set(number, list);
+        };
+        for (const { type, info } of this.classes) {
+            const methods = type;
+            for (const heard of info.heard) {
+                const bound = boundEvents.get(heard.event);
+                const handed = (values) => bound && ours(bound.info.game)
+                    ? eventObject(bound.type, Object.fromEntries(Object.entries(bound.info.fields)
+                        .map(([field, purr]) => [field, this.pageValue(values[purr])])))
+                    : Object.freeze(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, this.pageValue(v)])));
+                const declared = type.prototype[heard.method];
+                add(heard.event, heard.verified, heard.isStatic
+                    ? (_event, values) => methods[heard.method].call(type, handed(values))
+                    : (event, values) => {
+                        // For an entity of the class or one under it; one that overrides the method hears it itself
+                        const target = this.packet.heardEntity(...event.target);
+                        const own = target && this.classOf(target);
+                        if (!target || !own || (own !== type && !(own.prototype instanceof type)))
+                            return;
+                        const object = this.objectOf(type, target);
+                        if (object[heard.method] !== declared)
+                            return;
+                        object[heard.method].call(object, handed(values));
+                    });
+            }
+            for (const shown of info.shown) {
+                const self = this.schema.types[this.typeOf.get(shown.event) ?? -1]?.fields.find(f => f.name === "self");
+                add(shown.event, shown.verified, (event, values) => {
+                    const captured = {};
+                    for (const [k, v] of Object.entries(values))
+                        if (k !== "self" && k !== "line")
+                            captured[k] = this.pageValue(v);
+                    if (shown.isStatic) {
+                        methods[shown.method].call(type, Object.freeze(captured));
+                        return;
+                    }
+                    // Its entity, even where the tick that showed it destroyed it
+                    const view = this.packet.view;
+                    const at = event.value + (self?.offset ?? 0);
+                    const entity = self && this.packet.heardEntity(view.getUint32(at, true), view.getUint32(at + 4, true), view.getUint32(at + 8, true), view.getUint32(at + 12, true));
+                    if (!entity)
+                        return;
+                    // The declaring class's lambda, on the entity's object (a class under it, where it's one)
+                    const object = this.objectOf(type, entity);
+                    type.prototype[shown.method].call(object, Object.freeze(captured));
+                });
+            }
+        }
+    }
+    /** @internal SimulatedHost's: one of the match's entities is the object of its simulated class. */
+    pageValue(value) {
+        if (Array.isArray(value))
+            return Object.freeze(value.map(v => this.pageValue(v)));
+        if (!(value instanceof PacketEntity))
+            return value;
+        const type = this.classOf(value);
+        return type ? this.objectOf(type, value) : value;
+    }
+    /** The session as the last frame left it. */
+    get status() {
+        this.check();
+        if (this.lastStatus && this.statusFrame === this.packet.frame)
+            return this.lastStatus;
+        const exports = this.page.exports();
+        const at = exports.purr_page_status();
+        const bytes = new Uint8Array(this.page.memory().buffer).slice(at, at + 384);
+        const view = new DataView(bytes.buffer);
+        const text = (from, size) => {
+            const end = bytes.indexOf(0, from);
+            return new TextDecoder().decode(bytes.subarray(from, end < 0 || end > from + size ? from + size : end));
+        };
+        this.lastStatus = {
+            state: STATES[view.getUint32(0, true)] ?? "offline",
+            player: view.getUint32(8, true),
+            ping: view.getUint32(12, true),
+            server: bytes[56] !== 0,
+            room: text(60, 64),
+            message: text(124, 256),
+        };
+        this.statusFrame = this.packet.frame;
+        return this.lastStatus;
+    }
+    entities(component) {
+        const type = this.typeNumber(component, "entities", "component");
+        this.wantType(type);
+        const entities = this.packet.entitiesWith(type, []);
+        if (typeof component !== "function")
+            return entities;
+        return entities.map(entity => this.objectOf(component, entity));
+    }
+    /**
+     * @internal A binding's: the object that stands for `entity`, the same one while it lives. It's of the entity's own
+     * class where that's `type` or a class under it (sim.entities(Unit) gives a Harvester its Harvester object).
+     */
+    objectOf(asked, entity) {
+        const own = this.classOf(entity);
+        const type = own && (own === asked || own.prototype instanceof asked) ? own : asked;
+        let objects = this.objects.get(type);
+        if (!objects)
+            this.objects.set(type, objects = new WeakMap());
+        let object = objects.get(entity);
+        if (!object)
+            objects.set(entity, object = simulatedObject(type, entity, this));
+        return object;
+    }
+    /**
+     * `entity`'s `component` as the last frame showed it (blended between ticks, as the models are placed), or
+     * undefined when it has none. A new object each call: keep the value, not the object, across frames.
+     */
+    get(entity, component) {
+        const type = this.typeNumber(component, "get", "component");
+        const packetEntity = this.entity(entity, `get(entity, ${component.name})`);
+        this.wantType(type);
+        const at = this.packet.valueOf(type, packetEntity);
+        return at < 0 ? undefined : this.values.read(this.packet, type, at);
+    }
+    /** The match's `singleton` as the last frame showed it, or undefined before the first frame of a match. */
+    single(singleton) {
+        const type = this.typeNumber(singleton, "single", "singleton");
+        this.wantType(type);
+        const section = this.packet.sections.get(type);
+        return section ? this.values.read(this.packet, type, section.values) : undefined;
+    }
+    /**
+     * Sends `command` as this machine's player, with `values` (a value left out gets its declared default), for
+     * `target` when its code takes an entity's components: the server's tick runs it on every machine, as a call in
+     * the game's own code does. Throws what's wrong with the values or the target; outside a match it's refused.
+     */
+    send(command, ...[values, target]) {
+        const type = this.typeNumber(command, "send", "command");
+        const asking = `send(${command.name}, ...)`;
+        if (values !== undefined && (values === null || typeof values !== "object")) {
+            throw new PurrError("PWB0013", `${asking} takes ${command.name}'s values as an object, like ` +
+                `sim.send(${command.name}, { ... }), and was given ${described(values)}`);
+        }
+        let words = [0, 0, 0, 0];
+        if (command.perEntity) {
+            if (target === undefined) {
+                throw new PurrError("PWB0013", `${command.name}'s code takes an entity's components, so a send names the ` +
+                    `entity it's for: sim.send(${command.name}, { ... }, entity)`);
+            }
+            const entity = this.entity(target, asking);
+            if (entity.local) {
+                throw new PurrError("PWB0013", `${asking} was given one of this machine's local entities: a command is for ` +
+                    "one of the match's");
+            }
+            words = entity.words;
+        }
+        else if (target !== undefined) {
+            throw new PurrError("PWB0013", `${command.name}'s code takes no entity's components, so it's for the match ` +
+                `as a whole: leave the entity out, sim.send(${command.name}, { ... })`);
+        }
+        const bytes = this.values.write(type, command.name, (values ?? {}), command.texts ?? {});
+        const exports = this.page.exports();
+        const at = exports.purr_page_buffer(bytes.length);
+        if (!at) {
+            throw new PurrError("PWB0014", `${asking}: its values are ${bytes.length} bytes, too many to send: a command ` +
+                "holds 1024; send a URL of a big file instead");
+        }
+        new Uint8Array(this.page.memory().buffer, at, bytes.length).set(bytes);
+        if (!exports.purr_page_command(type, words[0], words[1], words[2], words[3], at, bytes.length)) {
+            throw new PurrError("PWB0014", `the program refused ${asking}: ` +
+                (this.status.state !== "connected"
+                    ? `this page isn't in a match yet (sim.status.state is "${this.status.state}"); send once it's "connected"`
+                    : "its values are too big for a command (1024 bytes, text and lists included), or a text isn't UTF-8"));
+        }
+    }
+    /** Stops the game and lets the page load another. */
+    close() {
+        if (this.closed)
+            return;
+        this.closed = true;
+        this.devices.close();
+        this.listeners.length = 0;
+        hostStopped(this);
+        if (current === this)
+            current = null;
+    }
+    /** @internal A binding's: hears each frame's packet, after it's read. */
+    listen(listener) {
+        this.check();
+        this.listeners.push(listener);
+        return () => {
+            const i = this.listeners.indexOf(listener);
+            if (i >= 0)
+                this.listeners.splice(i, 1);
+        };
+    }
+    /** @internal A binding's: one of this simulation's entities, or a refusal that says what was given. */
+    entity(entity, asking) {
+        const object = entityOfObject(entity);
+        if (object)
+            return object;
+        if (!(entity instanceof PacketEntity)) {
+            throw new PurrError("PWB0012", `${asking} takes one of the match's entities, as sim.entities or a model's ` +
+                `function was given it, and was given ${described(entity)}`);
+        }
+        return entity;
+    }
+    /**
+     * @internal A binding's: the packet's number for one of the game's types, or a refusal that says what to do.
+     * `kind`, where given, is the one it must be.
+     */
+    typeNumber(type, asking, kind) {
+        this.check();
+        if (typeof type === "function") {
+            const info = simulatedInfo(type, asking);
+            if (!info || kind === "singleton" || kind === "command") {
+                const what = info ? `${info.name}, a simulated class` : described(type);
+                throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind ?? "component"}s, and was given ${what}`);
+            }
+            type = info.component;
+        }
+        if (typeof type !== "string") {
+            const kinds = kind ? [kind] : ["component", "singleton", "command"];
+            if (!type || !kinds.includes(type.kind) || typeof type.name !== "string") {
+                const example = kind === "singleton" ? "Tally" : kind === "command" ? "Mark" : "Runner";
+                const what = type && typeof type === "object" && "kind" in type && typeof type.name === "string"
+                    ? `${type.name}, a ${type.kind}` : described(type);
+                throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind ?? "component"}s, as the module ` +
+                    `purr web wrote exports it (\`import { ${example} } from "./game/game.js"\`), and was given ${what}`);
+            }
+            if (type.game !== this.game && type.game?.typesHash !== this.game.typesHash) {
+                throw new PurrError("PWB0008", `${asking} was given ${type.name} of the game "${type.game?.name}", ` +
+                    `and this simulation runs "${this.game.name}": import ${type.name} from the same game.js as the game you loaded`);
+            }
+        }
+        const name = typeof type === "string" ? type : type.name;
+        const number = this.typeOf.get(name);
+        if (number === undefined) {
+            throw new PurrError("PWB0006", `${asking}: the running game has no ${name}. Its module and program are of ` +
+                "two builds, or the name is wrong: run `purr web` again and reload the page");
+        }
+        return number;
+    }
+    /** @internal SimulatedHost's: an entity's component, as the last frame showed it, read once a frame. */
+    valuesOf(entity, component) {
+        const type = this.typeNumber(component, "a simulated class's field", "component");
+        return this.cached(entity, type);
+    }
+    /** @internal SimulatedHost's. */
+    singleValues(singleton) {
+        return this.single(singleton);
+    }
+    /** @internal SimulatedHost's: an entity's Transform, blended between ticks. */
+    placeOf(entity) {
+        if (this.transformNumber < 0)
+            return undefined;
+        const transform = this.cached(entity, this.transformNumber);
+        if (!transform)
+            return undefined;
+        return { position: transform.localPosition, rotation: transform.localRotation };
+    }
+    /** @internal SimulatedHost's: the entity's Owner's player, 0 for none. */
+    ownerOf(entity) {
+        if (this.ownerNumber < 0)
+            return 0;
+        return Number(this.cached(entity, this.ownerNumber)?.player ?? 0);
+    }
+    /** @internal SimulatedHost's. */
+    isMine(entity) { return entity.mine; }
+    /** @internal SimulatedHost's. */
+    isAlive(entity) { return entity.alive; }
+    /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects. */
+    sendCommand(command, values, entity) {
+        this.send(command, values, entity);
+    }
+    /** @internal A binding's: asks the program to include `type` in the view packet, rewriting this frame if needed. */
+    wantType(type) {
+        if (type < 0 || type >= this.schema.types.length)
+            return;
+        const word = type >>> 5;
+        const mask = 1 << (type & 31);
+        if ((this.wanted[word] & mask) !== 0)
+            return;
+        this.markWanted(type);
+        if (!this.viewWantEnabled)
+            return;
+        if (this.packet.view && !this.sentAll && (this.sent[word] & mask) === 0) {
+            this.sendWant();
+            this.reread();
+        }
+    }
+    /** @internal Test/benchmark helper: enables or disables `purr_page_view_want` filtering (default: true). */
+    setViewWant(enabled) {
+        this.check();
+        if (this.viewWantEnabled === enabled)
+            return;
+        this.viewWantEnabled = enabled;
+        const exports = this.page.exports();
+        if (!enabled) {
+            this.wantedDirty = false;
+            this.wantedSent = false;
+            exports?.purr_page_view_want?.(0, 0, 0);
+            if (this.packet.view)
+                this.reread();
+            else
+                this.sentAll = true;
+            return;
+        }
+        this.wantedDirty = this.schema.types.length > 0;
+        if (this.wantedDirty)
+            this.sendWant();
+        if (this.packet.view)
+            this.reread();
+    }
+    markWanted(type) {
+        if (type < 0 || type >= this.schema.types.length)
+            return;
+        const word = type >>> 5;
+        const mask = 1 << (type & 31);
+        if ((this.wanted[word] & mask) !== 0)
+            return;
+        this.wanted[word] |= mask;
+        const name = this.schema.types[type]?.name;
+        if (name)
+            this.wantedNames.add(name);
+        this.wantedDirty = true;
+    }
+    syncWantAfterBind() {
+        if (!this.wantedDirty || !this.viewWantEnabled || !this.packet.view || this.sentAll)
+            return;
+        let missing = false;
+        for (let i = 0; i < this.wanted.length; i++) {
+            if ((this.wanted[i] & ~this.sent[i]) !== 0) {
+                missing = true;
+                break;
+            }
+        }
+        if (!missing)
+            return;
+        this.sendWant();
+        this.reread();
+    }
+    /** Sends the current wanted bitset to the page program (`purr_page_view_want`). */
+    sendWant() {
+        const exports = this.page.exports();
+        const types = this.schema.types.length;
+        this.wantedDirty = false;
+        if (!exports?.purr_page_view_want || !types) {
+            this.wantedSent = false;
+            return;
+        }
+        const words = (types + 63) >>> 6;
+        // purr_page_view_want reads `words` u64s for match types followed by `words` u64s for local entities (zeros)
+        const bytes = words * 16;
+        const at = exports.purr_page_buffer(bytes);
+        if (!at) {
+            exports.purr_page_view_want(0, 0, 0);
+            this.wantedSent = false;
+            return;
+        }
+        const view = new DataView(this.page.memory().buffer, at, bytes);
+        for (let i = 0; i < words * 2; i++)
+            view.setUint32(i * 4, this.wanted[i], true);
+        for (let i = words * 2; i < words * 4; i++)
+            view.setUint32(i * 4, 0, true);
+        exports.purr_page_view_want(at, types, 0);
+        this.wantedSent = true;
+    }
+    /** Rewrites and re-parses the last frame's view packet (`purr_page_view_again`) so a first read sees live values. */
+    reread() {
+        const exports = this.page.exports();
+        if (!exports?.purr_page_view_again)
+            return false;
+        if (!exports.purr_page_view_again())
+            return false;
+        const buffer = this.page.memory().buffer;
+        const problem = this.packet.reread(buffer, exports.purr_page_view(), exports.purr_page_view_size());
+        if (problem)
+            throw this.fail(new PurrError("PWB0007", problem));
+        this.read = new WeakMap();
+        this.takeSent();
+        return true;
+    }
+    /** Records what bitset the packet currently in hand was written with. */
+    takeSent() {
+        if (!this.wantedSent) {
+            this.sentAll = true;
+            return;
+        }
+        if (this.sent.length !== this.wanted.length)
+            this.sent = new Uint32Array(this.wanted.length);
+        this.sent.set(this.wanted);
+        this.sentAll = false;
+    }
+    /** Resets and remaps the wanted bitset when a hot-reloaded build changes the layout (`gameHash`). */
+    reloadLayout(exports) {
+        const at = exports.purr_page_schema();
+        const size = exports.purr_page_schema_size();
+        if (at && size > 0) {
+            const buffer = this.page.memory().buffer;
+            const next = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer).slice(at, at + size)));
+            this.schema = next;
+            this.typeOf.clear();
+            next.types.forEach((type, i) => {
+                if (!this.typeOf.has(type.name))
+                    this.typeOf.set(type.name, i);
+            });
+            this.values = new Values(next.types, next.enums ?? [], this.game.flags ?? []);
+            this.transformNumber = this.typeOf.get("Transform") ?? -1;
+            this.ownerNumber = this.typeOf.get("Owner") ?? -1;
+        }
+        const words = (this.schema.types.length + 63) >>> 6;
+        this.wanted = new Uint32Array(words * 2);
+        this.sent = new Uint32Array(words * 2);
+        this.sentAll = true;
+        this.wantedSent = false;
+        this.wantedDirty = this.schema.types.length > 0;
+        this.read = new WeakMap();
+        if (this.transformNumber >= 0)
+            this.markWanted(this.transformNumber);
+        for (const name of this.wantedNames) {
+            const index = this.typeOf.get(name);
+            if (index !== undefined)
+                this.markWanted(index);
+        }
+        this.bindHearers();
+        if (this.viewWantEnabled)
+            this.sendWant();
+    }
+    cached(entity, type) {
+        this.check();
+        this.wantType(type);
+        if (this.readFrame !== this.packet.frame) {
+            this.readFrame = this.packet.frame;
+            // A new frame: what was read before is stale (entries of a WeakMap can't be cleared, so it's a new one)
+            this.read = new WeakMap();
+        }
+        let byType = this.read.get(entity);
+        if (!byType)
+            this.read.set(entity, byType = new Map());
+        if (byType.has(type))
+            return byType.get(type);
+        const at = entity.alive ? this.packet.valueOf(type, entity) : -1;
+        const values = at < 0 ? undefined : this.values.read(this.packet, type, at);
+        byType.set(type, values);
+        return values;
+    }
+    check() {
+        if (this.closed) {
+            throw new PurrError("PWB0009", "this simulation was closed: load the game again with Simulation.load");
+        }
+        if (this.failure)
+            throw this.failure;
+    }
+    /** @internal The program stopped: every later call says so. */
+    fail(error) {
+        if (!this.failure)
+            this.failure = error;
+        return this.failure;
+    }
+}
+function checkGame(game) {
+    const g = game;
+    if (!g || typeof g !== "object" || typeof g.runtime !== "string" || !g.program || typeof g.program.url !== "string"
+        || typeof g.typesHash !== "string") {
+        const component = g && typeof g === "object" && "kind" in g;
+        throw new PurrError("PWB0003", `Simulation.load takes the \`game\` export of the module purr web wrote ` +
+            `(\`import { game } from "./game/game.js"\`), and was given ${described(game)}` +
+            (component ? ", one of the game's components: pass `game` itself" : ""));
+    }
+}
+function checkOptions(options, known) {
+    if (!options || typeof options !== "object") {
+        throw new PurrError("PWB0010", `Simulation.load's options are an object, like { host: true }, and were ${described(options)}`);
+    }
+    for (const key of Object.keys(options)) {
+        if (!known.includes(key)) {
+            throw new PurrError("PWB0010", `Simulation.load has no option "${key}"; it takes ${known.join(", ")}`);
+        }
+    }
+    if (options.host && options.join) {
+        throw new PurrError("PWB0010", "Simulation.load was told to host a match and to join one: give `host: true` " +
+            "to open a match others join, or `join` with its room's code, not both");
+    }
+    if (options.join !== undefined && (typeof options.join !== "string" || !/^[0-9a-z]+(\/[0-9]+)?$/i.test(options.join))) {
+        throw new PurrError("PWB0010", `Simulation.load's \`join\` is a room's code, letters and digits as the host's ` +
+            `sim.status.room says it (like "K7QF2M"), and was ${described(options.join)}`);
+    }
+    if (options.canvas !== undefined && (typeof HTMLElement === "undefined" || !(options.canvas instanceof HTMLElement))) {
+        throw new PurrError("PWB0010", `Simulation.load's \`canvas\` is the element the game is played on, like ` +
+            `renderer.domElement, and was ${described(options.canvas)}`);
+    }
+    for (const key of ["relay", "projectKey"]) {
+        if (options[key] !== undefined && typeof options[key] !== "string") {
+            throw new PurrError("PWB0010", `Simulation.load's \`${key}\` is a string, and was ${described(options[key])}`);
+        }
+    }
+}
+/** Downloads purr.js and starts the program: resolves when it's ready for its first frame. */
+async function start(game, options, create) {
+    const words = [];
+    if (options.host)
+        words.push("--host");
+    if (options.join)
+        words.push("--join", options.join);
+    let refuse = () => { };
+    const failed = new Promise((_, no) => { refuse = no; });
+    failed.catch(() => { });
+    let simulation = null;
+    let over = false; // Its first failure is the one said: purr.js hears one from each thread that stops
+    const stopped = (error, failing = true) => {
+        if (over)
+            return;
+        over = true;
+        if (simulation)
+            simulation.fail(error);
+        else
+            refuse(error);
+        if (failing)
+            reportFailure(error);
+    };
+    // Its last lines are kept, for the failure's message (failure.ts)
+    const output = new Output();
+    const print = options.print ?? ((line) => console.log(line));
+    const printErr = options.printErr ?? ((line) => console.error(line));
+    const config = {
+        wait: true, // It starts when this says (Purr.start), its frames the page's (pageFrames)
+        pageFrames: true,
+        arguments: words,
+        print: (line) => { output.heard(line); print(line); },
+        printErr: (line) => { output.heard(line); printErr(line); },
+        onAbort: (error) => {
+            const program = globalThis.Purr.program?.() ?? null;
+            const { message, ...known } = failure(error, output.all(), program);
+            stopped(new PurrError("PWB0005", message, { cause: error, ...known }));
+        },
+        onExit: (code) => {
+            const { message, ...known } = failure(null, output.all(), null, code);
+            stopped(new PurrError("PWB0005", message, known), code !== 0); // A game that quit didn't fail
+        },
+    };
+    if (options.relay)
+        config.relay = options.relay;
+    if (options.projectKey)
+        config.projectKey = options.projectKey;
+    globalThis.Purr = config;
+    globalThis.PURR_FILES = { program: game.program, ...(game.pack ? { pack: game.pack } : {}) };
+    await Promise.race([script(game.runtime), failed]);
+    const page = globalThis.Purr;
+    page.start().catch(() => { }); // Its first frame is the page's to run; a failure comes through onAbort
+    // The program is ready once purr.js has downloaded and started it: its main makes the game, then waits for frames
+    for (;;) {
+        const exports = page.exports();
+        if (exports && exports.purr_page_ready && exports.purr_page_ready())
+            break;
+        if (exports && !exports.purr_page_ready) {
+            throw new PurrError("PWB0003", "the program the game module names isn't a page's (it has no purr_page_ready): " +
+                "build the game with `purr web`, not `purr build --web` or `purr unity --web`");
+        }
+        await Promise.race([new Promise(next => setTimeout(next, 4)), failed]);
+    }
+    const exports = page.exports();
+    const memory = page.memory();
+    const at = exports.purr_page_schema();
+    const size = exports.purr_page_schema_size();
+    // Copied out: the browser's decoder won't read memory the program shares with its threads
+    const schema = JSON.parse(new TextDecoder().decode(new Uint8Array(memory.buffer).slice(at, at + size)));
+    if (schema.typesHash !== game.typesHash) {
+        throw new PurrError("PWB0007", `game.js is of a build whose types hash is ${game.typesHash}, and the program it ` +
+            `loaded is of ${schema.typesHash}: the page has a module and a program of two builds. Run \`purr web\` again, ` +
+            "and reload the page with its cache emptied (the program may be an old copy)");
+    }
+    simulation = create(page, schema);
+    return simulation;
+}
+/** Runs purr.js in the page, as a script of its own (it reads its configuration from the page's globals). */
+function script(url) {
+    return new Promise((done, refuse) => {
+        const element = document.createElement("script");
+        element.src = url;
+        element.async = true;
+        element.onload = () => done();
+        element.onerror = () => refuse(new PurrError("PWB0004", `couldn't download ${url}, which runs the game: ` +
+            "serve the folder purr web built into with the page (a page opened from disk can't download it), " +
+            "and run `purr web` again if the file isn't there"));
+        document.head.appendChild(element);
+    });
+}
+//# sourceMappingURL=simulation.js.map

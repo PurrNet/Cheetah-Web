@@ -1,0 +1,154 @@
+// The values simulated TypeScript computes with (notes/three/typescript.md). In simulated code they're lowered to Purr's
+// float2, float3 and quaternion, and Purr's math runs them; here they're the page's own, which a view or the page's code
+// uses, and what the match's vectors are read as.
+/** Two numbers: a point or a direction on a plane. Immutable: each operation gives a new one. */
+export class Vec2 {
+    static zero = new Vec2(0, 0);
+    static one = new Vec2(1, 1);
+    x;
+    y;
+    constructor(x = 0, y = 0) {
+        this.x = x;
+        this.y = y;
+        Object.freeze(this);
+    }
+    add(v) { return new Vec2(this.x + v.x, this.y + v.y); }
+    sub(v) { return new Vec2(this.x - v.x, this.y - v.y); }
+    /** Each part times the other's. */
+    mul(v) { return new Vec2(this.x * v.x, this.y * v.y); }
+    scale(s) { return new Vec2(this.x * s, this.y * s); }
+    div(s) { return new Vec2(this.x / s, this.y / s); }
+    neg() { return new Vec2(-this.x, -this.y); }
+    dot(v) { return this.x * v.x + this.y * v.y; }
+    length() { return Math.sqrt(this.dot(this)); }
+    lengthSq() { return this.dot(this); }
+    distance(v) { return this.sub(v).length(); }
+    /** The same direction, one long; zero for a vector too short to have one. */
+    normalized() {
+        const sq = this.dot(this);
+        return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec2.zero : this.scale(1 / Math.sqrt(sq));
+    }
+    lerp(to, t) { return new Vec2(this.x + (to.x - this.x) * t, this.y + (to.y - this.y) * t); }
+    equals(v) { return this.x === v.x && this.y === v.y; }
+    toString() { return `(${this.x}, ${this.y})`; }
+}
+/** Three numbers: a point or a direction in space. Immutable: each operation gives a new one. */
+export class Vec3 {
+    static zero = new Vec3(0, 0, 0);
+    static one = new Vec3(1, 1, 1);
+    static up = new Vec3(0, 1, 0);
+    static down = new Vec3(0, -1, 0);
+    static right = new Vec3(1, 0, 0);
+    static left = new Vec3(-1, 0, 0);
+    /** +z, the way a rotation's front faces. */
+    static forward = new Vec3(0, 0, 1);
+    static back = new Vec3(0, 0, -1);
+    x;
+    y;
+    z;
+    constructor(x = 0, y = 0, z = 0) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        Object.freeze(this);
+    }
+    add(v) { return new Vec3(this.x + v.x, this.y + v.y, this.z + v.z); }
+    sub(v) { return new Vec3(this.x - v.x, this.y - v.y, this.z - v.z); }
+    /** Each part times the other's. */
+    mul(v) { return new Vec3(this.x * v.x, this.y * v.y, this.z * v.z); }
+    scale(s) { return new Vec3(this.x * s, this.y * s, this.z * s); }
+    div(s) { return new Vec3(this.x / s, this.y / s, this.z / s); }
+    neg() { return new Vec3(-this.x, -this.y, -this.z); }
+    dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; }
+    cross(v) {
+        return new Vec3(this.y * v.z - this.z * v.y, this.z * v.x - this.x * v.z, this.x * v.y - this.y * v.x);
+    }
+    length() { return Math.sqrt(this.dot(this)); }
+    lengthSq() { return this.dot(this); }
+    distance(v) { return this.sub(v).length(); }
+    /** The same direction, one long; zero for a vector too short to have one. */
+    normalized() {
+        const sq = this.dot(this);
+        return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec3.zero : this.scale(1 / Math.sqrt(sq));
+    }
+    lerp(to, t) {
+        return new Vec3(this.x + (to.x - this.x) * t, this.y + (to.y - this.y) * t, this.z + (to.z - this.z) * t);
+    }
+    /** At most `step` closer to `to`, never past it. */
+    moveTowards(to, step) {
+        const left = to.sub(this);
+        const length = left.length();
+        return length <= step || length === 0 ? to : this.add(left.scale(step / length));
+    }
+    equals(v) { return this.x === v.x && this.y === v.y && this.z === v.z; }
+    toString() { return `(${this.x}, ${this.y}, ${this.z})`; }
+}
+/** A rotation. Immutable: each operation gives a new one. */
+export class Quat {
+    static identity = new Quat(0, 0, 0, 1);
+    x;
+    y;
+    z;
+    w;
+    constructor(x = 0, y = 0, z = 0, w = 1) {
+        this.x = x;
+        this.y = y;
+        this.z = z;
+        this.w = w;
+        Object.freeze(this);
+    }
+    /** A turn of `angle` radians about `axis`. */
+    static axisAngle(axis, angle) {
+        const a = axis.normalized(), s = Math.sin(angle / 2);
+        return new Quat(a.x * s, a.y * s, a.z * s, Math.cos(angle / 2));
+    }
+    /** Turns about z, then x, then y, in radians (Unity's order). */
+    static euler(x, y, z) {
+        return Quat.axisAngle(Vec3.up, y).mul(Quat.axisAngle(Vec3.right, x)).mul(Quat.axisAngle(Vec3.forward, z));
+    }
+    /** The rotation that faces +z along `forward`, with +y toward `up`. */
+    static lookRotation(forward, up = Vec3.up) {
+        const f = forward.normalized();
+        if (f.lengthSq() === 0)
+            return Quat.identity;
+        let r = up.cross(f);
+        if (r.length() < 1e-5)
+            r = Math.abs(f.y) < 0.9 ? Vec3.up.cross(f) : Vec3.right.cross(f);
+        r = r.normalized();
+        const u = f.cross(r);
+        const m00 = r.x, m01 = u.x, m02 = f.x, m10 = r.y, m11 = u.y, m12 = f.y, m20 = r.z, m21 = u.z, m22 = f.z;
+        const trace = m00 + m11 + m22;
+        if (trace > 0) {
+            const s = Math.sqrt(trace + 1) * 2;
+            return new Quat((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s / 4);
+        }
+        if (m00 > m11 && m00 > m22) {
+            const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+            return new Quat(s / 4, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s);
+        }
+        if (m11 > m22) {
+            const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+            return new Quat((m01 + m10) / s, s / 4, (m12 + m21) / s, (m02 - m20) / s);
+        }
+        const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+        return new Quat((m02 + m20) / s, (m12 + m21) / s, s / 4, (m10 - m01) / s);
+    }
+    /** `q`'s rotation, then this one's. */
+    mul(q) {
+        return new Quat(this.w * q.x + this.x * q.w + this.y * q.z - this.z * q.y, this.w * q.y - this.x * q.z + this.y * q.w + this.z * q.x, this.w * q.z + this.x * q.y - this.y * q.x + this.z * q.w, this.w * q.w - this.x * q.x - this.y * q.y - this.z * q.z);
+    }
+    /** `v` turned by this rotation. */
+    rotate(v) {
+        const t = new Vec3(this.x, this.y, this.z).cross(v).scale(2);
+        return v.add(t.scale(this.w)).add(new Vec3(this.x, this.y, this.z).cross(t));
+    }
+    inverse() {
+        const sq = this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
+        return sq === 0 ? Quat.identity : new Quat(-this.x / sq, -this.y / sq, -this.z / sq, this.w / sq);
+    }
+    /** The way this rotation's front (+z) faces. */
+    forward() { return this.rotate(Vec3.forward); }
+    equals(q) { return this.x === q.x && this.y === q.y && this.z === q.z && this.w === q.w; }
+    toString() { return `(${this.x}, ${this.y}, ${this.z}, ${this.w})`; }
+}
+//# sourceMappingURL=math.js.map
