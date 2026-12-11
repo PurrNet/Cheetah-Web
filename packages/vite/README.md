@@ -6,7 +6,7 @@ Vite plugin for PurrNet Framework web games. Lowers simulated TypeScript (`Simul
 
 ```ts
 import { defineConfig } from "vite";
-import { purr } from "@purrnet/vite";
+import purr from "@purrnet/vite";
 
 export default defineConfig({
   plugins: [purr()],
@@ -17,4 +17,4 @@ export default defineConfig({
 
 - **`npm run dev`**: builds the simulation on startup, serves with `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers for threaded WebAssembly, rebuilds on save, and reports lowering/compiler diagnostics in Vite's error overlay at the TypeScript file and line.
 - **`npm run build`**: runs `vite build` first (which writes `src/game/game.js` and `src/game/game.d.ts`), then `tsc --noEmit`. On a fresh checkout, run `vite build` (or start `vite dev`) before running `tsc --noEmit` so `src/game/game.d.ts` exists.
-- **Toolchain**: `@purrnet/vite` automatically fetches the matching `purr` binary on first build, or uses `PURR_COMMAND` / `purr` on `PATH` when set.
+- **Toolchain**: `@purrnet/vite` automatically fetches the matching `purr` binary on first build, or uses `PURR_COMMAND` / `PURR` / `purr` on `PATH` when set.

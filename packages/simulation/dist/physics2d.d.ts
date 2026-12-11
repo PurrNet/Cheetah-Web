@@ -26,6 +26,7 @@ export declare namespace Physics2D {
         readonly fixedRotation?: boolean;
         readonly bullet?: boolean;
         readonly asleep?: boolean;
+        readonly rewind?: boolean;
         readonly lockPositionX?: boolean;
         readonly lockPositionY?: boolean;
         readonly paused?: boolean;
@@ -51,6 +52,7 @@ export declare namespace Physics2D {
         fixedRotation: boolean;
         bullet: boolean;
         asleep: boolean;
+        rewind: boolean;
         lockPositionX: boolean;
         lockPositionY: boolean;
         paused: boolean;
@@ -60,6 +62,7 @@ export declare namespace Physics2D {
         constructor(options?: BodyOptions);
     }
     interface BoxColliderOptions {
+        /** Full width and height in meters (not half-extents). */
         readonly size?: Vec2;
         readonly offset?: Vec2;
         readonly density?: f32;
@@ -243,6 +246,8 @@ export declare namespace Physics2D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
     interface CastOptions extends QueryOptions {
         readonly angle?: f32;
@@ -253,11 +258,15 @@ export declare namespace Physics2D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
     interface OverlapPointOptions {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
     /** Casts a 2D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */
     function raycast(_from: Vec2, _to: Vec2, _options?: QueryOptions): RayHit | null;

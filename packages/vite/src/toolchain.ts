@@ -38,11 +38,12 @@ export function useRelease(file: string | null, version?: string, retryMs = 1000
 
 /** The purr to run, or a refusal that says how to get one. Waits for the package's own while it's fetched. */
 export async function findPurr(named: string | undefined, root: string): Promise<string> {
-    const given = named ?? process.env.PURR_COMMAND;
+    const given = named ?? process.env.PURR_COMMAND ?? process.env.PURR;
     if (given) {
         const path = isAbsolute(given) ? given : resolve(root, given);
         if (!existsSync(path)) {
-            throw new Error(`purr: ${named ? "purr({ purr })" : "PURR_COMMAND"} names ${path}, which isn't there: ` +
+            const source = named ? "purr({ purr })" : process.env.PURR_COMMAND ? "PURR_COMMAND" : "PURR";
+            throw new Error(`purr: ${source} names ${path}, which isn't there: ` +
                 "name the purr program of a purr installation (its bin/purr)");
         }
         return path;

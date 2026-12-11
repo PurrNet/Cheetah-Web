@@ -25,6 +25,7 @@ export declare namespace Physics3D {
         readonly angularDamping?: f32;
         readonly bullet?: boolean;
         readonly asleep?: boolean;
+        readonly rewind?: boolean;
         readonly mass?: f32;
         readonly layer?: i32;
         readonly mask?: i32;
@@ -55,6 +56,7 @@ export declare namespace Physics3D {
         angularDamping: f32;
         bullet: boolean;
         asleep: boolean;
+        rewind: boolean;
         mass: f32;
         layer: i32;
         mask: i32;
@@ -73,6 +75,7 @@ export declare namespace Physics3D {
         constructor(options?: BodyOptions);
     }
     interface BoxColliderOptions {
+        /** Full width, height, and depth in meters (not half-extents). */
         readonly size?: Vec3;
         readonly offset?: Vec3;
         readonly rotation?: Quat;
@@ -184,6 +187,49 @@ export declare namespace Physics3D {
         bounce: f32;
         constructor(options?: MeshColliderOptions);
     }
+    interface CharacterControllerOptions {
+        /** Capsule radius in meters (default `0.5`). */
+        readonly radius?: f32;
+        /** Total capsule height in meters (default `2`). */
+        readonly height?: f32;
+        /** Capsule offset relative to the entity's position (default `Vec3.zero`). */
+        readonly offset?: Vec3;
+        /** Maximum walkable slope angle in degrees (default `45`). */
+        readonly slopeLimit?: f32;
+        /** Maximum step height climbed automatically in meters (default `0.3`). */
+        readonly stepOffset?: f32;
+        /** Distance kept from surfaces in meters (default `0.08`). */
+        readonly skinWidth?: f32;
+        /** Motions shorter than this are ignored in meters (default `0.001`). */
+        readonly minMoveDistance?: f32;
+        /** Off, `move`/`simpleMove` do nothing and nothing collides with it (default `true`). */
+        readonly enabled?: boolean;
+        /** Off, other bodies pass through it while its own moves still collide (default `true`). */
+        readonly detectCollisions?: boolean;
+    }
+    /** A 3D kinematic character controller (`Box3D.CharacterController` + kinematic `Box3D.Body` + `Box3D.Capsule`). */
+    class CharacterController implements PhysicsComponent<CharacterControllerOptions> {
+        readonly [PHYSICS_COMPONENT] = "Box3D.CharacterController";
+        readonly __override?: CharacterControllerOptions;
+        radius: f32;
+        height: f32;
+        offset: Vec3;
+        slopeLimit: f32;
+        stepOffset: f32;
+        skinWidth: f32;
+        minMoveDistance: f32;
+        enabled: boolean;
+        detectCollisions: boolean;
+        readonly velocity: Vec3;
+        readonly collisionFlags: i32;
+        constructor(options?: CharacterControllerOptions);
+        /** True when the last `move` / `simpleMove` touched ground below (`(collisionFlags & 4) !== 0`). */
+        get isGrounded(): boolean;
+        /** Moves the character by `motion` (meters this tick) with slide and step-up; returns collision flags (1 sides, 2 above, 4 below). Simulated code's. */
+        move(_motion: Vec3): i32;
+        /** Moves horizontally at `speed` (m/s) while applying gravity; returns whether the character is grounded. Simulated code's. */
+        simpleMove(_speed: Vec3): boolean;
+    }
     /** Shapes supported by 3D `cast`, `castAll` and `overlap` queries. */
     type CastShape = BoxCollider | SphereCollider | CapsuleCollider;
     /** Two 3D bodies started touching (or entered a trigger). Heard with `@on(Physics3D.Touched)`. */
@@ -227,6 +273,8 @@ export declare namespace Physics3D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
     interface CastOptions extends QueryOptions {
         readonly rotation?: Quat;
@@ -237,6 +285,8 @@ export declare namespace Physics3D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
     /** Casts a 3D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */
     function raycast(_from: Vec3, _to: Vec3, _options?: QueryOptions): RayHit | null;

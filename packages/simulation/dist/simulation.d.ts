@@ -5,6 +5,37 @@ import { Quat, Vec3 } from "./math.js";
 import { FramePacket, PacketEntity } from "./packet.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
 import { type SchemaEnum, type SchemaType } from "./values.js";
+/** Time-travel and recording options passed to `Simulation.load`. */
+export interface TimeTravelOptions {
+    /** Seconds of recent tick worlds to keep in memory for scrubbing and recording (0 disables). */
+    readonly keepSeconds?: number;
+}
+/** Snapshot of time-travel and replay state (`sim.travel`). */
+export interface TravelInfo {
+    readonly state: "off" | "none" | "live" | "paused" | "replay";
+    readonly first: number;
+    readonly kept: number;
+    readonly last: number;
+    readonly shown: number;
+    readonly tickRate: number;
+    readonly paused: boolean;
+    readonly replaying: boolean;
+    readonly playing: boolean;
+    readonly checked: number;
+    readonly differs: number;
+    readonly unreadable: number;
+    readonly otherBuild: number;
+    readonly background: boolean;
+    readonly followed: number;
+    readonly hash: string;
+    readonly expected: string;
+    readonly got: string;
+    readonly why: string;
+    readonly refused: string;
+    readonly fieldsReset: number;
+    readonly entitiesDropped: number;
+    readonly tasksDropped: number;
+}
 /** How the game's page connects to the runtime and reads devices. Use `Session` to open, join or leave a match. */
 export interface LoadOptions {
     /** Another relay's address, where the default (PurrLay) isn't the one. */
@@ -20,6 +51,19 @@ export interface LoadOptions {
      * presses and the wheel when they're over it, and its size is the game's screen. The whole window when left out.
      */
     readonly canvas?: HTMLElement;
+    /** Re-run every tick twice and report exact differing entity fields on nondeterminism. */
+    readonly desyncCheck?: boolean;
+    /** Keep recent ticks and record the match for time travel (`sim.pause()`, `sim.showTick(...)`, `sim.recording()`). */
+    readonly timeTravel?: TimeTravelOptions;
+    /** Optional in-memory checkpoint bytes (`sim.saveCheckpoint()`) to restore/migrate immediately after startup. */
+    readonly checkpoint?: Uint8Array;
+}
+/** Payload of the `purr:reload` custom event dispatched during Vite live hot reload. */
+export interface HotReloadDetail {
+    readonly module?: string;
+    readonly game?: Game;
+    readonly typesHash?: string;
+    readonly revision?: number;
 }
 /** The session, as the program says it after each frame. */
 export interface Status {
@@ -54,6 +98,22 @@ export interface PageExports {
     purr_page_view_size(): number;
     purr_page_view_want?(bits: number, types: number, prefabs: number): void;
     purr_page_view_again?(): number;
+    purr_page_desync_check?(on: number): void;
+    purr_page_travel?(): number;
+    purr_page_travel_keep?(seconds: number): void;
+    purr_page_pause?(paused: number): number;
+    purr_page_step?(): number;
+    purr_page_show?(tick: number): number;
+    purr_page_continue?(): number;
+    purr_page_recording?(): number;
+    purr_page_recording_size?(): number;
+    purr_page_replay?(data: number, size: number): number;
+    purr_page_replay_end?(): void;
+    purr_page_inspect?(): number;
+    purr_page_inspect_size?(): number;
+    purr_page_checkpoint_save?(): number;
+    purr_page_checkpoint_size?(): number;
+    purr_page_checkpoint_load?(data: number, size: number): number;
     purr_page_schema(): number;
     purr_page_schema_size(): number;
     purr_page_buffer(size: number): number;
@@ -83,7 +143,8 @@ export interface SimulationKind<T extends Simulation, O extends LoadOptions> {
 }
 export declare class Simulation implements SimulatedHost {
     /** The game this runs. */
-    readonly game: Game;
+    private _game;
+    get game(): Game;
     /** Each simulated class's objects, one an entity, made as the page first asks for it. */
     private readonly objects;
     /** Each defined entity bundle's live objects, one per entity, made as the page first asks for it. */
@@ -95,7 +156,11 @@ export declare class Simulation implements SimulatedHost {
     private body3dNumber;
     private body2dNumber;
     private ownerNumber;
-    private readonly page;
+    private page;
+    private readonly options;
+    private readonly previousHashes;
+    private desyncCheckOn;
+    private timeTravelKeepSeconds;
     private readonly devices;
     private readonly packet;
     private readonly typeOf;
@@ -128,6 +193,48 @@ export declare class Simulation implements SimulatedHost {
     private statusFrame;
     /** @internal Made by load(), through create(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions);
+    /** Turns single-machine tick re-execution desync checks on or off (reports differing fields as problems). */
+    setDesyncCheck(on: boolean): void;
+    /** Keeps the last `keepSeconds` of tick worlds for time travel and recording (0 turns it off). */
+    setTimeTravel(keepSeconds: number): void;
+    /** Pauses the match (or active recording) to inspect or scrub ticks. */
+    pause(): boolean;
+    /** Resumes the match from its latest tick (or resumes recording playback). */
+    resume(): boolean;
+    /** While paused, steps one tick forward. */
+    step(): boolean;
+    /** While paused or replaying, shows the world after `tick` ticks. */
+    showTick(tick: number): boolean;
+    /** While paused on an earlier tick, rewinds the match to that tick and continues from there. */
+    continueFromHere(): boolean;
+    /** Returns the match recording bytes (`.purrrec` format), or null if nothing is recorded. */
+    recording(): Uint8Array | null;
+    /** Replays a `.purrrec` recording from its first tick, paused. */
+    replay(bytes: Uint8Array): boolean;
+    /** Ends replay mode and returns to the match. */
+    endReplay(): void;
+    /** Full unblended inspect snapshot packet of the currently shown tick, or null if unavailable. */
+    inspect(): Uint8Array | null;
+    /** Packs the current match world and data layout into in-memory checkpoint bytes, or null if unavailable. */
+    saveCheckpoint(): Uint8Array | null;
+    /**
+     * Restores the match from in-memory checkpoint bytes, migrating world state by name (`purr_migrate`) if this
+     * build's data layout changed. Returns false if the runtime refused the checkpoint.
+     */
+    loadCheckpoint(bytes: Uint8Array): boolean;
+    /**
+     * Live-reloads this simulation with an updated game build (`nextGame`), saving the current match world as an
+     * in-memory checkpoint, booting the updated WASM runtime, and restoring/migrating the world via `purr_migrate`
+     * without reloading the page. Returns true if the saved checkpoint was restored into the new build.
+     */
+    reload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
+    /**
+     * Live-reloads the page's currently running simulation with `nextGame` (preserving and migrating its world state
+     * through an in-memory checkpoint). Returns false if no simulation is currently running.
+     */
+    static hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
+    /** Current time-travel and replay status (`first`, `kept`, `last`, `shown`, `hash`, `paused`, ...). */
+    get travel(): TravelInfo;
     /**
      * Loads the game's program and starts it: its match is Main's, or the one `options` says. Resolves once it's ready
      * for its first frame, which the page runs with `frame()`.
@@ -233,6 +340,9 @@ export declare class Simulation implements SimulatedHost {
     private reread;
     /** Records what bitset the packet currently in hand was written with. */
     private takeSent;
+    private isOurGame;
+    /** Installs a schema (at startup, on layout change, or on live hot reload) and remaps wanted types by name. */
+    private applySchema;
     /** Resets and remaps the wanted bitset when a hot-reloaded build changes the layout (`gameHash`). */
     private reloadLayout;
     /** @internal Hook for bindings (`@purrnet/three`) to refresh cached schema offsets on hot reload. */

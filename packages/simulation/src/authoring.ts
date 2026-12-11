@@ -2,6 +2,7 @@
 // match's kinds of entity. Its fields are the match's state, its marked methods run in the match's ticks (lowered to
 // Purr by @purrnet/vite), and on the page an object of the class is one entity of the match, its fields read live.
 
+import type { Chunk } from "./chunks.js";
 import { described, PurrError } from "./errors.js";
 import { Quat, Vec2, Vec3, type f32, type i32 } from "./math.js";
 import type { Component, Command, Entity, Game, Singleton } from "./types.js";
@@ -283,6 +284,7 @@ export type SpawnValues<T> = Partial<FieldsOf<T>> & {
     readonly position?: Vec3;
     readonly rotation?: Quat;
     readonly owner?: PlayerID;
+    readonly inChunk?: Chunk;
 };
 
 /** A simulated class's fields (its methods and Simulated's own members left out). */
@@ -391,6 +393,7 @@ export type EntitySpawnValues<D extends EntityDefinition> = {
     readonly rotation?: Quat;
     readonly angle?: f32;
     readonly owner?: PlayerID;
+    readonly inChunk?: Chunk;
 };
 
 /** One live entity of a `defineEntity` bundle: returned by `spawn` in simulated code and by `sim.entities(Def)` on the page. */
@@ -697,11 +700,13 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
         });
     }
     for (const [field, purr] of Object.entries(info.staticFields)) {
+        const fallback = (type as unknown as Record<string, unknown>)[field];
         Object.defineProperty(type, field, {
             configurable: true,
             get() {
                 const host = hosts.find(h => h.game === info.game || h.game.typesHash === info.game.typesHash);
-                return host && info.statics ? host.pageValue(host.singleValues(info.statics)?.[purr]) : undefined;
+                const val = host && info.statics ? host.singleValues(info.statics)?.[purr] : undefined;
+                return val !== undefined ? host!.pageValue(val) : fallback;
             },
             set(_: unknown) {
                 throw new PurrError("PWB0015", `the page set ${info.name}.${field}, which is the match's: change it in ` +
@@ -722,7 +727,7 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
                 }
                 if (given.length > values.length) {
                     throw new PurrError("PWB0013", `${info.name}.${name} takes ${values.length ? values.join(", ") : "nothing"}` +
-                        `, and was given ${given.length} values: the sender is the match's to say, not the page's`);
+                        `, and was given ${given.length} values: injected parameters (such as Sender or component parameters like Physics3D.Body) are supplied by the match, not the page (mark them optional in TypeScript, e.g. \`sender?: Sender\`, \`body?: Physics3D.Body\`)`);
                 }
                 const sent: Record<string, unknown> = {};
                 sentAs.forEach((value, i) => { if (given[i] !== undefined) sent[value] = given[i]; });

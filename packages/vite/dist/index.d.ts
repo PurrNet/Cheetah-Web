@@ -1,4 +1,5 @@
 import type { Plugin } from "vite";
+export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, type BuildServerOptions, type BuiltServer, type RunServerOptions, } from "./server.js";
 export interface PurrOptions {
     /** Where purr web writes the module the page imports, from the project's root: "src/game" when left out. */
     readonly out?: string;
@@ -15,6 +16,8 @@ export interface PurrOptions {
     readonly tickRate?: number;
     /** The players a match takes: 16 when left out. */
     readonly maxPlayers?: number;
+    /** Lag-compensation collider history window in seconds (`0` disables history). */
+    readonly maxRewind?: number;
 }
 export default function purr(options?: PurrOptions): Plugin;
 //# sourceMappingURL=index.d.ts.map

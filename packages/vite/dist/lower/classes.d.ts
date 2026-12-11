@@ -19,6 +19,14 @@ export declare class Classes {
     timeScaled: boolean;
     /** First AST node that wrote `Match.timeScale`, used as origin for `PurrMatchTime` declarations. */
     timeScaleOrigin: ts.Node | null;
+    /** Built-in packages detected in simulated TypeScript. */
+    usesGeometry: boolean;
+    usesChunks: boolean;
+    usesBehaviorTrees: boolean;
+    usesAnimator: boolean;
+    /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
+    readonly behaviorAgentClasses: Set<SimClass>;
+    private readonly pendingBehaviorTrees;
     /** The methods marked @after or @before, said once every class is read. */
     private readonly orders;
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
@@ -80,5 +88,8 @@ export declare class Classes {
     setOf(key: PType | null, node: ts.Node): PType | null;
     private refuseType;
     private method;
+    private isBehaviorTreeField;
+    private parseBehaviorTrees;
+    private parseBtNode;
 }
 //# sourceMappingURL=classes.d.ts.map

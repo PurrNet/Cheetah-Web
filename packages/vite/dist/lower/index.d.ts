@@ -9,6 +9,8 @@ export interface Settings {
     readonly tickRate?: number;
     /** Players a match takes (16 when left out). */
     readonly maxPlayers?: number;
+    /** Lag-compensation collider history window in seconds (`0` disables history). */
+    readonly maxRewind?: number;
 }
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {

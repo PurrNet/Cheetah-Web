@@ -11,11 +11,27 @@ export type PType = {
 } | {
     readonly k: "vec3";
 } | {
+    readonly k: "int3";
+} | {
     readonly k: "quat";
 } | {
     readonly k: "player";
 } | {
     readonly k: "void";
+} | {
+    readonly k: "geoMesh";
+} | {
+    readonly k: "geoBounds";
+} | {
+    readonly k: "chunk";
+} | {
+    readonly k: "behaviorStatus";
+} | {
+    readonly k: "animator";
+} | {
+    readonly k: "animStateInfo";
+} | {
+    readonly k: "animTransitionInfo";
 }
 /** Text: TypeScript's string, Purr's. */
  | {
@@ -78,11 +94,19 @@ export declare const INT: PType;
 export declare const BOOL: PType;
 export declare const VEC2: PType;
 export declare const VEC3: PType;
+export declare const INT3: PType;
 export declare const QUAT: PType;
 export declare const PLAYER: PType;
 export declare const VOID: PType;
 export declare const TEXT: PType;
 export declare const BODY_TYPE: PType;
+export declare const GEO_MESH: PType;
+export declare const GEO_BOUNDS: PType;
+export declare const CHUNK: PType;
+export declare const BEHAVIOR_STATUS: PType;
+export declare const ANIMATOR: PType;
+export declare const ANIM_STATE_INFO: PType;
+export declare const ANIM_TRANSITION_INFO: PType;
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export declare function purrKeyType(type: PType): string;
 /** The type as Purr writes it. */
@@ -106,7 +130,7 @@ export interface SimParam {
     readonly node: ts.ParameterDeclaration;
     readonly type: PType;
     /** Sibling / ECS component parameter injected on a @simulate, @on or @command method. */
-    readonly component?: "simulated" | "physics";
+    readonly component?: "simulated" | "physics" | "animator";
 }
 export interface SimMethod {
     readonly name: string;
@@ -120,6 +144,8 @@ export interface SimMethod {
     readonly eventOf: SimClass | null;
     /** `@on(Physics3D.Touched)` / `@on(Physics2D.Touched)`: 3 or 2 for built-in physics events. */
     readonly eventPhysics?: 2 | 3;
+    /** `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`: chunk lifecycle event on the chunk entity. */
+    readonly eventChunk?: boolean;
     /** `@on(...) @local @verified`: heard once the server confirmed the event's tick. */
     readonly verified: boolean;
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
@@ -158,6 +184,11 @@ export type SimEntitySlot = {
     /** Parsed static option expressions from `new Physics3D.Body({ ... })`, by TS option name. */
     readonly options: ReadonlyMap<string, ts.Expression>;
     readonly node: ts.Node;
+} | {
+    readonly key: string;
+    readonly kind: "animator";
+    readonly options: ReadonlyMap<string, ts.Expression>;
+    readonly node: ts.Node;
 };
 /** A top-level `export const Name = defineEntity({ ... })` declaration. */
 export interface SimEntity {
@@ -172,6 +203,17 @@ export interface SimEntity {
     /** True if the bundle includes a Body component (so it uses Body's pose instead of Transform). */
     readonly hasBody: boolean;
 }
+export interface SimBehaviorTree {
+    readonly owner: SimClass;
+    readonly name: string;
+    readonly node: ts.PropertyDeclaration;
+    readonly holder: string;
+    readonly param: string;
+    readonly run: string;
+    readonly buildOps: readonly string[];
+    readonly leaves: readonly SimMethod[];
+    used: boolean;
+}
 export interface SimClass {
     readonly name: string;
     readonly kind: "simulated" | "input" | "event";
@@ -180,6 +222,7 @@ export interface SimClass {
     readonly doc: string;
     readonly fields: SimField[];
     readonly statics: SimField[];
+    readonly behaviorTrees: SimBehaviorTree[];
     readonly locals: string[];
     readonly methods: SimMethod[];
     /** Its statics' singleton in Purr, RunnerStatics. */

@@ -5,8 +5,8 @@ export interface PhysicsFieldSpec {
     readonly purr: string;
     /** TypeScript/lowerer PType for this field. */
     readonly type: PType;
-    /** Which Purr component holds this field: "self" (the component itself), "filter" (CollisionFilter), or "settings" (BodySettings, 3D only). */
-    readonly target: "self" | "filter" | "settings";
+    /** Which Purr component holds this field: "self" (the component itself), "filter" (CollisionFilter), "settings" (BodySettings, 3D only), or "capsule" (Box3D.Capsule for CharacterController). */
+    readonly target: "self" | "filter" | "settings" | "capsule";
     /** True when Purr stores this field as `long` (CollisionFilter.category / mask). */
     readonly asLong?: boolean;
 }

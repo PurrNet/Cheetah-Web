@@ -1,3 +1,4 @@
+import type { Chunk } from "./chunks.js";
 import { Quat, Vec2, Vec3, type f32, type i32 } from "./math.js";
 import type { Component, Command, Entity, Game, Singleton } from "./types.js";
 declare const playerBrand: unique symbol;
@@ -321,6 +322,7 @@ export type SpawnValues<T> = Partial<FieldsOf<T>> & {
     readonly position?: Vec3;
     readonly rotation?: Quat;
     readonly owner?: PlayerID;
+    readonly inChunk?: Chunk;
 };
 /** A simulated class's fields (its methods and Simulated's own members left out). */
 export type FieldsOf<T> = {
@@ -418,6 +420,7 @@ export type EntitySpawnValues<D extends EntityDefinition> = {
     readonly rotation?: Quat;
     readonly angle?: f32;
     readonly owner?: PlayerID;
+    readonly inChunk?: Chunk;
 };
 /** One live entity of a `defineEntity` bundle: returned by `spawn` in simulated code and by `sim.entities(Def)` on the page. */
 export type EntityInstance<D extends EntityDefinition = EntityDefinition> = EntityHandle & {

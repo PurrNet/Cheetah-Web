@@ -14,6 +14,9 @@ function filter(purr, asLong = false) {
 function settings(purr, type) {
     return { purr, type, target: "settings" };
 }
+function capsule(purr, type) {
+    return { purr, type, target: "capsule" };
+}
 export const PHYSICS3D_COMPONENTS = {
     Body: {
         dim: 3, tsName: "Body", purr: "Body", schemaName: "Box3D.Body", isCollider: false,
@@ -30,6 +33,7 @@ export const PHYSICS3D_COMPONENTS = {
             angularDamping: self("angularDamping", FLOAT),
             bullet: self("bullet", BOOL),
             asleep: self("asleep", BOOL),
+            rewind: self("rewind", BOOL),
             mass: self("mass", FLOAT),
             layer: filter("category", true),
             mask: filter("mask", true),
@@ -108,6 +112,22 @@ export const PHYSICS3D_COMPONENTS = {
             bounce: self("bounce", FLOAT),
         },
     },
+    CharacterController: {
+        dim: 3, tsName: "CharacterController", purr: "CharacterController", schemaName: "Box3D.CharacterController", isCollider: false,
+        fields: {
+            radius: capsule("radius", FLOAT),
+            height: capsule("height", FLOAT),
+            offset: capsule("offset", VEC3),
+            slopeLimit: self("slopeLimit", FLOAT),
+            stepOffset: self("stepOffset", FLOAT),
+            skinWidth: self("skinWidth", FLOAT),
+            minMoveDistance: self("minMoveDistance", FLOAT),
+            velocity: self("velocity", VEC3),
+            collisionFlags: self("collisionFlags", INT),
+            enabled: self("enabled", BOOL),
+            detectCollisions: self("detectCollisions", BOOL),
+        },
+    },
 };
 export const PHYSICS2D_COMPONENTS = {
     Body: {
@@ -127,6 +147,7 @@ export const PHYSICS2D_COMPONENTS = {
             fixedRotation: self("fixedRotation", BOOL),
             bullet: self("bullet", BOOL),
             asleep: self("asleep", BOOL),
+            rewind: self("rewind", BOOL),
             lockPositionX: self("lockPositionX", BOOL),
             lockPositionY: self("lockPositionY", BOOL),
             paused: self("paused", BOOL),

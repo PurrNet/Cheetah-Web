@@ -43,6 +43,7 @@ export namespace Physics2D {
         readonly fixedRotation?: boolean;
         readonly bullet?: boolean;
         readonly asleep?: boolean;
+        readonly rewind?: boolean;
         readonly lockPositionX?: boolean;
         readonly lockPositionY?: boolean;
         readonly paused?: boolean;
@@ -69,6 +70,7 @@ export namespace Physics2D {
         fixedRotation: boolean;
         bullet: boolean;
         asleep: boolean;
+        rewind: boolean;
         lockPositionX: boolean;
         lockPositionY: boolean;
         paused: boolean;
@@ -91,6 +93,7 @@ export namespace Physics2D {
             this.fixedRotation = options.fixedRotation ?? false;
             this.bullet = options.bullet ?? false;
             this.asleep = options.asleep ?? false;
+            this.rewind = options.rewind ?? false;
             this.lockPositionX = options.lockPositionX ?? false;
             this.lockPositionY = options.lockPositionY ?? false;
             this.paused = options.paused ?? false;
@@ -101,6 +104,7 @@ export namespace Physics2D {
     }
 
     export interface BoxColliderOptions {
+        /** Full width and height in meters (not half-extents). */
         readonly size?: Vec2;
         readonly offset?: Vec2;
         readonly density?: f32;
@@ -359,6 +363,8 @@ export namespace Physics2D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
 
     export interface CastOptions extends QueryOptions {
@@ -371,12 +377,16 @@ export namespace Physics2D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
 
     export interface OverlapPointOptions {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
 
     /** Casts a 2D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */

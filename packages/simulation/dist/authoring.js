@@ -376,11 +376,13 @@ export function bindSimulated(type, info) {
         });
     }
     for (const [field, purr] of Object.entries(info.staticFields)) {
+        const fallback = type[field];
         Object.defineProperty(type, field, {
             configurable: true,
             get() {
                 const host = hosts.find(h => h.game === info.game || h.game.typesHash === info.game.typesHash);
-                return host && info.statics ? host.pageValue(host.singleValues(info.statics)?.[purr]) : undefined;
+                const val = host && info.statics ? host.singleValues(info.statics)?.[purr] : undefined;
+                return val !== undefined ? host.pageValue(val) : fallback;
             },
             set(_) {
                 throw new PurrError("PWB0015", `the page set ${info.name}.${field}, which is the match's: change it in ` +
@@ -401,7 +403,7 @@ export function bindSimulated(type, info) {
                 }
                 if (given.length > values.length) {
                     throw new PurrError("PWB0013", `${info.name}.${name} takes ${values.length ? values.join(", ") : "nothing"}` +
-                        `, and was given ${given.length} values: the sender is the match's to say, not the page's`);
+                        `, and was given ${given.length} values: injected parameters (such as Sender or component parameters like Physics3D.Body) are supplied by the match, not the page (mark them optional in TypeScript, e.g. \`sender?: Sender\`, \`body?: Physics3D.Body\`)`);
                 }
                 const sent = {};
                 sentAs.forEach((value, i) => { if (given[i] !== undefined)

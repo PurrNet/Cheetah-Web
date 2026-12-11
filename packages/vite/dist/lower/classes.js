@@ -1,10 +1,10 @@
 // Reads the simulated classes of a program (notes/three/typescript.md, What you write): each class that extends
 // @purrnet/simulation's Simulated or Input, its fields and methods, with what's refused at its place.
 import ts from "@typescript/typescript6";
-import { BODY_TYPE, BOOL, FLOAT, INT, PLAYER, QUAT, TEXT, VEC2, VEC3, VOID, docOf, problemAt, purrWord, spoken, } from "./model.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, PLAYER, QUAT, TEXT, VEC2, VEC3, VOID, docOf, problemAt, purrWord, spoken, } from "./model.js";
 import { PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, } from "./physics.js";
 /** Where @purrnet/simulation's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|math|physics3d|physics2d|simulation)\.(?:d\.ts|ts)$/;
+const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator)\.(?:d\.ts|ts)$/;
 /** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker, symbol) {
     if (!symbol)
@@ -42,6 +42,14 @@ export class Classes {
     timeScaled = false;
     /** First AST node that wrote `Match.timeScale`, used as origin for `PurrMatchTime` declarations. */
     timeScaleOrigin = null;
+    /** Built-in packages detected in simulated TypeScript. */
+    usesGeometry = false;
+    usesChunks = false;
+    usesBehaviorTrees = false;
+    usesAnimator = false;
+    /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
+    behaviorAgentClasses = new Set();
+    pendingBehaviorTrees = [];
     /** The methods marked @after or @before, said once every class is read. */
     orders = [];
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
@@ -65,6 +73,7 @@ export class Classes {
             n++; return n; };
         for (const cls of [...this.all].sort((a, b) => depth(a) - depth(b)))
             this.read(cls);
+        this.parseBehaviorTrees();
         this.scanTimeScale();
         this.order();
         const names = new Map();
@@ -119,9 +128,9 @@ export class Classes {
         return null;
     }
     scanPhysics(node) {
-        if (ts.isIdentifier(node) && (node.text === "Physics3D" || node.text === "Physics2D")) {
+        if (ts.isIdentifier(node) && (node.text === "Physics3D" || node.text === "Physics2D" || node.text === "PurrMeshCollider")) {
             const own = ownName(this.checker, this.checker.getSymbolAtLocation(node));
-            if (own === "Physics3D")
+            if (own === "Physics3D" || own === "PurrMeshCollider")
                 this.usePhysics(3, node);
             else if (own === "Physics2D")
                 this.usePhysics(2, node);
@@ -242,14 +251,41 @@ export class Classes {
                 }
                 if (ts.isNewExpression(val)) {
                     const own = ownName(this.checker, this.checker.getSymbolAtLocation(val.expression));
+                    if (own === "PurrAnimator") {
+                        this.usesAnimator = true;
+                        const options = new Map();
+                        const args = val.arguments ?? [];
+                        if (args.length > 1) {
+                            this.problems.push(problemAt("PTS0002", val, "new PurrAnimator(...) takes at most one options object"));
+                            continue;
+                        }
+                        if (args.length === 1) {
+                            let arg = args[0];
+                            while (ts.isParenthesizedExpression(arg))
+                                arg = arg.expression;
+                            if (!ts.isObjectLiteralExpression(arg)) {
+                                this.problems.push(problemAt("PTS0002", arg, "new PurrAnimator({ ... }) takes an object literal of options"));
+                                continue;
+                            }
+                            for (const p of arg.properties) {
+                                if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) {
+                                    this.problems.push(problemAt("PTS0002", p, "options of PurrAnimator must be plain named properties"));
+                                    continue;
+                                }
+                                options.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
+                            }
+                        }
+                        slots.push({ key, kind: "animator", options, node: prop });
+                        continue;
+                    }
                     const spec = physicsComponentFromOwn(own);
                     if (spec) {
                         this.usePhysics(spec.dim, val);
                         if (entityDim === null)
                             entityDim = spec.dim;
-                        if (spec.tsName === "Body") {
+                        if (spec.tsName === "Body" || spec.tsName === "CharacterController") {
                             if (hasBody) {
-                                this.problems.push(problemAt("PTS0008", val, `${name} has more than one physics Body: an entity has at most one Body`));
+                                this.problems.push(problemAt("PTS0008", val, `${name} has more than one physics Body or CharacterController: a CharacterController already owns its kinematic Body`));
                                 continue;
                             }
                             hasBody = true;
@@ -499,7 +535,7 @@ export class Classes {
         const name = node.name.text;
         const cls = {
             name, kind: BASES[base], node, file, doc: docOf(node),
-            fields: [], statics: [], locals: [], methods: [], staticsName: `${name}Statics`,
+            fields: [], statics: [], behaviorTrees: [], locals: [], methods: [], staticsName: `${name}Statics`,
             base: null, isAbstract: (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Abstract) !== 0,
         };
         this.all.push(cls);
@@ -672,6 +708,14 @@ export class Classes {
             this.problems.push(problemAt("PTS0001", node, "an input has no statics: its fields are each player's"));
             return;
         }
+        if (this.isBehaviorTreeField(node)) {
+            if (!isStatic || !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Readonly)) {
+                this.problems.push(problemAt("PTS0004", node.name, `${name} is a BehaviorTree<T>, which must be \`static readonly\` so the compiler builds it once at match start`));
+                return;
+            }
+            this.pendingBehaviorTrees.push({ cls, node, name });
+            return;
+        }
         const type = this.fieldType(node);
         if (!type)
             return;
@@ -784,11 +828,35 @@ export class Classes {
                 case "i32": return INT;
                 case "Vec2": return VEC2;
                 case "Vec3": return VEC3;
+                case "Int3": return INT3;
                 case "Quat": return QUAT;
                 case "PlayerID":
                 case "Sender": return PLAYER;
                 case "Devices": return { k: "devices" };
                 case "BodyType": return BODY_TYPE;
+                case "Geometry.Mesh":
+                    this.usesGeometry = true;
+                    return GEO_MESH;
+                case "Geometry.Bounds":
+                    this.usesGeometry = true;
+                    return GEO_BOUNDS;
+                case "Chunk":
+                case "Chunks.Loading":
+                case "Chunks.Unloading":
+                    this.usesChunks = true;
+                    return CHUNK;
+                case "BehaviorStatus":
+                    this.usesBehaviorTrees = true;
+                    return BEHAVIOR_STATUS;
+                case "PurrAnimator":
+                    this.usesAnimator = true;
+                    return ANIMATOR;
+                case "AnimatorStateInfo":
+                    this.usesAnimator = true;
+                    return ANIM_STATE_INFO;
+                case "AnimatorTransitionInfo":
+                    this.usesAnimator = true;
+                    return ANIM_TRANSITION_INFO;
                 case "Simulated":
                 case "EntityHandle":
                 case "EntityTarget": return { k: "entity", of: null };
@@ -881,10 +949,28 @@ export class Classes {
             return VEC2;
         if (own === "Vec3")
             return VEC3;
+        if (own === "Int3")
+            return INT3;
         if (own === "Quat")
             return QUAT;
         if (own === "BodyType")
             return BODY_TYPE;
+        if (own === "Geometry.Mesh") {
+            this.usesGeometry = true;
+            return GEO_MESH;
+        }
+        if (own === "Geometry.Bounds") {
+            this.usesGeometry = true;
+            return GEO_BOUNDS;
+        }
+        if (own === "Chunk") {
+            this.usesChunks = true;
+            return CHUNK;
+        }
+        if (own === "BehaviorStatus") {
+            this.usesBehaviorTrees = true;
+            return BEHAVIOR_STATUS;
+        }
         const cls = this.classOf(type.getSymbol());
         if (cls)
             return typeOfClass(cls);
@@ -1014,6 +1100,7 @@ export class Classes {
             : ownedCommand ? marks.find(m => m.name === "command") : marks[0];
         let eventOf = null;
         let eventPhysics;
+        let eventChunk = false;
         if (mark) {
             switch (mark.name) {
                 case "simulate":
@@ -1031,7 +1118,12 @@ export class Classes {
                     const symbol = arg ? this.checker.getSymbolAtLocation(arg) : undefined;
                     const own = ownName(this.checker, symbol);
                     event = own?.startsWith("Events.") ? own.slice("Events.".length) : null;
-                    if (own?.startsWith("Physics3D.") && own.slice("Physics3D.".length) in PHYSICS3D_EVENTS) {
+                    if (own === "Chunks.Loading" || own === "Chunks.Unloading") {
+                        event = own;
+                        eventChunk = true;
+                        this.usesChunks = true;
+                    }
+                    else if (own?.startsWith("Physics3D.") && own.slice("Physics3D.".length) in PHYSICS3D_EVENTS) {
                         event = own.slice("Physics3D.".length);
                         eventPhysics = 3;
                         this.usePhysics(3, arg);
@@ -1046,7 +1138,7 @@ export class Classes {
                         event = custom.name;
                         eventOf = custom;
                     }
-                    else if (!eventPhysics && (!event || ![...EVENTS, ...SHOWN].includes(event))) {
+                    else if (!eventPhysics && !eventChunk && (!event || ![...EVENTS, ...SHOWN].includes(event))) {
                         this.problems.push(problemAt("PTS0004", mark.node, `@on takes one of the match's events: ` +
                             `${[...EVENTS, ...SHOWN].map(e => `Events.${e}`).join(", ")}, Physics3D/Physics2D events, ` +
                             "or a class that extends MatchEvent"));
@@ -1225,6 +1317,20 @@ export class Classes {
                 sender = { name: p.name.text, node: p, type };
                 return;
             }
+            if (type.k === "animator" && (kind === "simulate" || kind === "on" || kind === "command")) {
+                if (kind !== "command" && (p.questionToken || p.initializer)) {
+                    this.problems.push(problemAt("PTS0002", p, "an optional parameter isn't built (but a command's last, sender?: Sender)"));
+                    return;
+                }
+                if (seenComps.has("Animator.Animated")) {
+                    this.problems.push(problemAt("PTS0008", p, `${name} takes PurrAnimator twice`));
+                    return;
+                }
+                seenComps.add("Animator.Animated");
+                this.usesAnimator = true;
+                params.push({ name: p.name.text, node: p, type, component: "animator" });
+                return;
+            }
             if (type.k === "physicsComp" && (kind === "simulate" || kind === "on" || kind === "command")) {
                 if (type.name === "TilemapCollider") {
                     this.problems.push(problemAt("PTS0004", p, "TilemapCollider compiles into merged Box colliders at spawn time and cannot be taken as a system parameter"));
@@ -1246,6 +1352,10 @@ export class Classes {
             if (p.questionToken || p.initializer) {
                 this.problems.push(problemAt("PTS0002", p, `an optional parameter isn't built (but a command's ` +
                     "last, sender?: Sender)"));
+                return;
+            }
+            if (type.k === "chunk" && kind === "on" && eventChunk && i === 0) {
+                params.push({ name: p.name.text, node: p, type });
                 return;
             }
             if (type.k === "event") {
@@ -1356,6 +1466,7 @@ export class Classes {
         }
         const method = {
             name, node, owner: cls, kind, isStatic, event, eventOf, ...(eventPhysics ? { eventPhysics } : {}),
+            ...(eventChunk ? { eventChunk: true } : {}),
             verified, withOwnership, isAsync, params, sender, returns, doc: docOf(node),
             purr: `${cls.name}_${name}`, after: [], before: [], isAbstract,
         };
@@ -1364,6 +1475,131 @@ export class Classes {
             this.orders.push({ method, marks: orders });
         if (replaced && (kind === "simulate" || kind === "on"))
             this.replaces.set(method, replaced);
+    }
+    isBehaviorTreeField(node) {
+        if (node.type && ts.isTypeReferenceNode(node.type)) {
+            if (ownName(this.checker, this.checker.getSymbolAtLocation(node.type.typeName)) === "BehaviorTree")
+                return true;
+        }
+        if (node.initializer) {
+            const t = this.checker.getTypeAtLocation(node.initializer);
+            if (ownName(this.checker, t.getSymbol() ?? t.aliasSymbol) === "BehaviorTree")
+                return true;
+        }
+        return false;
+    }
+    parseBehaviorTrees() {
+        for (const item of this.pendingBehaviorTrees) {
+            const { cls, node, name } = item;
+            if (!node.initializer) {
+                this.problems.push(problemAt("PTS0004", node.name, `${name} must be initialized with a BehaviorTree expression (e.g. BehaviorTree.selector(...))`));
+                continue;
+            }
+            const buildOps = [];
+            const leaves = [];
+            if (!this.parseBtNode(node.initializer, cls, buildOps, leaves))
+                continue;
+            const prefix = `${cls.name}_${name}`;
+            const bt = {
+                owner: cls, name, node,
+                holder: `${prefix}_Holder`,
+                param: `bt_${prefix}`,
+                run: `${prefix}_Run`,
+                buildOps, leaves, used: false,
+            };
+            cls.behaviorTrees.push(bt);
+            this.behaviorAgentClasses.add(cls);
+            this.usesBehaviorTrees = true;
+        }
+    }
+    parseBtNode(expr, agent, buildOps, leaves) {
+        while (ts.isParenthesizedExpression(expr))
+            expr = expr.expression;
+        if (ts.isArrowFunction(expr)) {
+            if (expr.parameters.length !== 1 || !ts.isIdentifier(expr.parameters[0].name)) {
+                this.problems.push(problemAt("PTS0004", expr, `a BehaviorTree leaf arrow takes one parameter: g => g.attack()`));
+                return false;
+            }
+            const pname = expr.parameters[0].name.text;
+            let body = null;
+            if (!ts.isBlock(expr.body)) {
+                body = expr.body;
+            }
+            else if (expr.body.statements.length === 1 && ts.isReturnStatement(expr.body.statements[0]) && expr.body.statements[0].expression) {
+                body = expr.body.statements[0].expression;
+            }
+            if (body && ts.isCallExpression(body) && body.arguments.length === 0
+                && ts.isPropertyAccessExpression(body.expression) && ts.isIdentifier(body.expression.expression)
+                && body.expression.expression.text === pname) {
+                const mname = body.expression.name.text;
+                const method = agent.methods.find(m => m.name === mname && !m.isStatic && m.kind === "helper" && m.params.length === 0 && m.returns.k === "behaviorStatus");
+                if (method) {
+                    let idx = leaves.indexOf(method);
+                    if (idx < 0) {
+                        idx = leaves.length;
+                        leaves.push(method);
+                    }
+                    buildOps.push(`holder.tree.Leaf(${idx});`);
+                    return true;
+                }
+            }
+            this.problems.push(problemAt("PTS0004", expr, `a BehaviorTree<${agent.name}> leaf must call a parameterless method on ${agent.name} returning BehaviorStatus (e.g. g => g.attack())`));
+            return false;
+        }
+        if (ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression) && ts.isIdentifier(expr.expression.expression)
+            && ownName(this.checker, this.checker.getSymbolAtLocation(expr.expression.expression)) === "BehaviorTree") {
+            const op = expr.expression.name.text;
+            const args = expr.arguments;
+            if (op === "selector" || op === "sequence") {
+                if (args.length === 0) {
+                    this.problems.push(problemAt("PTS0004", expr, `BehaviorTree.${op} needs at least one child node`));
+                    return false;
+                }
+                buildOps.push(`holder.tree.${op === "selector" ? "Selector" : "Sequence"}();`);
+                for (const a of args)
+                    if (!this.parseBtNode(a, agent, buildOps, leaves))
+                        return false;
+                buildOps.push("holder.tree.End();");
+                return true;
+            }
+            if (op === "inverter" || op === "succeeder") {
+                if (args.length !== 1) {
+                    this.problems.push(problemAt("PTS0004", expr, `BehaviorTree.${op} takes one child node`));
+                    return false;
+                }
+                buildOps.push(`holder.tree.${op === "inverter" ? "Inverter" : "Succeeder"}();`);
+                if (!this.parseBtNode(args[0], agent, buildOps, leaves))
+                    return false;
+                buildOps.push("holder.tree.End();");
+                return true;
+            }
+            if (op === "repeat" || op === "cooldown") {
+                const count = args.length === 2 && ts.isNumericLiteral(args[0]) ? Number(args[0].text) : NaN;
+                if (!Number.isInteger(count)) {
+                    this.problems.push(problemAt("PTS0004", expr, `BehaviorTree.${op} takes a constant integer and one child node`));
+                    return false;
+                }
+                buildOps.push(`holder.tree.${op === "repeat" ? "Repeat" : "Cooldown"}(${count});`);
+                if (!this.parseBtNode(args[1], agent, buildOps, leaves))
+                    return false;
+                buildOps.push("holder.tree.End();");
+                return true;
+            }
+            if (op === "wait") {
+                const ticks = args.length === 1 && ts.isNumericLiteral(args[0]) ? Number(args[0].text) : NaN;
+                if (!Number.isInteger(ticks)) {
+                    this.problems.push(problemAt("PTS0004", expr, `BehaviorTree.wait takes a constant tick count`));
+                    return false;
+                }
+                buildOps.push(`holder.tree.Wait(${ticks});`);
+                return true;
+            }
+            if (op === "leaf" && args.length === 1) {
+                return this.parseBtNode(args[0], agent, buildOps, leaves);
+            }
+        }
+        this.problems.push(problemAt("PTS0004", expr, `not a compile-time BehaviorTree node: use BehaviorTree.selector, sequence, inverter, succeeder, repeat, cooldown, wait, or g => g.method()`));
+        return false;
     }
 }
 /** What a reference to a game's class is: an entity of a simulated class, an input, an event. */

@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import ts from "@typescript/typescript6";
 import { Classes, ownName } from "./classes.js";
 import {
-    anyNeeds, Code, componentName, componentsOf, floatText, Needs, purrText, sortedStatics, SUPPORT, textOf, zeroOf,
+    anyNeeds, Code, componentName, componentsOf, floatText, mergeNeeds, Needs, purrText, sortedStatics, SUPPORT, textOf, zeroOf,
     type Compile, type Context,
 } from "./code.js";
 import {
@@ -26,6 +26,8 @@ export interface Settings {
     readonly tickRate?: number;
     /** Players a match takes (16 when left out). */
     readonly maxPlayers?: number;
+    /** Lag-compensation collider history window in seconds (`0` disables history). */
+    readonly maxRewind?: number;
 }
 
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
@@ -141,7 +143,13 @@ export class Frontend {
             list.push(entityBindingOf(ent));
             bindings.set(ent.file.fileName, list);
         }
-        const packages = classes.physics === 3 ? ["box3d"] : classes.physics === 2 ? ["box2d"] : [];
+        const packages: string[] = [];
+        if (classes.physics === 3) packages.push("box3d");
+        else if (classes.physics === 2) packages.push("box2d");
+        if (classes.usesGeometry) packages.push("geometry");
+        if (classes.usesChunks) packages.push("chunks");
+        if (classes.usesBehaviorTrees) packages.push("behaviortrees");
+        if (classes.usesAnimator) packages.push("animator");
         return { purr: out.text(), packages, origins: out.origins, problems, files: bindings, texts,
                  empty: classes.all.length === 0 && classes.entities.length === 0 };
     }
@@ -196,6 +204,7 @@ class Writer {
         out.line(1, `title = ${JSON.stringify(this.settings.title)};`, null);
         if (this.settings.tickRate !== undefined) out.line(1, `tickRate = ${this.settings.tickRate};`, null);
         if (this.settings.maxPlayers !== undefined) out.line(1, `maxPlayers = ${this.settings.maxPlayers};`, null);
+        if (this.settings.maxRewind !== undefined && this.settings.maxRewind > 0) out.line(1, `maxRewind = ${this.settings.maxRewind};`, null);
         out.line(0, "}", null);
         out.blank();
         out.line(0, "scene Main { }", null);
@@ -234,6 +243,28 @@ class Writer {
             else this.function(next);
         }
         for (const shown of this.shown) this.shownEvent(shown);
+        this.writeBehaviorTrees();
+        if (this.classes.usesChunks && this.classes.physics === 3) {
+            out.blank();
+            out.line(0, "// Physics bodies carry Box3D.Body without Transform; include their Chunks.Viewer rows in Chunks.Streaming.wanted", null);
+            out.line(0, "[After(Chunks.Want)]", null);
+            out.line(0, "[Before(Chunks.Keep)]", null);
+            out.line(0, "system PurrWeb_ChunksBodyViewers3D(mut Chunks.Streaming s, query (Chunks.Viewer viewer, Box3D.Body body, without Transform) viewers)", null);
+            out.line(0, "{", null);
+            out.line(1, "foreach (var row in viewers)", null);
+            out.line(2, "Chunks.WantAt(s, row.viewer, row.body.position);", null);
+            out.line(0, "}", null);
+        } else if (this.classes.usesChunks && this.classes.physics === 2) {
+            out.blank();
+            out.line(0, "// Physics bodies carry Box2D.Body without Transform; include their Chunks.Viewer rows in Chunks.Streaming.wanted", null);
+            out.line(0, "[After(Chunks.Want)]", null);
+            out.line(0, "[Before(Chunks.Keep)]", null);
+            out.line(0, "system PurrWeb_ChunksBodyViewers2D(mut Chunks.Streaming s, query (Chunks.Viewer viewer, Box2D.Body body, without Transform) viewers)", null);
+            out.line(0, "{", null);
+            out.line(1, "foreach (var row in viewers)", null);
+            out.line(2, "Chunks.WantAt(s, row.viewer, float3(row.body.position.x, row.body.position.y, 0.0));", null);
+            out.line(0, "}", null);
+        }
         for (const ent of this.attachParts) this.attachPartsFunction(ent);
         for (const name of [...this.support].sort()) {
             out.blank();
@@ -339,6 +370,14 @@ class Writer {
             out.line(1, "extern void HoldStep();", at);
             out.line(0, "}", null);
         }
+        if (this.classes.usesAnimator) {
+            out.blank();
+            out.line(0, "[After(PurrMatchTimeTicks), Before(Animator.AnimatorStages.Step)]", at);
+            out.line(0, "system PurrWeb_ScaleAnimatorForTimeScale(PurrMatchTime clock, mut Animator.Clock animatorClock)", at);
+            out.line(0, "{", null);
+            out.line(1, "animatorClock.timeScale = clock.timeScale;", at);
+            out.line(0, "}", null);
+        }
     }
 
     /** The `View(...)` calls of a class's simulated methods, in the order they're written. */
@@ -426,15 +465,19 @@ class Writer {
 
     /** A field's initializer, as Purr's default: a constant. null for the type's zero. */
     private constant(node: ts.Expression, type: PType): string | null {
+        const resolveConst = (e: ts.Expression): ts.Expression | null => {
+            if (!ts.isIdentifier(e)) return null;
+            const sym = this.checker.getSymbolAtLocation(e);
+            const target = sym && (sym.flags & ts.SymbolFlags.Alias) ? this.checker.getAliasedSymbol(sym) : sym;
+            const declared = target?.valueDeclaration ?? target?.declarations?.[0];
+            if (declared && ts.isVariableDeclaration(declared) && declared.initializer
+                && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0) return declared.initializer;
+            return null;
+        };
         const number = (e: ts.Expression): number | null => {
             if (ts.isNumericLiteral(e)) return Number(e.text.replace(/_/g, ""));
-            if (ts.isIdentifier(e)) {
-                // A constant of the file (const SPEED = 4)
-                const declared = this.checker.getSymbolAtLocation(e)?.valueDeclaration;
-                if (declared && ts.isVariableDeclaration(declared) && declared.initializer
-                    && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0) return number(declared.initializer);
-                return null;
-            }
+            const init = resolveConst(e);
+            if (init) return number(init);
             if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken) {
                 const n = number(e.operand);
                 return n === null ? null : -n;
@@ -458,16 +501,15 @@ class Writer {
             if (n === 0) return null;
             return type.k === "int" ? String(n) : floatText(n);
         }
-        case "bool":
-            if (node.kind === ts.SyntaxKind.TrueKeyword) return "true";
-            if (node.kind === ts.SyntaxKind.FalseKeyword) return null;
+        case "bool": {
+            const expr = resolveConst(node) ?? node;
+            if (expr.kind === ts.SyntaxKind.TrueKeyword) return "true";
+            if (expr.kind === ts.SyntaxKind.FalseKeyword) return null;
             return refuse("true or false");
+        }
         case "text": {
-            // Written there, or a constant of the file (const CALLED = "bumper")
-            let written: ts.Expression = node;
-            const declared = ts.isIdentifier(node) ? this.checker.getSymbolAtLocation(node)?.valueDeclaration : undefined;
-            if (declared && ts.isVariableDeclaration(declared) && declared.initializer
-                && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0) written = declared.initializer;
+            // Written there, or a constant (local or imported: const CALLED = "bumper")
+            const written: ts.Expression = resolveConst(node) ?? node;
             const text = textOf(written);
             if (text === null) return refuse("a string written there");
             if (text === "") return null;
@@ -638,10 +680,17 @@ class Writer {
         if (!method.isStatic) {
             if (needs.transform) params.push(`${needs.transform === 2 ? "mut " : ""}Transform purrTransform`);
             if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
+            if (needs.capsule) params.push(`${needs.capsule === 2 ? "mut " : ""}Capsule purrCapsule`);
             if (needs.entity) params.push(`Entity<${cls.name}> purrEntity`);
         }
         if (needs.time) params.push("Time purrTime");
+        if (needs.viewTime) params.push("ViewTime purrViewTime");
         if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.chunksStreaming) params.push(`${needs.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
+        if (needs.behaviorAgent) params.push("mut BehaviorTrees.Agent purrAgent");
+        for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) {
+            params.push(`${bt.holder} ${bt.param}`);
+        }
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         if (needs.world) params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
@@ -677,6 +726,7 @@ class Writer {
         const values = method.params.map(p => purrLocal(p.name, this.classes.all));
         const params = [`Entity<${on.name}> purrTarget`];
         if (needs.time) params.push("Time purrTime");
+        if (needs.viewTime) params.push("ViewTime purrViewTime");
         if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
@@ -708,8 +758,10 @@ class Writer {
             for (const [cls, access] of componentsOf(n, owner)) passed.push(component(cls.name, access, target(cls)));
             if (n.transform) passed.push(component("Transform", n.transform, "purrTarget"));
             if (n.body) passed.push(component("Body", n.body, "purrTarget"));
+            if (n.capsule) passed.push(component("Capsule", n.capsule, "purrTarget"));
             if (n.entity) passed.push(target(owner));
             if (n.time) passed.push("purrTime");
+            if (n.viewTime) passed.push("purrViewTime");
             if (n.matchTime) passed.push("purrMatchTime");
             if (n.physics) passed.push("purrPhysics");
             for (const s of sortedStatics(n)) passed.push(`purr${s.name}Statics`);
@@ -747,16 +799,20 @@ class Writer {
         const params: string[] = [];
         const name = (n: string) => code.purrName(n);
         for (const p of method.params) if (p.type.k === "input") params.push(`${purrType(p.type)} ${name(p.name)}`);
-        if (!method.isStatic) {
+        if (method.eventChunk) {
+            const chunkParam = method.params.find(p => p.type.k === "chunk");
+            params.push(chunkParam ? `Chunks.Chunk ${name(chunkParam.name)}` : "with Chunks.Chunk");
+        } else if (!method.isStatic) {
             params.push(needs.self === 2 ? `mut ${cls.name} purrSelf` : needs.self ? `${cls.name} purrSelf` : `with ${cls.name}`);
             for (const [c, access] of componentsOf(needs, cls)) {
                 if (c !== cls) params.push(`${access === 2 ? "mut " : ""}${c.name} ${componentName(c, cls)}`);
             }
             if (needs.transform) params.push(`${needs.transform === 2 ? "mut " : ""}Transform purrTransform`);
-            if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
         } else if (method.event === "Started") {
             params.push("with Main");
         }
+        if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
+        if (needs.capsule) params.push(`${needs.capsule === 2 ? "mut " : ""}Capsule purrCapsule`);
         // Sibling / ECS component parameters (`body: Physics3D.Body`, `crate: CrateState`, etc.)
         for (const p of method.params) {
             if (!p.component) continue;
@@ -767,7 +823,13 @@ class Writer {
             else params.push(`with ${compType}`);
         }
         if (needs.time) params.push("Time purrTime");
+        if (needs.viewTime) params.push("ViewTime purrViewTime");
         if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.chunksStreaming) params.push(`${needs.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
+        if (needs.behaviorAgent) params.push("mut BehaviorTrees.Agent purrAgent");
+        for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) {
+            params.push(`${bt.holder} ${bt.param}`);
+        }
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         for (const [q, reads] of [...needs.queries].sort(([a], [b]) => a.name < b.name ? -1 : 1)) {
@@ -790,6 +852,14 @@ class Writer {
         const after = ordered(method.after), before = ordered(method.before);
         if (method.kind === "simulate" && needs.matchTime && !after.includes("PurrMatchTimeTicks")) {
             after.unshift("PurrMatchTimeTicks");
+        }
+        if (method.kind === "simulate" && after.length === 0 && before.length === 0) {
+            let animAccess = 0;
+            for (const p of method.params) {
+                if (p.component === "animator") animAccess = Math.max(animAccess, needs.paramAccess.get(p.name) ?? 0);
+            }
+            if (animAccess === 2) before.push("Animator.AnimatorStages.Step");
+            else if (animAccess === 1) after.push("Animator.AnimatorStages.Step");
         }
         const order = [...after.length ? [`After(${after.join(", ")})`] : [],
                        ...before.length ? [`Before(${before.join(", ")})`] : []];
@@ -826,6 +896,79 @@ class Writer {
             }
         }
         return false;
+    }
+
+    private writeBehaviorTrees(): void {
+        const out = this.out;
+        for (const cls of this.classes.all) {
+            for (const bt of cls.behaviorTrees) {
+                if (!bt.used) continue;
+                const origin = bt.node.name;
+                out.blank();
+                out.line(0, `singleton ${bt.holder}`, origin);
+                out.line(0, "{", null);
+                out.line(1, "BehaviorTrees.Tree tree;", origin);
+                out.line(0, "}", null);
+                out.blank();
+                out.line(0, `event(EarlySpawned) ${bt.holder}_Init(with Main, mut ${bt.holder} holder)`, origin);
+                out.line(0, "{", null);
+                for (const op of bt.buildOps) out.line(1, op, origin);
+                out.line(0, "}", null);
+
+                const u = new Needs();
+                for (const leaf of bt.leaves) {
+                    const v = this.tree.variant(leaf, bt.owner, "function");
+                    const ln = this.helperNeeds.get(v.key);
+                    if (ln) mergeNeeds(u, ln);
+                }
+                const params: string[] = ["mut BehaviorTrees.Agent purrAgent", `${bt.holder} holder`, "Time purrTime"];
+                for (const [c, access] of componentsOf(u, bt.owner)) {
+                    params.push(`${access === 2 ? "mut " : ""}${c.name} ${componentName(c, bt.owner)}`);
+                }
+                if (u.transform) params.push(`${u.transform === 2 ? "mut " : ""}Transform purrTransform`);
+                if (u.body) params.push(`${u.body === 2 ? "mut " : ""}Body purrBody`);
+                if (u.capsule) params.push(`${u.capsule === 2 ? "mut " : ""}Capsule purrCapsule`);
+                if (u.entity) params.push(`Entity<${bt.owner.name}> purrEntity`);
+                if (u.viewTime) params.push("ViewTime purrViewTime");
+                if (u.matchTime) params.push(`${u.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+                if (u.chunksStreaming) params.push(`${u.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
+                if (u.physics) params.push(`${u.physics === 2 ? "mut " : ""}Physics purrPhysics`);
+                for (const s of sortedStatics(u)) params.push(`${u.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+                if (u.world) params.push(`${u.world === 2 ? "mut " : ""}World purrWorld`);
+
+                out.blank();
+                out.line(0, `BehaviorTrees.Status ${bt.run}(${params.join(", ")})`, origin);
+                out.line(0, "{", null);
+                out.line(1, "while (purrAgent.Next(holder.tree, purrTime.tick, out var purrLeaf))", origin);
+                out.line(1, "{", null);
+                out.line(2, "BehaviorTrees.Status purrStatus = purrLeaf switch", origin);
+                out.line(2, "{", null);
+                bt.leaves.forEach((leaf, i) => {
+                    const v = this.tree.variant(leaf, bt.owner, "function");
+                    const ln = this.helperNeeds.get(v.key) ?? new Needs();
+                    const args: string[] = [];
+                    for (const [c] of componentsOf(ln, bt.owner)) args.push(componentName(c, bt.owner));
+                    if (ln.transform) args.push("purrTransform");
+                    if (ln.body) args.push("purrBody");
+                    if (ln.capsule) args.push("purrCapsule");
+                    if (ln.entity) args.push("purrEntity");
+                    if (ln.time) args.push("purrTime");
+                    if (ln.viewTime) args.push("purrViewTime");
+                    if (ln.matchTime) args.push("purrMatchTime");
+                    if (ln.chunksStreaming) args.push("purrChunksStreaming");
+                    if (ln.physics) args.push("purrPhysics");
+                    for (const s of sortedStatics(ln)) args.push(`purr${s.name}Statics`);
+                    if (ln.world) args.push("purrWorld");
+                    out.line(3, `${i} => ${v.purr}(${args.join(", ")}),`, origin);
+                });
+                out.line(3, "_ => BehaviorTrees.Status.Failure", origin);
+                out.line(2, "};", null);
+                out.line(2, "purrAgent.Report(holder.tree, purrStatus);", origin);
+                out.line(1, "}", null);
+                out.line(1, "return purrAgent.last;", origin);
+                out.line(0, "}", null);
+            }
+        }
     }
 
     /** A view, or a method that hears an event here, is the page's: it reads the match, and doesn't set it. */
@@ -870,7 +1013,8 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
         const decorators = ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : [];
         const name = member.name && ts.isIdentifier(member.name) ? member.name.text : "";
         if (ts.isPropertyDeclaration(member)) {
-            if (cls.locals.includes(name)) decorators.forEach(whole);
+            const isStaticSim = cls.statics.some(f => f.name === name);
+            if (cls.locals.includes(name) || isStaticSim) decorators.forEach(whole);
             else whole(member);
         } else if (ts.isMethodDeclaration(member)) {
             const method = cls.methods.find(m => m.node === member);
@@ -906,10 +1050,12 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
 function entityBindingOf(ent: SimEntity): Binding {
     const slots = ent.slots.map(s => s.kind === "simulated"
         ? { key: s.key, kind: "simulated" as const, simulated: s.cls.name }
-        : {
-            key: s.key, kind: "component" as const, componentName: s.schemaName,
-            ...(s.tsName === "Body" ? { body: s.dim === 3 ? "3d" as const : "2d" as const } : {}),
-        });
+        : s.kind === "animator"
+            ? { key: s.key, kind: "component" as const, componentName: "Animator.Animated" }
+            : {
+                key: s.key, kind: "component" as const, componentName: s.schemaName,
+                ...(s.tsName === "Body" ? { body: s.dim === 3 ? "3d" as const : "2d" as const } : {}),
+            });
     const entityViews = ent.slots
         .filter((s): s is Extract<typeof s, { kind: "simulated" }> => s.kind === "simulated")
         .map(s => ({

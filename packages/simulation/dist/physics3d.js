@@ -37,6 +37,7 @@ export var Physics3D;
         angularDamping;
         bullet;
         asleep;
+        rewind;
         mass;
         layer;
         mask;
@@ -65,6 +66,7 @@ export var Physics3D;
             this.angularDamping = options.angularDamping ?? 0;
             this.bullet = options.bullet ?? false;
             this.asleep = options.asleep ?? false;
+            this.rewind = options.rewind ?? false;
             this.mass = options.mass ?? 0;
             this.layer = options.layer ?? 1;
             this.mask = options.mask ?? -1;
@@ -190,6 +192,47 @@ export var Physics3D;
         }
     }
     Physics3D.MeshCollider = MeshCollider;
+    /** A 3D kinematic character controller (`Box3D.CharacterController` + kinematic `Box3D.Body` + `Box3D.Capsule`). */
+    class CharacterController {
+        [PHYSICS_COMPONENT] = "Box3D.CharacterController";
+        radius;
+        height;
+        offset;
+        slopeLimit;
+        stepOffset;
+        skinWidth;
+        minMoveDistance;
+        enabled;
+        detectCollisions;
+        velocity;
+        collisionFlags;
+        constructor(options = {}) {
+            this.radius = options.radius ?? 0.5;
+            this.height = options.height ?? 2;
+            this.offset = options.offset ?? Vec3.zero;
+            this.slopeLimit = options.slopeLimit ?? 45;
+            this.stepOffset = options.stepOffset ?? 0.3;
+            this.skinWidth = options.skinWidth ?? 0.08;
+            this.minMoveDistance = options.minMoveDistance ?? 0.001;
+            this.enabled = options.enabled ?? true;
+            this.detectCollisions = options.detectCollisions ?? true;
+            this.velocity = Vec3.zero;
+            this.collisionFlags = 0;
+        }
+        /** True when the last `move` / `simpleMove` touched ground below (`(collisionFlags & 4) !== 0`). */
+        get isGrounded() {
+            return (this.collisionFlags & 4) !== 0;
+        }
+        /** Moves the character by `motion` (meters this tick) with slide and step-up; returns collision flags (1 sides, 2 above, 4 below). Simulated code's. */
+        move(_motion) {
+            throw simulatedOnly("Physics3D.CharacterController.move(...)");
+        }
+        /** Moves horizontally at `speed` (m/s) while applying gravity; returns whether the character is grounded. Simulated code's. */
+        simpleMove(_speed) {
+            throw simulatedOnly("Physics3D.CharacterController.simpleMove(...)");
+        }
+    }
+    Physics3D.CharacterController = CharacterController;
     /** Two 3D bodies started touching (or entered a trigger). Heard with `@on(Physics3D.Touched)`. */
     class Touched {
     }

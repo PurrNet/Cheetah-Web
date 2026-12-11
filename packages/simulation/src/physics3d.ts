@@ -45,6 +45,7 @@ export namespace Physics3D {
         readonly angularDamping?: f32;
         readonly bullet?: boolean;
         readonly asleep?: boolean;
+        readonly rewind?: boolean;
         readonly mass?: f32;
         readonly layer?: i32;
         readonly mask?: i32;
@@ -76,6 +77,7 @@ export namespace Physics3D {
         angularDamping: f32;
         bullet: boolean;
         asleep: boolean;
+        rewind: boolean;
         mass: f32;
         layer: i32;
         mask: i32;
@@ -105,6 +107,7 @@ export namespace Physics3D {
             this.angularDamping = options.angularDamping ?? 0;
             this.bullet = options.bullet ?? false;
             this.asleep = options.asleep ?? false;
+            this.rewind = options.rewind ?? false;
             this.mass = options.mass ?? 0;
             this.layer = options.layer ?? 1;
             this.mask = options.mask ?? -1;
@@ -124,6 +127,7 @@ export namespace Physics3D {
     }
 
     export interface BoxColliderOptions {
+        /** Full width, height, and depth in meters (not half-extents). */
         readonly size?: Vec3;
         readonly offset?: Vec3;
         readonly rotation?: Quat;
@@ -291,6 +295,73 @@ export namespace Physics3D {
         }
     }
 
+    export interface CharacterControllerOptions {
+        /** Capsule radius in meters (default `0.5`). */
+        readonly radius?: f32;
+        /** Total capsule height in meters (default `2`). */
+        readonly height?: f32;
+        /** Capsule offset relative to the entity's position (default `Vec3.zero`). */
+        readonly offset?: Vec3;
+        /** Maximum walkable slope angle in degrees (default `45`). */
+        readonly slopeLimit?: f32;
+        /** Maximum step height climbed automatically in meters (default `0.3`). */
+        readonly stepOffset?: f32;
+        /** Distance kept from surfaces in meters (default `0.08`). */
+        readonly skinWidth?: f32;
+        /** Motions shorter than this are ignored in meters (default `0.001`). */
+        readonly minMoveDistance?: f32;
+        /** Off, `move`/`simpleMove` do nothing and nothing collides with it (default `true`). */
+        readonly enabled?: boolean;
+        /** Off, other bodies pass through it while its own moves still collide (default `true`). */
+        readonly detectCollisions?: boolean;
+    }
+
+    /** A 3D kinematic character controller (`Box3D.CharacterController` + kinematic `Box3D.Body` + `Box3D.Capsule`). */
+    export class CharacterController implements PhysicsComponent<CharacterControllerOptions> {
+        readonly [PHYSICS_COMPONENT] = "Box3D.CharacterController";
+        declare readonly __override?: CharacterControllerOptions;
+        radius: f32;
+        height: f32;
+        offset: Vec3;
+        slopeLimit: f32;
+        stepOffset: f32;
+        skinWidth: f32;
+        minMoveDistance: f32;
+        enabled: boolean;
+        detectCollisions: boolean;
+        readonly velocity: Vec3;
+        readonly collisionFlags: i32;
+
+        constructor(options: CharacterControllerOptions = {}) {
+            this.radius = options.radius ?? 0.5;
+            this.height = options.height ?? 2;
+            this.offset = options.offset ?? Vec3.zero;
+            this.slopeLimit = options.slopeLimit ?? 45;
+            this.stepOffset = options.stepOffset ?? 0.3;
+            this.skinWidth = options.skinWidth ?? 0.08;
+            this.minMoveDistance = options.minMoveDistance ?? 0.001;
+            this.enabled = options.enabled ?? true;
+            this.detectCollisions = options.detectCollisions ?? true;
+            this.velocity = Vec3.zero;
+            this.collisionFlags = 0;
+        }
+
+        /** True when the last `move` / `simpleMove` touched ground below (`(collisionFlags & 4) !== 0`). */
+        get isGrounded(): boolean {
+            return (this.collisionFlags & 4) !== 0;
+        }
+
+        /** Moves the character by `motion` (meters this tick) with slide and step-up; returns collision flags (1 sides, 2 above, 4 below). Simulated code's. */
+        move(_motion: Vec3): i32 {
+            throw simulatedOnly("Physics3D.CharacterController.move(...)");
+        }
+
+        /** Moves horizontally at `speed` (m/s) while applying gravity; returns whether the character is grounded. Simulated code's. */
+        simpleMove(_speed: Vec3): boolean {
+            throw simulatedOnly("Physics3D.CharacterController.simpleMove(...)");
+        }
+    }
+
     /** Shapes supported by 3D `cast`, `castAll` and `overlap` queries. */
     export type CastShape = BoxCollider | SphereCollider | CapsuleCollider;
 
@@ -340,6 +411,8 @@ export namespace Physics3D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
 
     export interface CastOptions extends QueryOptions {
@@ -352,6 +425,8 @@ export namespace Physics3D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
+        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        readonly rewind?: boolean;
     }
 
     /** Casts a 3D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */

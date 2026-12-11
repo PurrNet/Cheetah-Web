@@ -10,9 +10,17 @@ export type PType =
     | { readonly k: "bool" }
     | { readonly k: "vec2" }
     | { readonly k: "vec3" }
+    | { readonly k: "int3" }
     | { readonly k: "quat" }
     | { readonly k: "player" }
     | { readonly k: "void" }
+    | { readonly k: "geoMesh" }
+    | { readonly k: "geoBounds" }
+    | { readonly k: "chunk" }
+    | { readonly k: "behaviorStatus" }
+    | { readonly k: "animator" }
+    | { readonly k: "animStateInfo" }
+    | { readonly k: "animTransitionInfo" }
     /** Text: TypeScript's string, Purr's. */
     | { readonly k: "text" }
     /** A list, TypeScript's `T[]`: a value the match copies where TypeScript would share it. */
@@ -40,11 +48,19 @@ export const INT: PType = { k: "int" };
 export const BOOL: PType = { k: "bool" };
 export const VEC2: PType = { k: "vec2" };
 export const VEC3: PType = { k: "vec3" };
+export const INT3: PType = { k: "int3" };
 export const QUAT: PType = { k: "quat" };
 export const PLAYER: PType = { k: "player" };
 export const VOID: PType = { k: "void" };
 export const TEXT: PType = { k: "text" };
 export const BODY_TYPE: PType = { k: "bodyType" };
+export const GEO_MESH: PType = { k: "geoMesh" };
+export const GEO_BOUNDS: PType = { k: "geoBounds" };
+export const CHUNK: PType = { k: "chunk" };
+export const BEHAVIOR_STATUS: PType = { k: "behaviorStatus" };
+export const ANIMATOR: PType = { k: "animator" };
+export const ANIM_STATE_INFO: PType = { k: "animStateInfo" };
+export const ANIM_TRANSITION_INFO: PType = { k: "animTransitionInfo" };
 
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export function purrKeyType(type: PType): string {
@@ -59,9 +75,17 @@ export function purrType(type: PType): string {
     case "bool": return "bool";
     case "vec2": return "float2";
     case "vec3": return "float3";
+    case "int3": return "int3";
     case "quat": return "quaternion";
     case "player": return "PlayerID";
     case "void": return "void";
+    case "geoMesh": return "Geometry.Mesh";
+    case "geoBounds": return "Geometry.Bounds";
+    case "chunk": return "Chunks.Chunk";
+    case "behaviorStatus": return "BehaviorTrees.Status";
+    case "animator": return "Animator.Animated";
+    case "animStateInfo": return "Animator.StateInfo";
+    case "animTransitionInfo": return "Animator.TransitionInfo";
     case "text": return "string";
     case "list": return `List<${purrType(type.of)}>`;
     case "map": return `Map<${purrKeyType(type.key)}, ${purrType(type.value)}>`;
@@ -85,9 +109,17 @@ export function spoken(type: PType): string {
     case "bool": return "a boolean";
     case "vec2": return "a Vec2";
     case "vec3": return "a Vec3";
+    case "int3": return "an Int3";
     case "quat": return "a Quat";
     case "player": return "a PlayerID";
     case "void": return "nothing";
+    case "geoMesh": return "a Geometry.Mesh";
+    case "geoBounds": return "a Geometry.Bounds";
+    case "chunk": return "a Chunk";
+    case "behaviorStatus": return "a BehaviorStatus";
+    case "animator": return "a PurrAnimator";
+    case "animStateInfo": return "an AnimatorStateInfo";
+    case "animTransitionInfo": return "an AnimatorTransitionInfo";
     case "text": return "a string";
     case "list": return `a list of ${spoken(type.of).replace(/^an? /, "")}s`;
     case "map": return "a Map";
@@ -135,7 +167,7 @@ export interface SimParam {
     readonly node: ts.ParameterDeclaration;
     readonly type: PType;
     /** Sibling / ECS component parameter injected on a @simulate, @on or @command method. */
-    readonly component?: "simulated" | "physics";
+    readonly component?: "simulated" | "physics" | "animator";
 }
 
 export interface SimMethod {
@@ -150,6 +182,8 @@ export interface SimMethod {
     readonly eventOf: SimClass | null;
     /** `@on(Physics3D.Touched)` / `@on(Physics2D.Touched)`: 3 or 2 for built-in physics events. */
     readonly eventPhysics?: 2 | 3;
+    /** `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`: chunk lifecycle event on the chunk entity. */
+    readonly eventChunk?: boolean;
     /** `@on(...) @local @verified`: heard once the server confirmed the event's tick. */
     readonly verified: boolean;
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
@@ -191,6 +225,12 @@ export type SimEntitySlot =
         /** Parsed static option expressions from `new Physics3D.Body({ ... })`, by TS option name. */
         readonly options: ReadonlyMap<string, ts.Expression>;
         readonly node: ts.Node;
+    }
+    | {
+        readonly key: string;
+        readonly kind: "animator";
+        readonly options: ReadonlyMap<string, ts.Expression>;
+        readonly node: ts.Node;
     };
 
 /** A top-level `export const Name = defineEntity({ ... })` declaration. */
@@ -207,6 +247,18 @@ export interface SimEntity {
     readonly hasBody: boolean;
 }
 
+export interface SimBehaviorTree {
+    readonly owner: SimClass;
+    readonly name: string;
+    readonly node: ts.PropertyDeclaration;
+    readonly holder: string;
+    readonly param: string;
+    readonly run: string;
+    readonly buildOps: readonly string[];
+    readonly leaves: readonly SimMethod[];
+    used: boolean;
+}
+
 export interface SimClass {
     readonly name: string;
     readonly kind: "simulated" | "input" | "event";
@@ -215,6 +267,7 @@ export interface SimClass {
     readonly doc: string;
     readonly fields: SimField[];
     readonly statics: SimField[];
+    readonly behaviorTrees: SimBehaviorTree[];
     readonly locals: string[];
     readonly methods: SimMethod[];
     /** Its statics' singleton in Purr, RunnerStatics. */

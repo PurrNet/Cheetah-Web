@@ -13,8 +13,8 @@ export interface PhysicsFieldSpec {
     readonly purr: string;
     /** TypeScript/lowerer PType for this field. */
     readonly type: PType;
-    /** Which Purr component holds this field: "self" (the component itself), "filter" (CollisionFilter), or "settings" (BodySettings, 3D only). */
-    readonly target: "self" | "filter" | "settings";
+    /** Which Purr component holds this field: "self" (the component itself), "filter" (CollisionFilter), "settings" (BodySettings, 3D only), or "capsule" (Box3D.Capsule for CharacterController). */
+    readonly target: "self" | "filter" | "settings" | "capsule";
     /** True when Purr stores this field as `long` (CollisionFilter.category / mask). */
     readonly asLong?: boolean;
 }
@@ -50,6 +50,10 @@ function settings(purr: string, type: PType): PhysicsFieldSpec {
     return { purr, type, target: "settings" };
 }
 
+function capsule(purr: string, type: PType): PhysicsFieldSpec {
+    return { purr, type, target: "capsule" };
+}
+
 export const PHYSICS3D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>> = {
     Body: {
         dim: 3, tsName: "Body", purr: "Body", schemaName: "Box3D.Body", isCollider: false,
@@ -66,6 +70,7 @@ export const PHYSICS3D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>> = {
             angularDamping: self("angularDamping", FLOAT),
             bullet: self("bullet", BOOL),
             asleep: self("asleep", BOOL),
+            rewind: self("rewind", BOOL),
             mass: self("mass", FLOAT),
             layer: filter("category", true),
             mask: filter("mask", true),
@@ -144,6 +149,22 @@ export const PHYSICS3D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>> = {
             bounce: self("bounce", FLOAT),
         },
     },
+    CharacterController: {
+        dim: 3, tsName: "CharacterController", purr: "CharacterController", schemaName: "Box3D.CharacterController", isCollider: false,
+        fields: {
+            radius: capsule("radius", FLOAT),
+            height: capsule("height", FLOAT),
+            offset: capsule("offset", VEC3),
+            slopeLimit: self("slopeLimit", FLOAT),
+            stepOffset: self("stepOffset", FLOAT),
+            skinWidth: self("skinWidth", FLOAT),
+            minMoveDistance: self("minMoveDistance", FLOAT),
+            velocity: self("velocity", VEC3),
+            collisionFlags: self("collisionFlags", INT),
+            enabled: self("enabled", BOOL),
+            detectCollisions: self("detectCollisions", BOOL),
+        },
+    },
 };
 
 export const PHYSICS2D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>> = {
@@ -164,6 +185,7 @@ export const PHYSICS2D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>> = {
             fixedRotation: self("fixedRotation", BOOL),
             bullet: self("bullet", BOOL),
             asleep: self("asleep", BOOL),
+            rewind: self("rewind", BOOL),
             lockPositionX: self("lockPositionX", BOOL),
             lockPositionY: self("lockPositionY", BOOL),
             paused: self("paused", BOOL),

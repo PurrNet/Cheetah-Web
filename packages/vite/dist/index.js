@@ -15,15 +15,60 @@ import MagicString from "magic-string";
 import { Frontend } from "./lower/index.js";
 import { said } from "./output.js";
 import { findPurr } from "./toolchain.js";
+export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
-const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers"];
+const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind"];
 // The dev server's page hears its game's program fail (@purrnet/simulation's `purr:failure` event, PWB0005) and says
-// so to the server, which puts it in the terminal and the overlay, as a build's error is
+// so to the server, which puts it in the terminal and the overlay, as a build's error is; and receives `purr:reload`
+// custom HMR events to live-migrate the running simulation via in-memory checkpoints without a full browser refresh.
 const FAILURES = "/@purrnet/vite/failures.js";
 const FAILURES_CLIENT = `addEventListener("purr:failure", event => {
     const error = event.detail;
     import.meta.hot?.send("purr:failure", { message: String(error?.message ?? error), at: error?.at ?? null });
 });
+if (import.meta.hot) {
+    import.meta.hot.on("purr:reload", async data => {
+        document.querySelectorAll("vite-error-overlay").forEach(el => el.remove());
+        const event = new CustomEvent("purr:reload", { detail: data, cancelable: true });
+        dispatchEvent(event);
+        if (event.defaultPrevented) return;
+        try {
+            const sep = data.module.includes("?") ? "&" : "?";
+            const next = await import(/* @vite-ignore */ \`\${data.module}\${sep}t=\${data.revision}\`);
+            if (next?.game) {
+                const { Simulation } = await import("@purrnet/simulation");
+                if (await Simulation.hotReload(next.game)) return;
+            }
+        } catch (error) {
+            console.error("purr: live reload failed, reloading page:", error);
+        }
+        location.reload();
+    });
+}
+`;
+// Appended to the generated `game.js` during `vite dev` so direct HMR updates accept and live-migrate the simulation
+// via `Simulation.hotReload` (falling back to a full reload only if the page does not accept or migration fails).
+const GAME_HMR_CLIENT = `if (import.meta.hot) {
+    import.meta.hot.accept(async next => {
+        if (!next?.game) {
+            import.meta.hot.invalidate();
+            return;
+        }
+        const event = new CustomEvent("purr:reload", {
+            detail: { game: next.game, typesHash: next.game.typesHash },
+            cancelable: true,
+        });
+        dispatchEvent(event);
+        if (event.defaultPrevented) return;
+        try {
+            const { Simulation } = await import("@purrnet/simulation");
+            if (await Simulation.hotReload(next.game)) return;
+        } catch (error) {
+            console.error("purr: live reload failed, reloading page:", error);
+        }
+        import.meta.hot.invalidate();
+    });
+}
 `;
 /** A file's path as TypeScript and Vite name it: forward slashes, no query; the drive's letter in one case. */
 function pathKey(path) {
@@ -50,6 +95,8 @@ export default function purr(options = {}) {
     let texts = new Map();
     /** The Purr purr web last built without an error: the same Purr isn't built again. */
     let builtPurr = null;
+    let started = false;
+    let reloadRevision = 0;
     async function build() {
         if (building) {
             again = true; // A change while it builds: built once more when it's done
@@ -57,11 +104,14 @@ export default function purr(options = {}) {
         }
         building = (async () => {
             let ok = false;
+            let rebuilt = false;
             do {
                 again = false;
-                ok = await buildOnce();
+                const step = await buildOnce();
+                ok = step.ok;
+                rebuilt = rebuilt || step.rebuilt;
             } while (again);
-            return ok;
+            return { ok, rebuilt };
         })();
         try {
             return await building;
@@ -75,16 +125,18 @@ export default function purr(options = {}) {
         bindings = new Map([...lowered.files].map(([file, list]) => [pathKey(file), list]));
         texts = new Map([...lowered.texts].map(([file, text]) => [pathKey(file), text]));
         if (lowered.problems.length) {
-            return fail(lowered.problems.map(p => ({
+            fail(lowered.problems.map(p => ({
                 kind: "error",
                 text: `${shown(p.file, config.root)}:${p.line}:${p.column}: error ${p.code}: ${p.message}`,
                 file: p.file, line: p.line, column: p.column,
             })));
+            return { ok: false, rebuilt: false };
         }
         if (lowered.empty) {
-            return fail([{ kind: "error", text: "the project has no simulated class: the game is the classes that " +
+            fail([{ kind: "error", text: "the project has no simulated class: the game is the classes that " +
                         "extend Simulated (export class Player extends Simulated { ... }), imported from @purrnet/simulation, " +
                         "in the files tsconfig.json includes" }]);
+            return { ok: false, rebuilt: false };
         }
         const purrFile = join(generated, "game.purr");
         const packagesFile = join(generated, "purr.packages");
@@ -109,7 +161,7 @@ export default function purr(options = {}) {
         const cacheKey = `${packagesText}\0${lowered.purr}`;
         if (builtPurr === cacheKey && existsSync(join(out, "game.js"))) {
             clearFailure();
-            return true;
+            return { ok: true, rebuilt: false };
         }
         const mode = options.mode ?? (config.command === "build" ? "distribution" : "debug");
         let command;
@@ -118,7 +170,8 @@ export default function purr(options = {}) {
         }
         catch (e) {
             // No purr, or the package's own wasn't fetched: said as a build's error, and the next build asks again
-            return fail([{ kind: "error", text: e instanceof Error ? e.message : String(e) }]);
+            fail([{ kind: "error", text: e instanceof Error ? e.message : String(e) }]);
+            return { ok: false, rebuilt: false };
         }
         const args = ["web", generated, "-o", out];
         if (mode !== "debug")
@@ -131,14 +184,43 @@ export default function purr(options = {}) {
             messages.push({ kind: "error", text: `purr web ended with ${result.code}` +
                     (lines ? `, having said:\n${lines}` : " and said nothing") });
         }
-        if (result.code !== 0)
-            return fail(messages);
+        if (result.code !== 0) {
+            fail(messages);
+            return { ok: false, rebuilt: false };
+        }
         for (const m of messages)
             logger.warn(prefixed(m.text), { timestamp: true });
         builtPurr = cacheKey;
         ignoreOutput();
         clearFailure();
-        return true;
+        if (started && server)
+            notifyReload();
+        return { ok: true, rebuilt: true };
+    }
+    function notifyReload() {
+        if (!server)
+            return;
+        const gameJs = join(out, "game.js");
+        const rel = relative(config.root, gameJs).split(sep).join("/");
+        const moduleUrl = rel.startsWith("/") ? rel : `/${rel}`;
+        let typesHash = "";
+        try {
+            const match = readFileSync(gameJs, "utf8").match(/typesHash:\s*"([0-9a-f]+)"/i);
+            if (match?.[1])
+                typesHash = match[1];
+        }
+        catch {
+            // Ignore unreadable file; client will still import moduleUrl
+        }
+        const mods = server.moduleGraph.getModulesByFile(gameJs.replace(/\\/g, "/"));
+        if (mods)
+            for (const mod of mods)
+                server.moduleGraph.invalidateModule(mod);
+        server.ws.send({
+            type: "custom",
+            event: "purr:reload",
+            data: { module: moduleUrl, typesHash, revision: ++reloadRevision },
+        });
     }
     function settings() {
         let title = options.title;
@@ -154,6 +236,7 @@ export default function purr(options = {}) {
             title: title || "game",
             ...(options.tickRate !== undefined ? { tickRate: options.tickRate } : {}),
             ...(options.maxPlayers !== undefined ? { maxPlayers: options.maxPlayers } : {}),
+            ...(options.maxRewind !== undefined ? { maxRewind: options.maxRewind } : {}),
         };
     }
     /** A message of purr's at a line of the Purr the TypeScript became: said at the TypeScript's line. */
@@ -300,13 +383,19 @@ export default function purr(options = {}) {
             mkdirSync(out, { recursive: true });
         },
         async buildStart() {
-            const ok = await build();
+            const { ok } = await build();
+            started = true;
             // `vite build` stops on it; the dev server serves on, its overlay saying what's wrong
             if (!ok && config.command === "build")
                 throw new Error(prefixed(`the game didn't build: ${failure?.text ?? ""}`));
         },
         async transform(code, id) {
-            if (!/\.(m|c)?tsx?(\?|$)/.test(id) || id.startsWith("\0"))
+            if (id.startsWith("\0"))
+                return null;
+            if (config.command === "serve" && pathKey(id) === pathKey(join(out, "game.js"))) {
+                return `${code}\n${GAME_HMR_CLIENT}`;
+            }
+            if (!/\.(m|c)?tsx?(\?|$)/.test(id))
                 return null;
             if (building)
                 await building;
@@ -324,6 +413,26 @@ export default function purr(options = {}) {
                     "it again"));
             }
             return bound(code, id, classes);
+        },
+        async handleHotUpdate(ctx) {
+            if (inside(ctx.file, out))
+                return [];
+            if (inside(ctx.file, resolve(config.root, "node_modules")))
+                return;
+            if (!/\.(m|c)?tsx?$/.test(ctx.file))
+                return;
+            const key = pathKey(ctx.file);
+            const isSimulated = bindings.has(key) || /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(await ctx.read());
+            if (!isSimulated)
+                return;
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            const { ok, rebuilt } = await build();
+            if (!ok || rebuilt)
+                return [];
+            return ctx.modules;
         },
         configureServer(dev) {
             server = dev;
@@ -387,6 +496,9 @@ function check(options) {
         if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
             throw new Error(prefixed(`purr({ ${key} }) is a whole number from 1, and was ${JSON.stringify(value)}`));
         }
+    }
+    if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
+        throw new Error(prefixed(`purr({ maxRewind }) is a finite number >= 0 (seconds), and was ${JSON.stringify(options.maxRewind)}`));
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(prefixed(`purr({ title }) is the game's name, a string, and was ${JSON.stringify(options.title)}`));

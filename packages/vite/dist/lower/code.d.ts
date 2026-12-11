@@ -1,6 +1,6 @@
 import ts from "@typescript/typescript6";
 import { type Classes } from "./classes.js";
-import { type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimMethod } from "./model.js";
+import { type Problem, type PType, type Shown, type SimBehaviorTree, type SimClass, type SimEntity, type SimMethod } from "./model.js";
 import type { Out } from "./out.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 /** None, read, written. */
@@ -10,9 +10,14 @@ export declare class Needs {
     self: Access;
     transform: Access;
     body: Access;
+    capsule: Access;
     physics: Access;
     time: boolean;
+    viewTime: boolean;
     matchTime: Access;
+    chunksStreaming: Access;
+    behaviorAgent: Access;
+    readonly behaviorTrees: Set<SimBehaviorTree>;
     world: Access;
     /** The entity itself (this): a function is handed it. */
     entity: boolean;
@@ -60,6 +65,7 @@ export interface Compile {
 export declare function componentsOf(needs: Needs, owner: SimClass): [SimClass, Access][];
 /** A component's parameter in a method of `owner`'s: its own is purrSelf, another class's purrUnit. */
 export declare function componentName(cls: SimClass, owner: SimClass): string;
+export declare function mergeNeeds(into: Needs, from: Needs): void;
 /** What a call through a reference that tests the entity's class reaches: what each case's body does. */
 export declare function anyNeeds(dispatch: Dispatch, helperNeeds: ReadonlyMap<string, Needs>): {
     needs: Needs;
@@ -97,6 +103,8 @@ export declare class Code {
     private readonly form;
     /** If this method takes a physics Body sibling parameter, its TS name (reused for `this.position` and `ignore: this`). */
     private readonly bodyParamName;
+    /** If this method takes a physics CapsuleCollider sibling parameter, its TS name (reused for CharacterController). */
+    private readonly capsuleParamName;
     /** Whether this method runs per-entity (non-static, OR static ECS system with component parameters). */
     private readonly hasMatchedEntity;
     /** Nesting depth of `for (... of Foo.findAll())` query loops (Purr forbids `await` inside query loops). */
@@ -225,6 +233,7 @@ export declare class Code {
     private physicsShapeArg;
     private parseOptionsMap;
     private queryFilterCode;
+    private queryRewind;
     /** `Physics3D.raycast / raycastAll / cast / castAll / overlap / inside` & `Physics2D.*` equivalents. */
     private physicsQuery;
     /** `Physics3D.distanceJoint(a, b, opts?)` -> `Spawn(Joint { a = ..., b = ..., ... }, DistanceJoint { ... })`. */
@@ -240,6 +249,17 @@ export declare class Code {
     private superCall;
     /** What a function of `owner`'s is handed from this code: its needs become this code's, as this code names them. */
     private handed;
+    private meshColliderCall;
+    private chunksCall;
+    private animParamCode;
+    private animStateCode;
+    private animatorMethod;
+    private animStateMethod;
+    private animTransitionMethod;
+    private entityExpr;
+    private geoMeshMethod;
+    private geoBoundsMethod;
+    private behaviorTreeCall;
     /** A method the match's code may call: one with no mark. */
     private unmarked;
     /**
@@ -257,7 +277,7 @@ export declare class Code {
     private instanceOf;
     private binary;
     private prefix;
-    /** The type two numbers are worked in: i32 when both are, f32 when either isn't. */
+    /** The type two numbers are worked in: i32 when both are (or an i32 with an integer literal), f32 otherwise. */
     private arith;
     private common;
     /** A value where a number of `type` is: an i32 in an f32's place as it is (Purr widens it). */

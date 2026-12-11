@@ -3,7 +3,7 @@
 // (notes/three/typescript.md) and lowered to the game by @purrnet/vite.
 
 export { Session, Simulation } from "./simulation.js";
-export type { ComponentOf, LoadOptions, Status } from "./simulation.js";
+export type { ComponentOf, HotReloadDetail, LoadOptions, Status, TimeTravelOptions, TravelInfo } from "./simulation.js";
 export { PurrError } from "./errors.js";
 export type { PurrErrorCode } from "./errors.js";
 export type { Command, Component, Entity, Game, GameFile, Rotation, Singleton, Vector2, Vector3, Vector4 } from "./types.js";
@@ -43,3 +43,9 @@ export type {
 export { Physics3D } from "./physics3d.js";
 export type { BodyType } from "./physics3d.js";
 export { Physics2D } from "./physics2d.js";
+export { Geometry, PurrMeshCollider } from "./geometry.js";
+export { Chunk, Chunks, Int3 } from "./chunks.js";
+export { BehaviorStatus, BehaviorTree } from "./behavior-trees.js";
+export type { BehaviorNode } from "./behavior-trees.js";
+export { PurrAnimator } from "./animator.js";
+export type { AnimatorStateInfo, AnimatorTransitionInfo, PurrAnimatorOptions } from "./animator.js";
