@@ -2,5 +2,5 @@
 // A game's page doesn't need it.
 export { FramePacket, PacketEntity, SectionKind } from "./packet.js";
 export { described, PurrError } from "./errors.js";
-export { bindEvent, bindSimulated, simulatedInfo } from "./authoring.js";
+export { bindEntity, bindEvent, bindSimulated, entityInfo, simulatedInfo } from "./authoring.js";
 //# sourceMappingURL=binding.js.map

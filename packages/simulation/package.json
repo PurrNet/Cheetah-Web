@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/simulation",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "A PurrNet Framework game on a web page: deterministic, server-authoritative, predicted and rolled back, built by purr web. Draws nothing; @purrnet/three shows it.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -17,6 +17,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "docs",
+    "README.md"
   ]
 }

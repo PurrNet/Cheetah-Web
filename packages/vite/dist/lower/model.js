@@ -10,6 +10,11 @@ export const QUAT = { k: "quat" };
 export const PLAYER = { k: "player" };
 export const VOID = { k: "void" };
 export const TEXT = { k: "text" };
+export const BODY_TYPE = { k: "bodyType" };
+/** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
+export function purrKeyType(type) {
+    return type.k === "entity" || type.k === "defined" ? "Entity" : purrType(type);
+}
 /** The type as Purr writes it. */
 export function purrType(type) {
     switch (type.k) {
@@ -23,10 +28,16 @@ export function purrType(type) {
         case "void": return "void";
         case "text": return "string";
         case "list": return `List<${purrType(type.of)}>`;
+        case "map": return `Map<${purrKeyType(type.key)}, ${purrType(type.value)}>`;
+        case "set": return `Set<${purrKeyType(type.of)}>`;
         case "entity": return type.of ? `Entity<${type.of.name}>` : "Entity";
         case "devices": return "Devices";
         case "input": return type.of.name;
         case "event": return type.name;
+        case "bodyType": return "BodyType";
+        case "rayHit": return "RayHit";
+        case "physicsComp": return type.purr;
+        case "defined": return `Entity<${type.of.name}>`;
     }
 }
 /** The type as TypeScript's author would say it, in a message. */
@@ -42,10 +53,16 @@ export function spoken(type) {
         case "void": return "nothing";
         case "text": return "a string";
         case "list": return `a list of ${spoken(type.of).replace(/^an? /, "")}s`;
+        case "map": return "a Map";
+        case "set": return "a Set";
         case "entity": return type.of ? `a ${type.of.name}` : "an entity";
         case "devices": return "the devices";
         case "input": return `a ${type.of.name}`;
-        case "event": return type.of ? `a ${type.name}` : `an Events.${type.name}`;
+        case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
+        case "bodyType": return "a BodyType";
+        case "rayHit": return `a Physics${type.dim}D.RayHit`;
+        case "physicsComp": return `a Physics${type.dim}D.${type.name}`;
+        case "defined": return `a ${type.of.name}`;
     }
 }
 export function sameType(a, b) {
@@ -56,9 +73,19 @@ export function sameType(a, b) {
     if (a.k === "input" && b.k === "input")
         return a.of === b.of;
     if (a.k === "event" && b.k === "event")
-        return a.name === b.name;
+        return a.name === b.name && a.physics === b.physics;
     if (a.k === "list" && b.k === "list")
         return sameType(a.of, b.of);
+    if (a.k === "map" && b.k === "map")
+        return sameType(a.key, b.key) && sameType(a.value, b.value);
+    if (a.k === "set" && b.k === "set")
+        return sameType(a.of, b.of);
+    if (a.k === "rayHit" && b.k === "rayHit")
+        return a.dim === b.dim;
+    if (a.k === "physicsComp" && b.k === "physicsComp")
+        return a.dim === b.dim && a.name === b.name;
+    if (a.k === "defined" && b.k === "defined")
+        return a.of === b.of;
     return true;
 }
 export function problemAt(code, node, message) {

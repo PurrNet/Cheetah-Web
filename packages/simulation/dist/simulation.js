@@ -1,9 +1,9 @@
 // A game on the page: purr.js runs its program (built by purr web), whose frames the page runs from its own loop
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
-import { boundClasses, boundEvents, entityOfObject, eventObject, hostStarted, hostStopped, simulatedInfo, simulatedObject, } from "./authoring.js";
+import { boundClasses, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventObject, hostStarted, hostStopped, simulatedInfo, simulatedObject, } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { described as failure, Output, reportFailure } from "./failure.js";
-import { Quat, Vec3 } from "./math.js";
+import { Quat, Vec2, Vec3 } from "./math.js";
 import { PageDevices } from "./input.js";
 import { FramePacket, PacketEntity } from "./packet.js";
 import { Values } from "./values.js";
@@ -15,10 +15,14 @@ export class Simulation {
     game;
     /** Each simulated class's objects, one an entity, made as the page first asks for it. */
     objects = new Map();
+    /** Each defined entity bundle's live objects, one per entity, made as the page first asks for it. */
+    definedObjects = new Map();
     /** The values the page read of an entity this frame, by component: read once a frame. */
     read = new WeakMap();
     readFrame = -1;
     transformNumber;
+    body3dNumber;
+    body2dNumber;
     ownerNumber;
     page;
     devices;
@@ -63,6 +67,8 @@ export class Simulation {
         });
         this.values = new Values(schema.types, schema.enums ?? [], game.flags ?? []);
         this.transformNumber = this.typeOf.get("Transform") ?? -1;
+        this.body3dNumber = this.typeOf.get("Box3D.Body") ?? -1;
+        this.body2dNumber = this.typeOf.get("Box2D.Body") ?? -1;
         this.ownerNumber = this.typeOf.get("Owner") ?? -1;
         const words = (schema.types.length + 63) >>> 6;
         this.wanted = new Uint32Array(words * 2);
@@ -70,6 +76,10 @@ export class Simulation {
         this.wantedDirty = schema.types.length > 0;
         if (this.transformNumber >= 0)
             this.markWanted(this.transformNumber);
+        if (this.body3dNumber >= 0)
+            this.markWanted(this.body3dNumber);
+        if (this.body2dNumber >= 0)
+            this.markWanted(this.body2dNumber);
         this.bindHearers();
         hostStarted(this);
     }
@@ -102,7 +112,7 @@ export class Simulation {
         }
     }
     /** @internal The options load takes. */
-    static optionNames = ["host", "join", "relay", "projectKey", "print", "printErr", "canvas"];
+    static optionNames = ["relay", "projectKey", "print", "printErr", "canvas"];
     /** @internal A binding's options, checked by its class. */
     static checkOwnOptions(_options) { }
     /** @internal */
@@ -277,6 +287,18 @@ export class Simulation {
     pageValue(value) {
         if (Array.isArray(value))
             return Object.freeze(value.map(v => this.pageValue(v)));
+        if (value instanceof Map) {
+            const out = new Map();
+            for (const [k, v] of value)
+                out.set(this.pageValue(k), this.pageValue(v));
+            return out;
+        }
+        if (value instanceof Set) {
+            const out = new Set();
+            for (const v of value)
+                out.add(this.pageValue(v));
+            return out;
+        }
         if (!(value instanceof PacketEntity))
             return value;
         const type = this.classOf(value);
@@ -307,12 +329,25 @@ export class Simulation {
         return this.lastStatus;
     }
     entities(component) {
+        const def = entityInfo(component, "entities");
         const type = this.typeNumber(component, "entities", "component");
         this.wantType(type);
         const entities = this.packet.entitiesWith(type, []);
+        if (def)
+            return entities.map(entity => this.definedObjectOf(def, entity));
         if (typeof component !== "function")
             return entities;
         return entities.map(entity => this.objectOf(component, entity));
+    }
+    /** @internal A binding's: the live object for a `defineEntity` bundle, the same one while the entity lives. */
+    definedObjectOf(info, entity) {
+        let map = this.definedObjects.get(info);
+        if (!map)
+            this.definedObjects.set(info, map = new WeakMap());
+        let object = map.get(entity);
+        if (!object)
+            map.set(entity, object = definedEntityObject(info, entity, this));
+        return object;
     }
     /**
      * @internal A binding's: the object that stands for `entity`, the same one while it lives. It's of the entity's own
@@ -335,7 +370,9 @@ export class Simulation {
      */
     get(entity, component) {
         const type = this.typeNumber(component, "get", "component");
-        const packetEntity = this.entity(entity, `get(entity, ${component.name})`);
+        const def = entityInfo(component, "get");
+        const label = def ? def.name : component.name;
+        const packetEntity = this.entity(entity, `get(entity, ${label})`);
         this.wantType(type);
         const at = this.packet.valueOf(type, packetEntity);
         return at < 0 ? undefined : this.values.read(this.packet, type, at);
@@ -429,29 +466,40 @@ export class Simulation {
      */
     typeNumber(type, asking, kind) {
         this.check();
+        let resolved;
         if (typeof type === "function") {
             const info = simulatedInfo(type, asking);
             if (!info || kind === "singleton" || kind === "command") {
                 const what = info ? `${info.name}, a simulated class` : described(type);
                 throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind ?? "component"}s, and was given ${what}`);
             }
-            type = info.component;
+            resolved = info.component;
         }
-        if (typeof type !== "string") {
+        else if (typeof type === "object" && type !== null && entityInfo(type, asking)) {
+            const def = entityInfo(type, asking);
+            if (kind === "singleton" || kind === "command") {
+                throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind}s, and was given ${def.name}, a defined entity`);
+            }
+            resolved = def.component;
+        }
+        else {
+            resolved = type;
+        }
+        if (typeof resolved !== "string") {
             const kinds = kind ? [kind] : ["component", "singleton", "command"];
-            if (!type || !kinds.includes(type.kind) || typeof type.name !== "string") {
+            if (!resolved || !kinds.includes(resolved.kind) || typeof resolved.name !== "string") {
                 const example = kind === "singleton" ? "Tally" : kind === "command" ? "Mark" : "Runner";
-                const what = type && typeof type === "object" && "kind" in type && typeof type.name === "string"
-                    ? `${type.name}, a ${type.kind}` : described(type);
+                const what = resolved && typeof resolved === "object" && "kind" in resolved && typeof resolved.name === "string"
+                    ? `${resolved.name}, a ${resolved.kind}` : described(resolved);
                 throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind ?? "component"}s, as the module ` +
                     `purr web wrote exports it (\`import { ${example} } from "./game/game.js"\`), and was given ${what}`);
             }
-            if (type.game !== this.game && type.game?.typesHash !== this.game.typesHash) {
-                throw new PurrError("PWB0008", `${asking} was given ${type.name} of the game "${type.game?.name}", ` +
-                    `and this simulation runs "${this.game.name}": import ${type.name} from the same game.js as the game you loaded`);
+            if (resolved.game !== this.game && resolved.game?.typesHash !== this.game.typesHash) {
+                throw new PurrError("PWB0008", `${asking} was given ${resolved.name} of the game "${resolved.game?.name}", ` +
+                    `and this simulation runs "${this.game.name}": import ${resolved.name} from the same game.js as the game you loaded`);
             }
         }
-        const name = typeof type === "string" ? type : type.name;
+        const name = typeof resolved === "string" ? resolved : resolved.name;
         const number = this.typeOf.get(name);
         if (number === undefined) {
             throw new PurrError("PWB0006", `${asking}: the running game has no ${name}. Its module and program are of ` +
@@ -464,18 +512,43 @@ export class Simulation {
         const type = this.typeNumber(component, "a simulated class's field", "component");
         return this.cached(entity, type);
     }
+    /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
+    valuesByName(entity, componentName) {
+        const type = this.typeOf.get(componentName);
+        if (type === undefined)
+            return undefined;
+        return this.cached(entity, type);
+    }
+    /** @internal SimulatedHost's: live Simulated object for an entity. */
+    simulatedFor(type, entity) {
+        return this.objectOf(type, entity);
+    }
     /** @internal SimulatedHost's. */
     singleValues(singleton) {
         return this.single(singleton);
     }
-    /** @internal SimulatedHost's: an entity's Transform, blended between ticks. */
+    /** @internal SimulatedHost's: an entity's Transform, or its Box3D.Body / Box2D.Body pose, blended between ticks. */
     placeOf(entity) {
-        if (this.transformNumber < 0)
-            return undefined;
-        const transform = this.cached(entity, this.transformNumber);
-        if (!transform)
-            return undefined;
-        return { position: transform.localPosition, rotation: transform.localRotation };
+        const packetEntity = entity;
+        if (this.transformNumber >= 0) {
+            const transform = this.cached(packetEntity, this.transformNumber);
+            if (transform)
+                return { position: transform.localPosition, rotation: transform.localRotation };
+        }
+        if (this.body3dNumber >= 0) {
+            const body = this.cached(packetEntity, this.body3dNumber);
+            if (body)
+                return { position: body.position, rotation: body.rotation };
+        }
+        if (this.body2dNumber >= 0) {
+            const body = this.cached(packetEntity, this.body2dNumber);
+            if (body) {
+                const p = body.position;
+                const angle = Number(body.angle ?? 0);
+                return { position: new Vec3(p.x, p.y, 0), rotation: Quat.axisAngle(Vec3.forward, angle) };
+            }
+        }
+        return undefined;
     }
     /** @internal SimulatedHost's: the entity's Owner's player, 0 for none. */
     ownerOf(entity) {
@@ -484,7 +557,30 @@ export class Simulation {
         return Number(this.cached(entity, this.ownerNumber)?.player ?? 0);
     }
     /** @internal SimulatedHost's. */
-    isMine(entity) { return entity.mine; }
+    isOwner(entity) { return entity.isOwner; }
+    /** @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match. */
+    request(kind, member, text = null, number = 0) {
+        this.check();
+        const exports = this.page.exports();
+        if (!exports?.purr_page_request) {
+            throw new PurrError("PWB0003", `${member}: the loaded program has no purr_page_request export; build it again with \`purr web\``);
+        }
+        let textPtr = 0;
+        if (text !== null) {
+            const bytes = new TextEncoder().encode(text);
+            textPtr = exports.purr_page_buffer(bytes.length + 1);
+            if (!textPtr) {
+                throw new PurrError("PWB0014", `${member}: text is too long (${bytes.length} bytes)`);
+            }
+            const mem = new Uint8Array(this.page.memory().buffer, textPtr, bytes.length + 1);
+            mem.set(bytes);
+            mem[bytes.length] = 0;
+        }
+        this.statusFrame = -1;
+        if (!exports.purr_page_request(kind, textPtr, number >>> 0)) {
+            throw new PurrError("PWB0014", `the program refused ${member}`);
+        }
+    }
     /** @internal SimulatedHost's. */
     isAlive(entity) { return entity.alive; }
     /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects. */
@@ -625,6 +721,8 @@ export class Simulation {
             });
             this.values = new Values(next.types, next.enums ?? [], this.game.flags ?? []);
             this.transformNumber = this.typeOf.get("Transform") ?? -1;
+            this.body3dNumber = this.typeOf.get("Box3D.Body") ?? -1;
+            this.body2dNumber = this.typeOf.get("Box2D.Body") ?? -1;
             this.ownerNumber = this.typeOf.get("Owner") ?? -1;
         }
         const words = (this.schema.types.length + 63) >>> 6;
@@ -636,15 +734,22 @@ export class Simulation {
         this.read = new WeakMap();
         if (this.transformNumber >= 0)
             this.markWanted(this.transformNumber);
+        if (this.body3dNumber >= 0)
+            this.markWanted(this.body3dNumber);
+        if (this.body2dNumber >= 0)
+            this.markWanted(this.body2dNumber);
         for (const name of this.wantedNames) {
             const index = this.typeOf.get(name);
             if (index !== undefined)
                 this.markWanted(index);
         }
         this.bindHearers();
+        this.onLayoutReload(this.schema);
         if (this.viewWantEnabled)
             this.sendWant();
     }
+    /** @internal Hook for bindings (`@purrnet/three`) to refresh cached schema offsets on hot reload. */
+    onLayoutReload(_schema) { }
     cached(entity, type) {
         this.check();
         this.wantType(type);
@@ -689,20 +794,16 @@ function checkGame(game) {
 }
 function checkOptions(options, known) {
     if (!options || typeof options !== "object") {
-        throw new PurrError("PWB0010", `Simulation.load's options are an object, like { host: true }, and were ${described(options)}`);
+        throw new PurrError("PWB0010", `Simulation.load's options are an object, like { canvas: renderer.domElement }, and were ${described(options)}`);
     }
     for (const key of Object.keys(options)) {
+        if (key === "host" || key === "join") {
+            throw new PurrError("PWB0010", `Simulation.load no longer takes \`${key}\`: call \`await Simulation.load(game)\` ` +
+                `and then \`Session.${key === "host" ? "open()" : "join(code)"}\``);
+        }
         if (!known.includes(key)) {
             throw new PurrError("PWB0010", `Simulation.load has no option "${key}"; it takes ${known.join(", ")}`);
         }
-    }
-    if (options.host && options.join) {
-        throw new PurrError("PWB0010", "Simulation.load was told to host a match and to join one: give `host: true` " +
-            "to open a match others join, or `join` with its room's code, not both");
-    }
-    if (options.join !== undefined && (typeof options.join !== "string" || !/^[0-9a-z]+(\/[0-9]+)?$/i.test(options.join))) {
-        throw new PurrError("PWB0010", `Simulation.load's \`join\` is a room's code, letters and digits as the host's ` +
-            `sim.status.room says it (like "K7QF2M"), and was ${described(options.join)}`);
     }
     if (options.canvas !== undefined && (typeof HTMLElement === "undefined" || !(options.canvas instanceof HTMLElement))) {
         throw new PurrError("PWB0010", `Simulation.load's \`canvas\` is the element the game is played on, like ` +
@@ -714,13 +815,82 @@ function checkOptions(options, known) {
         }
     }
 }
+const SESSION_REQUEST = {
+    START: 1,
+    JOIN: 2,
+    LEAVE: 4,
+    OPEN: 5,
+    CLOSE: 6,
+    KICK: 7,
+    KICK_ALL: 8,
+    END: 9,
+    BAN: 13,
+    UNBAN: 14,
+};
+function activeSimulation(member) {
+    if (!current || current === "loading") {
+        throw new PurrError("PWB0009", `${member} requires a running simulation: call \`await Simulation.load(game)\` first`);
+    }
+    return current;
+}
+function checkPlayer(member, player) {
+    if (typeof player !== "number" || !Number.isInteger(player) || player < 1) {
+        throw new PurrError("PWB0010", `${member} takes a player of the match (PlayerID from 1), and was given ${described(player)}`);
+    }
+    return player;
+}
+/**
+ * Opening, joining, leaving and managing the page's match session (plain import, one game loaded at a time).
+ * Call after `await Simulation.load(game)`.
+ */
+export const Session = Object.freeze({
+    open() {
+        activeSimulation("Session.open()").request(SESSION_REQUEST.OPEN, "Session.open()");
+    },
+    join(code) {
+        const sim = activeSimulation("Session.join(...)");
+        if (typeof code !== "string" || !/^[0-9a-z]+(\/[0-9]+)?$/i.test(code.trim())) {
+            throw new PurrError("PWB0010", `Session.join takes a room code, letters and digits as the host's ` +
+                `Session.room says it (like "K7QF2M"), and was given ${described(code)}`);
+        }
+        sim.request(SESSION_REQUEST.JOIN, "Session.join(...)", code.trim());
+    },
+    leave() {
+        activeSimulation("Session.leave()").request(SESSION_REQUEST.LEAVE, "Session.leave()");
+    },
+    kick(player, message = "") {
+        const sim = activeSimulation("Session.kick(...)");
+        sim.request(SESSION_REQUEST.KICK, "Session.kick(...)", message, checkPlayer("Session.kick(...)", player));
+    },
+    kickAll(message = "") {
+        activeSimulation("Session.kickAll()").request(SESSION_REQUEST.KICK_ALL, "Session.kickAll()", message);
+    },
+    ban(player, message = "") {
+        const sim = activeSimulation("Session.ban(...)");
+        sim.request(SESSION_REQUEST.BAN, "Session.ban(...)", message, checkPlayer("Session.ban(...)", player));
+    },
+    unban(player) {
+        const sim = activeSimulation("Session.unban(...)");
+        sim.request(SESSION_REQUEST.UNBAN, "Session.unban(...)", null, checkPlayer("Session.unban(...)", player));
+    },
+    close() {
+        activeSimulation("Session.close()").request(SESSION_REQUEST.CLOSE, "Session.close()");
+    },
+    end() {
+        activeSimulation("Session.end()").request(SESSION_REQUEST.END, "Session.end()");
+    },
+    start() {
+        activeSimulation("Session.start()").request(SESSION_REQUEST.START, "Session.start()");
+    },
+    get room() {
+        if (!current || current === "loading")
+            return "";
+        return current.status.room;
+    },
+});
 /** Downloads purr.js and starts the program: resolves when it's ready for its first frame. */
 async function start(game, options, create) {
     const words = [];
-    if (options.host)
-        words.push("--host");
-    if (options.join)
-        words.push("--join", options.join);
     let refuse = () => { };
     const failed = new Promise((_, no) => { refuse = no; });
     failed.catch(() => { });

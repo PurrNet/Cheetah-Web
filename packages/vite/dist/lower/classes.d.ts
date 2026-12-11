@@ -1,5 +1,6 @@
 import ts from "@typescript/typescript6";
-import { type PType, type Problem, type SimClass } from "./model.js";
+import { type PType, type Problem, type SimClass, type SimEntity } from "./model.js";
+import { type PhysicsDim } from "./physics.js";
 /** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
 export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined;
 export declare const EVENTS: readonly ["Started", "EarlySpawned", "Spawned", "Destroyed", "PlayerJoined", "PlayerLeft"];
@@ -7,7 +8,17 @@ export declare class Classes {
     private readonly checker;
     readonly all: SimClass[];
     readonly byNode: Map<ts.ClassDeclaration, SimClass>;
+    readonly entities: SimEntity[];
+    readonly byEntityNode: Map<ts.VariableDeclaration, SimEntity>;
     readonly problems: Problem[];
+    /** Which physics package the game uses (3 = Box3D, 2 = Box2D), or null when none. */
+    physics: PhysicsDim | null;
+    /** First AST node that referenced Physics3D / Physics2D, used as origin for `using Box3D;` / `using Box2D;`. */
+    physicsOrigin: ts.Node | null;
+    /** Whether any simulated method writes `Match.timeScale` (zero-cost when false). */
+    timeScaled: boolean;
+    /** First AST node that wrote `Match.timeScale`, used as origin for `PurrMatchTime` declarations. */
+    timeScaleOrigin: ts.Node | null;
     /** The methods marked @after or @before, said once every class is read. */
     private readonly orders;
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
@@ -15,6 +26,17 @@ export declare class Classes {
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above;
     constructor(checker: ts.TypeChecker, files: readonly ts.SourceFile[]);
+    /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */
+    usePhysics(dim: PhysicsDim, at: ts.Node): void;
+    /** The defined entity of a variable symbol's declaration. */
+    entityOf(symbol: ts.Symbol | undefined): SimEntity | undefined;
+    /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
+    bodyDimFor(cls: SimClass): PhysicsDim | null;
+    private scanPhysics;
+    /** Detects whether any simulated method writes `Match.timeScale`. */
+    private scanTimeScale;
+    private findEntity;
+    private findNestedEntity;
     /**
      * `@after(...)` and `@before(...)`: each a method of the match (`Wolf.prototype.move`), a class's @simulate methods
      * (`Sheep`), or every other @simulate method (`Stages.Tick`), as the Purr names of the systems or handlers.
@@ -44,12 +66,18 @@ export declare class Classes {
     private field;
     /** The type of a field: its annotation, or its initializer's. */
     private fieldType;
+    /** Reads explicit type arguments on `new Map<K, V>()` / `new Set<T>()` so `i32` is preserved instead of erasing to `number`. */
+    containerFromInit(init: ts.Expression, at: ts.Node, requireTypeArgs?: boolean): PType | null | undefined;
     /** A type as written. null after saying why the match can't hold it. */
     typeOfNode(node: ts.TypeNode, at: ts.Node): PType | null;
     /** A type TypeScript worked out (a field's initializer's). */
     private typeOfType;
     /** A list of `element`: of a value, not of another list. */
     private listOf;
+    /** A Map<K, V>: K is an i32, string, PlayerID or entity; V is a value or list. */
+    mapOf(key: PType | null, value: PType | null, node: ts.Node): PType | null;
+    /** A Set<K>: K is an i32, string, PlayerID or entity. */
+    setOf(key: PType | null, node: ts.Node): PType | null;
     private refuseType;
     private method;
 }

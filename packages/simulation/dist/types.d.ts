@@ -75,7 +75,7 @@ export interface Rotation {
 /** One of the match's entities (or this machine's own, `local`), for as long as it lives. */
 export interface Entity {
     /** It's this machine's player's (its Owner is this machine's player). */
-    readonly mine: boolean;
+    readonly isOwner: boolean;
     /** It's this machine's alone: a local entity, never sent, rolled back or hashed. */
     readonly local: boolean;
     /** It was in the last frame: false once it's destroyed. */

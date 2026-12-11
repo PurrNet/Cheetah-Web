@@ -3,8 +3,8 @@
 // Purr by @purrnet/vite), and on the page an object of the class is one entity of the match, its fields read live.
 
 import { described, PurrError } from "./errors.js";
-import { Quat, Vec3, type f32 } from "./math.js";
-import type { Component, Command, Game, Singleton } from "./types.js";
+import { Quat, Vec2, Vec3, type f32, type i32 } from "./math.js";
+import type { Component, Command, Entity, Game, Singleton } from "./types.js";
 
 declare const playerBrand: unique symbol;
 
@@ -15,15 +15,56 @@ export type PlayerID = number & { readonly [playerBrand]: true };
 export const noPlayer = 0 as PlayerID;
 
 /**
- * A command's last parameter, `sender?: Sender`: the player who sent it, which the match is handed. The page calls the
- * command without it (`runner.goTo(at)`).
+ * A command's last parameter, `sender: Sender` (or `sender?: Sender` when called directly from the page): the player
+ * who sent it, which the match is handed. A command either takes a `Sender` or is marked `@withOwnership`.
  */
 export type Sender = PlayerID;
 
-/** The tick's time, in simulated code. */
-export const Time: { readonly deltaTime: f32; readonly tick: number } = Object.freeze({
-    get deltaTime(): never { throw simulatedOnly("Time.deltaTime", "the length of a tick, read in simulated code"); },
-    get tick(): never { throw simulatedOnly("Time.tick", "the match's tick, read in simulated code"); },
+/** The match's clock, waits, and match-wide events, in simulated code. */
+export const Match: {
+    /** Sends `event` to the whole match: heard by static `@on(...)` methods. Simulated code's. */
+    send<E extends MatchEvent>(event: abstract new () => E, values?: EventValues<E>): void;
+    /** The tick's length in seconds, scaled by `Match.timeScale` (and the fixed step's length in physics touch handlers). Read in simulated code. */
+    readonly deltaTime: f32;
+    /** The length of a tick (and fixed step) in seconds, whatever `Match.timeScale` is. Read in simulated code. */
+    readonly fixedDeltaTime: f32;
+    /** The match's time in seconds since it started, scaled by `Match.timeScale`. Read in simulated code. */
+    readonly time: f32;
+    /** The match's time at the last fixed step in seconds. Read in simulated code. */
+    readonly fixedTime: f32;
+    /** The tick's unscaled length in seconds, in a match that sets `Match.timeScale`. Read in simulated code. */
+    readonly unscaledDeltaTime: f32;
+    /** The match's unscaled time in seconds since it started, in a match that sets `Match.timeScale`. Read in simulated code. */
+    readonly unscaledTime: f32;
+    /** The match's time scale (0 pauses, 1 is normal speed, between slows). Read or write in simulated code. */
+    timeScale: f32;
+    /** The match's current tick number, counting from 0: Purr's `Time.tick`. Read in simulated code. */
+    readonly tick: i32;
+    /** The length of a tick in seconds: Purr's `Time.dt`. Read in simulated code. */
+    readonly dt: f32;
+    /** The seconds since the match started: Purr's `Time.t`. Read in simulated code. */
+    readonly t: f32;
+    /** Waits `seconds` of the match's time (whole ticks, held by `Match.timeScale`). In `async` simulated methods. */
+    wait(seconds: f32): Promise<void>;
+    /** Waits one tick of the match. In `async` simulated methods. */
+    nextTick(): Promise<void>;
+} = Object.freeze({
+    send<E extends MatchEvent>(_event: abstract new () => E, _values?: EventValues<E>): void {
+        throw simulatedOnly("Match.send(...)", "a change to the match");
+    },
+    get deltaTime(): never { throw simulatedOnly("Match.deltaTime", "the length of a tick, read in simulated code"); },
+    get fixedDeltaTime(): never { throw simulatedOnly("Match.fixedDeltaTime", "the length of a fixed step, read in simulated code"); },
+    get time(): never { throw simulatedOnly("Match.time", "the match's time, read in simulated code"); },
+    get fixedTime(): never { throw simulatedOnly("Match.fixedTime", "the match's time at the last fixed step, read in simulated code"); },
+    get unscaledDeltaTime(): never { throw simulatedOnly("Match.unscaledDeltaTime", "the tick's unscaled length, read in simulated code"); },
+    get unscaledTime(): never { throw simulatedOnly("Match.unscaledTime", "the match's unscaled time, read in simulated code"); },
+    get timeScale(): never { throw simulatedOnly("Match.timeScale", "the match's time scale, read in simulated code"); },
+    set timeScale(_value: f32) { throw simulatedOnly("Match.timeScale", "the match's time scale, set in simulated code"); },
+    get tick(): never { throw simulatedOnly("Match.tick", "the match's tick, read in simulated code"); },
+    get dt(): never { throw simulatedOnly("Match.dt", "the length of a tick, read in simulated code"); },
+    get t(): never { throw simulatedOnly("Match.t", "the seconds since the match started, read in simulated code"); },
+    wait(_seconds: f32): Promise<void> { throw simulatedOnly("Match.wait(...)", "a wait in an async simulated method"); },
+    nextTick(): Promise<void> { throw simulatedOnly("Match.nextTick()", "a wait in an async simulated method"); },
 });
 
 /** The match's moments a method hears with `@on(Events.X)`. */
@@ -140,15 +181,18 @@ export function simulate(_method: Function, _context: ClassMethodDecoratorContex
 
 /** A method that runs when the match hears `event`: for each entity of its class, or once if the method is static. */
 export function on<E>(_event: abstract new (...args: never[]) => E):
-    (method: (this: never, event: E) => void, context: ClassMethodDecoratorContext) => void {
+    (method: (this: never, event: E, ...components: never[]) => void, context: ClassMethodDecoratorContext) => void {
     return () => {};
 }
 
 /**
  * A player's action, which the page calls on an entity (`runner.goTo(at)`): sent to the server and run in the match's
- * tick on every machine. Its last parameter is `sender?: Sender`, who sent it.
+ * tick on every machine. Takes `sender: Sender` (or `sender?: Sender`) or is marked `@withOwnership`.
  */
 export function command(_method: Function, _context: ClassMethodDecoratorContext): void {}
+
+/** With `@command`: only the player who owns the entity may send this command. */
+export function withOwnership(_method: Function, _context: ClassMethodDecoratorContext): void {}
 
 /** This machine's code, each frame, for each entity of its class the page shows: handed its model. */
 export function view(_method: Function, _context: ClassMethodDecoratorContext): void {}
@@ -174,6 +218,8 @@ export interface Stage { readonly [stageBrand]: true }
 export namespace Stages {
     /** Every @simulate method: `@before(Stages.Tick)` runs before all of them, `@after(Stages.Tick)` after. */
     export const Tick = Object.freeze({}) as Stage;
+    /** The physics step (Box3D or Box2D): `@before(Stages.Physics)` runs before it, `@after(Stages.Physics)` after. */
+    export const Physics = Object.freeze({}) as Stage;
 }
 
 /**
@@ -205,30 +251,27 @@ export interface ViewOptions {
 
 /**
  * This machine's, where it happens: in simulated code, `View(() => sound.play())` runs the function on each machine
- * once the tick has run there, as predicted (with `{ verified: true }`, once the server confirmed the tick). What it
- * reads of the match (`this.hp`, a local) is copied at that line.
+ * once the tick has run there, as predicted (`View({ verified: true }, () => ...)` runs once the server confirmed the
+ * tick). What it reads of the match (`this.hp`, a local) is copied at that line.
  */
-export function View(_show: () => void, _options?: ViewOptions): void {
+export function View(show: () => void): void;
+export function View(options: ViewOptions, show: () => void): void;
+export function View(_first: (() => void) | ViewOptions, _second?: () => void): void {
     throw simulatedOnly("View(() => ...)", "a line of simulated code that this machine shows");
 }
 
 /**
  * Something that happened in the match, which code hears with `@on(Hit)`: a class that extends MatchEvent, its fields
- * what it carries. Simulated code sends it (`target.send(Hit, { damage: 2 })`, or `Hit.send({ ... })` to the whole
- * match), and each machine shows it with an `@on(Hit) @local` method.
+ * what it carries. Simulated code sends it (`target.send(Hit, { damage: 2 })`, or `Match.send(Hit, { ... })` to the
+ * whole match), and each machine shows it with an `@on(Hit) @local` method.
  */
 export abstract class MatchEvent {
     constructor() {
         if (!making) {
             const name = new.target ? nameOf(new.target) : "An event";
             throw new PurrError("PWB0015", `${name} is one of the match's events, which simulated code sends ` +
-                `(target.send(${name}, { ... })); the page hears it in an @on(${name}) @local method`);
+                `(target.send(${name}, { ... }) or Match.send(${name}, { ... })); the page hears it in an @on(${name}) @local method`);
         }
-    }
-
-    /** Sends it to the whole match: heard by static `@on` methods, and by those that take no entity. Simulated code's. */
-    static send<E extends MatchEvent>(this: abstract new () => E, _values?: EventValues<E>): void {
-        throw simulatedOnly(`${nameOf(this)}.send(...)`, "a change to the match");
     }
 }
 
@@ -286,18 +329,107 @@ export interface EventInfo {
 export interface SimulatedHost {
     readonly game: Game;
     valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
+    valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     placeOf(entity: object): { position: Vec3; rotation: Quat } | undefined;
     ownerOf(entity: object): number;
-    isMine(entity: object): boolean;
+    isOwner(entity: object): boolean;
     isAlive(entity: object): boolean;
     sendCommand(command: Command, values: Record<string, unknown>, entity: object): void;
     /** A value as the page has it: one of the match's entities is the object of its simulated class. */
     pageValue(value: unknown): unknown;
+    /** The live Simulated instance for a given entity and class. */
+    simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T;
+}
+
+/** @internal Tag for built-in physics component instances used inside `defineEntity({ ... })`. */
+export const PHYSICS_COMPONENT: unique symbol = Symbol("purr.physicsComponent");
+
+/** A built-in component instance (such as `new Physics3D.Body(...)` or `new Physics2D.BoxCollider(...)`) placed in `defineEntity`. */
+export interface PhysicsComponent<O = object> {
+    readonly [PHYSICS_COMPONENT]: string;
+    /** @internal Carries the option type for `defineEntity(...).spawn(...)` overrides. */
+    readonly __override?: O;
+}
+
+/** A handle to one of the match's entities (a spawned `defineEntity` instance, a joint, or a `Simulated` object). */
+export interface EntityHandle extends Entity {
+    readonly position: Vec3;
+    readonly rotation: Quat;
+    readonly owner: PlayerID;
+    readonly isOwner: boolean;
+    readonly alive: boolean;
+    send<E extends MatchEvent>(event: abstract new () => E, values?: EventValues<E>): void;
+    giveOwnership(player: PlayerID): void;
+    removeOwnership(): void;
+    destroy(): void;
+}
+
+/** Anything that identifies an entity in simulated code (for joints, query `ignore`, and `inside(sensor)`). */
+export type EntityTarget = Simulated | EntityHandle | PhysicsComponent;
+
+/** One slot of a `defineEntity({ ... })` bundle: a `Simulated` class or a built-in component instance. */
+export type EntitySlot = (abstract new () => Simulated) | PhysicsComponent;
+
+/** The named components that make up an entity bundle in `defineEntity({ ... })`. */
+export type EntityDefinition = Record<string, EntitySlot>;
+
+/** What one slot of `defineEntity` reads as on an entity instance. */
+export type ResolvedSlot<S> = S extends abstract new () => infer T ? T : S;
+
+/** What one slot of `defineEntity` accepts as spawn overrides. */
+export type SlotOverride<S> =
+    S extends abstract new () => infer T ? Partial<FieldsOf<T>>
+    : S extends PhysicsComponent<infer O> ? O
+    : Record<string, unknown>;
+
+/** What `EntityDef.spawn(overrides?)` takes: optional per-slot overrides plus initial pose and owner. */
+export type EntitySpawnValues<D extends EntityDefinition> = {
+    readonly [K in keyof D]?: SlotOverride<D[K]>;
+} & {
+    readonly position?: Vec3 | Vec2;
+    readonly rotation?: Quat;
+    readonly angle?: f32;
+    readonly owner?: PlayerID;
+};
+
+/** One live entity of a `defineEntity` bundle: returned by `spawn` in simulated code and by `sim.entities(Def)` on the page. */
+export type EntityInstance<D extends EntityDefinition = EntityDefinition> = EntityHandle & {
+    readonly [K in keyof D]: ResolvedSlot<D[K]>;
+};
+
+/** A reusable entity bundle made by `defineEntity({ ... })`. */
+export interface DefinedEntity<D extends EntityDefinition = EntityDefinition> {
+    readonly components: D;
+    /** Makes one in the match, at the end of the tick, with optional overrides. Simulated code's. */
+    spawn(values?: EntitySpawnValues<D>): EntityInstance<D>;
+    /** Every entity of this bundle in the match. Simulated code's; the page reads `sim.entities(Def)`. */
+    findAll(): EntityInstance<D>[];
+}
+
+/** @internal One slot of a bound `defineEntity` bundle. */
+export interface DefinedEntitySlotInfo {
+    readonly key: string;
+    readonly kind: "simulated" | "component";
+    readonly simulated?: abstract new () => Simulated;
+    readonly componentName?: string;
+    readonly body?: "3d" | "2d";
+}
+
+/** @internal What `@purrnet/vite`'s build binds to a `defineEntity` bundle. */
+export interface DefinedEntityInfo {
+    readonly name: string;
+    readonly game: Game;
+    readonly component: Component;
+    readonly slots: readonly DefinedEntitySlotInfo[];
+    readonly views: readonly { readonly simulated: abstract new () => Simulated; readonly names: readonly string[] }[];
 }
 
 /** @internal */
 export const SIMULATED: unique symbol = Symbol("purr.simulated");
+/** @internal */
+export const DEFINED_ENTITY: unique symbol = Symbol("purr.definedEntity");
+const IS_DEFINED_ENTITY: unique symbol = Symbol("purr.isDefinedEntity");
 const EVENT: unique symbol = Symbol("purr.event");
 const ENTITY: unique symbol = Symbol("purr.entity");
 const HOST: unique symbol = Symbol("purr.host");
@@ -337,7 +469,7 @@ export abstract class Simulated {
     get owner(): PlayerID { return this[HOST].ownerOf(this[ENTITY]) as PlayerID; }
 
     /** It's this machine's player's. */
-    get mine(): boolean { return this[HOST].isMine(this[ENTITY]); }
+    get isOwner(): boolean { return this[HOST].isOwner(this[ENTITY]); }
 
     /** It was in the last frame: false once it's destroyed. */
     get alive(): boolean { return this[HOST].isAlive(this[ENTITY]); }
@@ -348,6 +480,16 @@ export abstract class Simulated {
     /** Sends it `event`, heard at the end of the tick by its class's `@on(...)` methods. Simulated code's. */
     send<E extends MatchEvent>(_event: abstract new () => E, _values?: EventValues<E>): void {
         throw simulatedOnly(`${nameOf(this.constructor)}.send(...)`, "a change to the match");
+    }
+
+    /** Gives ownership of this entity to `player`, at the end of the tick. Simulated code's. */
+    giveOwnership(_player: PlayerID): void {
+        throw simulatedOnly(`${nameOf(this.constructor)}.giveOwnership(...)`, "a change to the match");
+    }
+
+    /** Removes ownership of this entity, at the end of the tick. Simulated code's. */
+    removeOwnership(): void {
+        throw simulatedOnly(`${nameOf(this.constructor)}.removeOwnership()`, "a change to the match");
     }
 
     /** Destroys it, at the end of the tick. Simulated code's. */
@@ -409,9 +551,111 @@ export function simulatedObject<T extends Simulated>(type: abstract new () => T,
     }
 }
 
-/** @internal The entity an object of a simulated class stands for, or undefined for anything else. */
+/** @internal The entity an object of a simulated class or defined entity stands for, or undefined for anything else. */
 export function entityOfObject(value: unknown): object | undefined {
-    return value instanceof Simulated ? value[ENTITY] : undefined;
+    if (value instanceof Simulated) return value[ENTITY];
+    if (value && typeof value === "object" && ENTITY in value) return (value as { [ENTITY]: object })[ENTITY];
+    return undefined;
+}
+
+/**
+ * Defines a reusable entity as a bundle of components: pure `Simulated` state classes and built-in physics components
+ * (`Physics3D.Body`, `Physics3D.BoxCollider`, `Physics2D.Body`, etc.). Declare at the top level of a module:
+ *
+ *   export const Crate = defineEntity({
+ *       crate: CrateBehavior,
+ *       body: new Physics3D.Body({ type: "dynamic" }),
+ *       box: new Physics3D.BoxCollider({ size: new Vec3(1, 1, 1) }),
+ *   });
+ */
+export function defineEntity<const D extends EntityDefinition>(components: D): DefinedEntity<D> {
+    const def: DefinedEntity<D> & { [IS_DEFINED_ENTITY]: true } = {
+        [IS_DEFINED_ENTITY]: true,
+        components: Object.freeze({ ...components }) as D,
+        spawn(_values?: EntitySpawnValues<D>): EntityInstance<D> {
+            const info = (def as unknown as { [DEFINED_ENTITY]?: DefinedEntityInfo })[DEFINED_ENTITY];
+            throw simulatedOnly(`${info?.name ?? "Entity"}.spawn(...)`, "a change to the match");
+        },
+        findAll(): EntityInstance<D>[] {
+            const info = (def as unknown as { [DEFINED_ENTITY]?: DefinedEntityInfo })[DEFINED_ENTITY];
+            const name = info?.name ?? "Entity";
+            throw simulatedOnly(`${name}.findAll()`, `the page reads sim.entities(${name})`);
+        },
+    };
+    return def;
+}
+
+/** @internal The defined entities bound so far. */
+export const boundEntities: { readonly def: DefinedEntity; readonly info: DefinedEntityInfo }[] = [];
+
+/** @internal What `@purrnet/vite`'s build adds after a `defineEntity` declaration. */
+export function bindEntity(def: DefinedEntity, info: DefinedEntityInfo): void {
+    Object.defineProperty(def, DEFINED_ENTITY, { value: Object.freeze(info) });
+    boundEntities.push({ def, info });
+}
+
+/** @internal The defined entity's info, or a refusal if it wasn't bound by `@purrnet/vite`. */
+export function entityInfo(value: unknown, asking: string): DefinedEntityInfo | null {
+    if (!value || typeof value !== "object" || !(IS_DEFINED_ENTITY in value)) return null;
+    const info = (value as { [DEFINED_ENTITY]?: DefinedEntityInfo })[DEFINED_ENTITY];
+    if (!info) {
+        throw new PurrError("PWB0016", `${asking} was given a defineEntity bundle, and the build bound no game to it: ` +
+            "vite.config.ts's plugins need purr() from @purrnet/vite, which builds the game from the simulated TypeScript");
+    }
+    return info;
+}
+
+/** @internal Live page view of a physics Body component, normalizing `BodyType` and reading `CollisionFilter` if present. */
+function bodyView(host: SimulatedHost, entity: object, componentName: string, dim: "3d" | "2d"): Record<string, unknown> {
+    const raw = host.valuesByName(entity, componentName);
+    const out: Record<string, unknown> = raw ? { ...raw } : {};
+    if (typeof out.type === "string") out.type = out.type.toLowerCase();
+    const filterName = dim === "3d" ? "Box3D.CollisionFilter" : "Box2D.CollisionFilter";
+    const filter = host.valuesByName(entity, filterName);
+    if (filter) {
+        out.layer = Number(filter.category ?? 1);
+        out.mask = Number(filter.mask ?? -1);
+        out.group = Number(filter.group ?? 0);
+    }
+    return Object.freeze(out);
+}
+
+/** @internal The live object of a `defineEntity` bundle that stands for `entity` on `host`'s page. */
+export function definedEntityObject<D extends EntityDefinition>(
+    info: DefinedEntityInfo, entity: object, host: SimulatedHost,
+): EntityInstance<D> {
+    const object: Record<PropertyKey, unknown> = {
+        [ENTITY]: entity,
+        [HOST]: host,
+        get position(): Vec3 { return host.placeOf(entity)?.position ?? Vec3.zero; },
+        get rotation(): Quat { return host.placeOf(entity)?.rotation ?? Quat.identity; },
+        get owner(): PlayerID { return host.ownerOf(entity) as PlayerID; },
+        get isOwner(): boolean { return host.isOwner(entity); },
+        get alive(): boolean { return host.isAlive(entity); },
+        get local(): boolean { return false; },
+        send(): never { throw simulatedOnly(`${info.name}.send(...)`, "a change to the match"); },
+        giveOwnership(): never { throw simulatedOnly(`${info.name}.giveOwnership(...)`, "a change to the match"); },
+        removeOwnership(): never { throw simulatedOnly(`${info.name}.removeOwnership()`, "a change to the match"); },
+        destroy(): never { throw simulatedOnly(`${info.name}.destroy()`, "a change to the match"); },
+    };
+    for (const slot of info.slots) {
+        if (slot.kind === "simulated" && slot.simulated) {
+            const cls = slot.simulated;
+            Object.defineProperty(object, slot.key, {
+                enumerable: true,
+                get: () => host.simulatedFor(cls, entity),
+            });
+        } else if (slot.kind === "component" && slot.componentName) {
+            const compName = slot.componentName;
+            const body = slot.body;
+            Object.defineProperty(object, slot.key, {
+                enumerable: true,
+                get: () => body ? bodyView(host, entity, compName, body)
+                    : host.valuesByName(entity, compName),
+            });
+        }
+    }
+    return object as unknown as EntityInstance<D>;
 }
 
 /** @internal The classes bound so far, which the page's simulation hears events for. */

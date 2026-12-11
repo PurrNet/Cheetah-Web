@@ -1,6 +1,6 @@
 import ts from "@typescript/typescript6";
 import { type Classes } from "./classes.js";
-import { type Problem, type PType, type Shown, type SimClass, type SimMethod } from "./model.js";
+import { type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimMethod } from "./model.js";
 import type { Out } from "./out.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 /** None, read, written. */
@@ -9,7 +9,10 @@ export type Access = 0 | 1 | 2;
 export declare class Needs {
     self: Access;
     transform: Access;
+    body: Access;
+    physics: Access;
     time: boolean;
+    matchTime: Access;
     world: Access;
     /** The entity itself (this): a function is handed it. */
     entity: boolean;
@@ -18,8 +21,15 @@ export declare class Needs {
     readonly statics: Map<SimClass, Access>;
     /** The classes its loops go through (findAll), and whether a loop reads their fields from the row. */
     readonly queries: Map<SimClass, boolean>;
+    /** The defined entities its loops go through (Def.findAll()). */
+    readonly entityQueries: Map<SimEntity, boolean>;
+    /** Sibling / ECS component parameters read (1) or written (2) by this method, keyed by TS parameter name. */
+    readonly paramAccess: Map<string, Access>;
+    /** Defined entities with compound parts / tilemaps spawned by this code. */
+    readonly attachParts: Set<SimEntity>;
     component(cls: SimClass, access: Access): void;
     static(cls: SimClass, access: Access): void;
+    param(name: string, access: Access): void;
     key(): string;
 }
 /** What every method's code is lowered with: the program's classes, and what the writer keeps across methods. */
@@ -72,6 +82,8 @@ export declare class Code {
     private edits;
     private readonly inHelper;
     private readonly isInput;
+    /** Whether this method runs on the fixed physics step (Physics3D/Physics2D Touched, Parted, Hit handlers). */
+    private readonly fixedSide;
     private readonly checker;
     private readonly classes;
     private readonly tree;
@@ -83,6 +95,12 @@ export declare class Code {
     /** The class the code is compiled for: its calls on `this` run that class's overrides. */
     private readonly runsFor;
     private readonly form;
+    /** If this method takes a physics Body sibling parameter, its TS name (reused for `this.position` and `ignore: this`). */
+    private readonly bodyParamName;
+    /** Whether this method runs per-entity (non-static, OR static ECS system with component parameters). */
+    private readonly hasMatchedEntity;
+    /** Nesting depth of `for (... of Foo.findAll())` query loops (Purr forbids `await` inside query loops). */
+    private inQueryLoop;
     constructor(ctx: Context, method: SimMethod, out: Out, problems: Problem[], as?: Compile);
     /** A parameter's name in Purr (a Purr keyword gets a _). */
     purrName(name: string): string;
@@ -94,29 +112,48 @@ export declare class Code {
     private branch;
     private scoped;
     private variable;
-    /** Whether a variable is ever changed after it's declared: assigned, or a list of it changed in place. */
+    /** Whether a variable is ever changed after it's declared: assigned, or a list/map/set of it changed in place. */
     private assigned;
     private forLoop;
     private changes;
     private step;
     /** for (const runner of Runner.findAll()): a query of the class's entities, in the match's order. */
     private forOf;
+    /** Recognizes `map`, `map.entries()`, `map.keys()`, `map.values()`, `set`, `set.keys()`, `set.values()`. */
+    private iteratedContainer;
+    /** Lowers `for ... of` over a Map or Set in insertion order. */
+    private forOfContainer;
     private findAllOf;
+    private findAllEntityOf;
     /**
      * `View(() => ...)`: an event the match sends at this line, carrying what the lambda reads of the match, which the
      * page's copy of the lambda hears (notes/three/typescript.md).
      */
     private view;
     private expressionStatement;
+    /** `await Match.wait(s)`, `await Match.nextTick()`, or `await this.asyncHelper(...)` as a statement. */
+    private awaitStatement;
+    /** Recognizes `this.asyncHelper(...)`, `super.asyncHelper(...)`, or `Class.asyncStatic(...)` under `await`. */
+    private tryAwaitHelper;
     private assignment;
     /** What an assignment changes: a local, a field of this entity or of the statics, or another entity's. */
     private target;
+    /** Pose target (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
+    private selfPoseTarget;
+    /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
+    private selfPoseRead;
+    /** Checks whether `expr` evaluates to a `defined` entity handle without throwing on non-defined targets. */
+    private tryDefinedExpr;
     /** A field of an entity of `cls`, and the class that declares it: its component holds it. */
     private instanceField;
     private condition;
     private expression;
     /** Whether TypeScript says `node` is an array: a list, where the match has one. */
     private isList;
+    /** Whether TypeScript says `node` is a Map (or ReadonlyMap). */
+    private isMap;
+    /** Whether TypeScript says `node` is a Set (or ReadonlySet). */
+    private isSet;
     private textLiteral;
     /** A value text shows (in a template, joined by +, String(x)): text, a number or a boolean. */
     private asText;
@@ -132,9 +169,17 @@ export declare class Code {
     private listMethod;
     /** A statement that changes a list where it is: push, pop, splice, sort, `length = 0`. */
     private listChange;
+    /** A Map's methods read in expression position: `has(k)`, `get(k)`, and `delete(k)` on a plain map. */
+    private mapMethod;
+    /** A Set's methods read in expression position: `has(k)`, and `delete(k)` on a plain set. */
+    private setMethod;
+    /** A statement that changes a Map in place: `set(k, v)`, `delete(k)`, `clear()`. */
+    private mapChange;
+    /** A statement that changes a Set in place: `add(k)`, `delete(k)`, `clear()`. */
+    private setChange;
     /**
-     * A list put whole in a place (a variable, a field, a return): TypeScript would share it, where the match puts a
-     * copy, so it's a new list or a copy written as one ([...items]).
+     * A list, Map or Set put whole in a place (a variable, a field, a return): TypeScript would share it, where the
+     * match puts a copy, so it's a new container or a copy written as one (`[...items]`, `new Map(m)`, `new Set(s)`).
      */
     private notShared;
     private number;
@@ -145,10 +190,13 @@ export declare class Code {
     /** The class whose statics `node` reaches: `Runner`, or `this` in a static method. */
     private staticsAt;
     private classAt;
+    private entityAt;
     private call;
+    /** `target.giveOwnership(player)` -> `target.Add(Owner { player = p })`; `target.removeOwnership()` -> `target.Remove(Owner)`. */
+    private ownershipCall;
     /** The event class `node` names, or undefined. */
     private eventAt;
-    /** `Hit.send({ ... })` to the whole match (target null), `target.send(Hit, { ... })` to an entity. */
+    /** `Match.send(Hit, { ... })` to the whole match (target null), `target.send(Hit, { ... })` to an entity. */
     private sendEvent;
     private args;
     private math;
@@ -158,6 +206,31 @@ export declare class Code {
     private vectorMethod;
     private construct;
     private spawn;
+    /** `Crate.spawn({ position: ..., crate: { hp: 50 } })` -> `Spawn(...)` (wrapped in `purrAttachParts_Crate` if compound). */
+    private spawnEntity;
+    /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
+    private renderPhysicsOption;
+    private renderPhysicsComponent;
+    /** Evaluates a compile-time constant TilemapCollider into greedy-merged `Box { ... }` Purr strings. */
+    private tilemapBoxes;
+    private unwrapConst;
+    private constNumber;
+    private constVec2;
+    private constBoolArray;
+    /** Resolves an `EntityTarget` expression (`this`, `crate`, `body`, `floor`, `e.other`) to a Purr `Entity` expression. */
+    private entityTargetCode;
+    /** Resolves `options.ignore` to a Purr `Body` value (`body`, `purrWorld.Get<Body>(...)`, or `default`). */
+    private ignoreBodyCode;
+    /** Parses a shape expression (`new Physics3D.SphereCollider({ radius: 2 })` or a collider component parameter). */
+    private physicsShapeArg;
+    private parseOptionsMap;
+    private queryFilterCode;
+    /** `Physics3D.raycast / raycastAll / cast / castAll / overlap / inside` & `Physics2D.*` equivalents. */
+    private physicsQuery;
+    /** `Physics3D.distanceJoint(a, b, opts?)` -> `Spawn(Joint { a = ..., b = ..., ... }, DistanceJoint { ... })`. */
+    private physicsJoint;
+    /** Compiles the extra compound / tilemap `Part` spawns for a `defineEntity`, used by `Writer.attachPartsFunction`. */
+    compileEntityParts(ent: SimEntity): string[];
     /**
      * A call of a function: a method on this entity (the body the class the code is compiled for runs), through
      * `super`, or a static one. Handed what it reaches, as this code names it.
@@ -201,9 +274,12 @@ export declare class Code {
     private cast;
     /** The class TypeScript knows a reference of `of` is where it's read: a class under it after instanceof. */
     private narrowed;
+    /** The Simulated class TypeScript narrowed an untyped `Entity` (`e.other`, `hit.entity`) to after `instanceof`. */
+    private narrowedAny;
     /** Whether `node` names a simulated class with a static `name`. */
     private staticAt;
     private find;
+    private checkName;
     private declare;
     private refuse;
 }

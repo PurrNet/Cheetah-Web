@@ -10,7 +10,7 @@
 //   export default { plugins: [purr()] };
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import MagicString from "magic-string";
 import type { Logger, Plugin, ResolvedConfig, ViteDevServer } from "vite";
@@ -112,14 +112,25 @@ export default function purr(options: PurrOptions = {}): Plugin {
                 "in the files tsconfig.json includes" }]);
         }
         const purrFile = join(generated, "game.purr");
+        const packagesFile = join(generated, "purr.packages");
+        const packagesText = lowered.packages.length ? lowered.packages.join("\n") + "\n" : "";
         if (!existsSync(purrFile) || readFileSync(purrFile, "utf8") !== lowered.purr) {
             mkdirSync(generated, { recursive: true });
             writeFileSync(purrFile, lowered.purr);
         }
+        if (packagesText) {
+            if (!existsSync(packagesFile) || readFileSync(packagesFile, "utf8") !== packagesText) {
+                mkdirSync(generated, { recursive: true });
+                writeFileSync(packagesFile, packagesText);
+            }
+        } else if (existsSync(packagesFile)) {
+            unlinkSync(packagesFile);
+        }
         // node_modules is ignored where a project is made by npm create purr, and this is so where it isn't
         const ignore = join(generated, ".gitignore");
         if (!existsSync(ignore)) writeFileSync(ignore, "# Written by @purrnet/vite: the game the TypeScript was lowered to\n*\n");
-        if (builtPurr === lowered.purr && existsSync(join(out, "game.js"))) {
+        const cacheKey = `${packagesText}\0${lowered.purr}`;
+        if (builtPurr === cacheKey && existsSync(join(out, "game.js"))) {
             clearFailure();
             return true;
         }
@@ -143,7 +154,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
         }
         if (result.code !== 0) return fail(messages);
         for (const m of messages) logger.warn(prefixed(m.text), { timestamp: true });
-        builtPurr = lowered.purr;
+        builtPurr = cacheKey;
         ignoreOutput();
         clearFailure();
         return true;
@@ -253,13 +264,26 @@ export default function purr(options: PurrOptions = {}): Plugin {
         if (!module.startsWith(".")) module = `./${module}`;
         const lines = [
             "",
-            `import { bindEvent as __purrBindEvent, bindSimulated as __purrBind } from "@purrnet/simulation/binding";`,
+            `import { bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindSimulated as __purrBind } from "@purrnet/simulation/binding";`,
             `import * as __purrGame from ${JSON.stringify(module)};`,
         ];
         for (const c of classes) {
             if (c.kind === "event") {
                 lines.push(`__purrBindEvent(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
                     `fields: ${JSON.stringify(c.fields)} });`);
+                continue;
+            }
+            if (c.kind === "entity") {
+                const slots = (c.slots ?? []).map(s => s.kind === "simulated"
+                    ? `{ key: ${JSON.stringify(s.key)}, kind: "simulated", simulated: ${c.name}.components[${JSON.stringify(s.key)}] }`
+                    : `{ key: ${JSON.stringify(s.key)}, kind: "component", componentName: ${JSON.stringify(s.componentName)}` +
+                      `${s.body ? `, body: ${JSON.stringify(s.body)}` : ""} }`);
+                const views = (c.entityViews ?? []).map(v => {
+                    const slot = (c.slots ?? []).find(s => s.kind === "simulated" && s.simulated === v.simulated);
+                    return `{ simulated: ${c.name}.components[${JSON.stringify(slot?.key ?? "")}], names: ${JSON.stringify(v.names)} }`;
+                });
+                lines.push(`__purrBindEntity(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
+                    `component: __purrGame[${JSON.stringify(c.name)}], slots: [${slots.join(", ")}], views: [${views.join(", ")}] });`);
                 continue;
             }
             if (c.kind !== "simulated") continue;
@@ -307,7 +331,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
             // A file saved since the last lowering (or a new one with a simulated class) is lowered again first, so
             // its classes are where its code has them
             const lowered = texts.get(key);
-            if (lowered === undefined ? /\bextends\s+(Simulated|Input|MatchEvent)\b/.test(code) : lowered !== code) await build();
+            if (lowered === undefined ? /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(code) : lowered !== code) await build();
             const classes = bindings.get(key);
             if (!classes?.length) return null;
             if (texts.get(key) !== code) {

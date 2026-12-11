@@ -1,9 +1,10 @@
 // Reads the simulated classes of a program (notes/three/typescript.md, What you write): each class that extends
 // @purrnet/simulation's Simulated or Input, its fields and methods, with what's refused at its place.
 import ts from "@typescript/typescript6";
-import { BOOL, FLOAT, INT, PLAYER, QUAT, TEXT, VEC2, VEC3, VOID, docOf, problemAt, purrWord, spoken, } from "./model.js";
+import { BODY_TYPE, BOOL, FLOAT, INT, PLAYER, QUAT, TEXT, VEC2, VEC3, VOID, docOf, problemAt, purrWord, spoken, } from "./model.js";
+import { PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, } from "./physics.js";
 /** Where @purrnet/simulation's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|math)\.(?:d\.ts|ts)$/;
+const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|math|physics3d|physics2d|simulation)\.(?:d\.ts|ts)$/;
 /** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker, symbol) {
     if (!symbol)
@@ -30,7 +31,17 @@ export class Classes {
     checker;
     all = [];
     byNode = new Map();
+    entities = [];
+    byEntityNode = new Map();
     problems = [];
+    /** Which physics package the game uses (3 = Box3D, 2 = Box2D), or null when none. */
+    physics = null;
+    /** First AST node that referenced Physics3D / Physics2D, used as origin for `using Box3D;` / `using Box2D;`. */
+    physicsOrigin = null;
+    /** Whether any simulated method writes `Match.timeScale` (zero-cost when false). */
+    timeScaled = false;
+    /** First AST node that wrote `Match.timeScale`, used as origin for `PurrMatchTime` declarations. */
+    timeScaleOrigin = null;
     /** The methods marked @after or @before, said once every class is read. */
     orders = [];
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
@@ -39,25 +50,257 @@ export class Classes {
     above = new Map();
     constructor(checker, files) {
         this.checker = checker;
-        // The classes first, so a field may name one declared after it
+        // The classes first, so a field or defineEntity may name one declared after it
         for (const file of files)
             ts.forEachChild(file, node => this.find(file, node));
         this.link();
+        // Top-level `export const Name = defineEntity({ ... })` bundles
+        for (const file of files)
+            ts.forEachChild(file, node => this.findEntity(file, node));
+        // Scan files for Physics3D/Physics2D usage (e.g. queries/joints/gravity in methods) before ordering checks
+        for (const file of files)
+            this.scanPhysics(file);
         // Those above a class first, so an override knows what it replaces
         const depth = (c) => { let n = 0; for (let at = c.base; at; at = at.base)
             n++; return n; };
         for (const cls of [...this.all].sort((a, b) => depth(a) - depth(b)))
             this.read(cls);
+        this.scanTimeScale();
         this.order();
         const names = new Map();
         for (const cls of this.all) {
             const other = names.get(cls.name);
             if (other) {
-                this.problems.push(problemAt("PTS0008", cls.node.name ?? cls.node, `two simulated classes are named ${cls.name} (this one and ${other.file.fileName}'s): the match ` +
+                this.problems.push(problemAt("PTS0008", cls.node.name ?? cls.node, `two simulated classes are named ${cls.name} (this one and ${other.file}'s): the match ` +
                     "names its kinds of entity by their classes' names, so rename one"));
             }
-            names.set(cls.name, cls);
+            names.set(cls.name, { file: cls.file.fileName, kind: "class" });
         }
+        for (const ent of this.entities) {
+            const other = names.get(ent.name);
+            if (other) {
+                this.problems.push(problemAt("PTS0008", ent.node.name, `${ent.name} is already declared as a ${other.kind} (in ${other.file}): each Simulated class ` +
+                    "and defineEntity bundle needs a unique name"));
+            }
+            names.set(ent.name, { file: ent.file.fileName, kind: "defineEntity" });
+        }
+    }
+    /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */
+    usePhysics(dim, at) {
+        if (this.physics === null) {
+            this.physics = dim;
+            this.physicsOrigin = at;
+        }
+        else if (this.physics !== dim) {
+            this.problems.push(problemAt("PTS0004", at, `this game already uses Physics${this.physics}D and cannot also use Physics${dim}D: ` +
+                "pick either Physics3D (Box3D) or Physics2D (Box2D) for a game"));
+        }
+    }
+    /** The defined entity of a variable symbol's declaration. */
+    entityOf(symbol) {
+        if (!symbol)
+            return undefined;
+        if (symbol.flags & ts.SymbolFlags.Alias)
+            symbol = this.checker.getAliasedSymbol(symbol);
+        for (const d of symbol.declarations ?? []) {
+            const ent = ts.isVariableDeclaration(d) ? this.byEntityNode.get(d) : undefined;
+            if (ent)
+                return ent;
+        }
+        return undefined;
+    }
+    /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
+    bodyDimFor(cls) {
+        for (const ent of this.entities) {
+            if (ent.hasBody && ent.physics && ent.slots.some(s => s.kind === "simulated" && s.cls === cls)) {
+                return ent.physics;
+            }
+        }
+        return null;
+    }
+    scanPhysics(node) {
+        if (ts.isIdentifier(node) && (node.text === "Physics3D" || node.text === "Physics2D")) {
+            const own = ownName(this.checker, this.checker.getSymbolAtLocation(node));
+            if (own === "Physics3D")
+                this.usePhysics(3, node);
+            else if (own === "Physics2D")
+                this.usePhysics(2, node);
+        }
+        node.forEachChild(child => this.scanPhysics(child));
+    }
+    /** Detects whether any simulated method writes `Match.timeScale`. */
+    scanTimeScale() {
+        const isMatchTimeScale = (expr) => {
+            while (ts.isParenthesizedExpression(expr))
+                expr = expr.expression;
+            return ts.isPropertyAccessExpression(expr)
+                && expr.name.text === "timeScale"
+                && ts.isIdentifier(expr.expression)
+                && ownName(this.checker, this.checker.getSymbolAtLocation(expr.expression)) === "Match";
+        };
+        const visit = (node) => {
+            if (this.timeScaled)
+                return;
+            if (ts.isBinaryExpression(node)
+                && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+                && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+                && isMatchTimeScale(node.left)) {
+                this.timeScaled = true;
+                this.timeScaleOrigin = node;
+                return;
+            }
+            if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+                && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+                && isMatchTimeScale(node.operand)) {
+                this.timeScaled = true;
+                this.timeScaleOrigin = node;
+                return;
+            }
+            node.forEachChild(visit);
+        };
+        for (const cls of this.all) {
+            if (cls.kind !== "simulated")
+                continue;
+            for (const m of cls.methods) {
+                if (m.kind === "view" || m.kind === "local" || !m.node.body)
+                    continue;
+                visit(m.node.body);
+            }
+        }
+    }
+    findEntity(file, node) {
+        if (!ts.isVariableStatement(node)) {
+            node.forEachChild(child => this.findNestedEntity(child));
+            return;
+        }
+        const isConst = (node.declarationList.flags & ts.NodeFlags.Const) !== 0;
+        for (const decl of node.declarationList.declarations) {
+            if (!decl.initializer)
+                continue;
+            let init = decl.initializer;
+            while (ts.isParenthesizedExpression(init))
+                init = init.expression;
+            const isDefine = ts.isCallExpression(init)
+                && ownName(this.checker, this.checker.getSymbolAtLocation(init.expression)) === "defineEntity";
+            if (!isDefine) {
+                this.findNestedEntity(decl.initializer);
+                continue;
+            }
+            if (!isConst) {
+                this.problems.push(problemAt("PTS0004", decl.name, "defineEntity must be declared with `const` at the top level (export const Crate = defineEntity({ ... }))"));
+                continue;
+            }
+            if (!ts.isIdentifier(decl.name)) {
+                this.problems.push(problemAt("PTS0008", decl.name, "defineEntity needs a plain variable name (export const Crate = defineEntity({ ... }))"));
+                continue;
+            }
+            const name = decl.name.text;
+            const call = init;
+            if (call.arguments.length !== 1 || !ts.isObjectLiteralExpression(call.arguments[0])) {
+                this.problems.push(problemAt("PTS0002", call, `defineEntity takes an object literal of components (${name} = defineEntity({ body: new Physics3D.Body(), ... }))`));
+                continue;
+            }
+            const obj = call.arguments[0];
+            const slots = [];
+            const seenClasses = new Set();
+            let entityDim = null;
+            let hasBody = false;
+            for (const prop of obj.properties) {
+                if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) {
+                    this.problems.push(problemAt("PTS0002", prop, `defineEntity(${name}) names each component slot (body: new Physics3D.Body(), crate: CrateState)`));
+                    continue;
+                }
+                if (!ts.isIdentifier(prop.name)) {
+                    this.problems.push(problemAt("PTS0002", prop.name, "a defineEntity slot has a plain name"));
+                    continue;
+                }
+                const key = prop.name.text;
+                if (["position", "rotation", "angle", "owner", "isOwner", "alive", "local", "send", "giveOwnership", "removeOwnership", "destroy"].includes(key)) {
+                    this.problems.push(problemAt("PTS0008", prop.name, `"${key}" is reserved on entity handles; rename this slot in ${name}`));
+                    continue;
+                }
+                let val = ts.isPropertyAssignment(prop) ? prop.initializer : prop.name;
+                while (ts.isParenthesizedExpression(val))
+                    val = val.expression;
+                const cls = ts.isIdentifier(val) ? this.classOf(this.checker.getSymbolAtLocation(val)) : undefined;
+                if (cls) {
+                    if (cls.kind !== "simulated") {
+                        this.problems.push(problemAt("PTS0004", val, `${cls.name} is an ${cls.kind}, not a Simulated class: only Simulated classes and physics components go in defineEntity`));
+                        continue;
+                    }
+                    if (cls.isAbstract) {
+                        this.problems.push(problemAt("PTS0008", val, `${cls.name} is abstract and cannot be placed in defineEntity: use a concrete subclass`));
+                        continue;
+                    }
+                    if (seenClasses.has(cls)) {
+                        this.problems.push(problemAt("PTS0008", val, `${cls.name} is listed twice in ${name}: an entity has at most one of each Simulated component`));
+                        continue;
+                    }
+                    seenClasses.add(cls);
+                    slots.push({ key, kind: "simulated", cls, node: prop });
+                    continue;
+                }
+                if (ts.isNewExpression(val)) {
+                    const own = ownName(this.checker, this.checker.getSymbolAtLocation(val.expression));
+                    const spec = physicsComponentFromOwn(own);
+                    if (spec) {
+                        this.usePhysics(spec.dim, val);
+                        if (entityDim === null)
+                            entityDim = spec.dim;
+                        if (spec.tsName === "Body") {
+                            if (hasBody) {
+                                this.problems.push(problemAt("PTS0008", val, `${name} has more than one physics Body: an entity has at most one Body`));
+                                continue;
+                            }
+                            hasBody = true;
+                        }
+                        const options = new Map();
+                        const args = val.arguments ?? [];
+                        if (args.length > 1) {
+                            this.problems.push(problemAt("PTS0002", val, `new Physics${spec.dim}D.${spec.tsName}(...) takes at most one options object`));
+                            continue;
+                        }
+                        if (args.length === 1) {
+                            let arg = args[0];
+                            while (ts.isParenthesizedExpression(arg))
+                                arg = arg.expression;
+                            if (!ts.isObjectLiteralExpression(arg)) {
+                                this.problems.push(problemAt("PTS0002", arg, `new Physics${spec.dim}D.${spec.tsName}({ ... }) takes an object literal of options`));
+                                continue;
+                            }
+                            for (const p of arg.properties) {
+                                if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) {
+                                    this.problems.push(problemAt("PTS0002", p, `options of Physics${spec.dim}D.${spec.tsName} must be plain named properties`));
+                                    continue;
+                                }
+                                options.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
+                            }
+                        }
+                        slots.push({
+                            key, kind: "physics", dim: spec.dim, tsName: spec.tsName,
+                            purr: spec.purr, schemaName: spec.schemaName, options, node: prop,
+                        });
+                        continue;
+                    }
+                }
+                this.problems.push(problemAt("PTS0004", val, `${name}.${key} must be a Simulated class or a physics component (new Physics3D.Body(...), ` +
+                    "new Physics3D.BoxCollider(...), new Physics2D.Body(...), etc.)"));
+            }
+            const entity = {
+                name, node: decl, statement: node, file, doc: docOf(node),
+                slots, physics: entityDim, hasBody,
+            };
+            this.entities.push(entity);
+            this.byEntityNode.set(decl, entity);
+        }
+    }
+    findNestedEntity(node) {
+        if (ts.isCallExpression(node)
+            && ownName(this.checker, this.checker.getSymbolAtLocation(node.expression)) === "defineEntity") {
+            this.problems.push(problemAt("PTS0002", node, "defineEntity must be a top-level `const Name = defineEntity({ ... })` declaration, not called inside a function or block"));
+            return;
+        }
+        node.forEachChild(child => this.findNestedEntity(child));
     }
     /**
      * `@after(...)` and `@before(...)`: each a method of the match (`Wolf.prototype.move`), a class's @simulate methods
@@ -111,6 +354,15 @@ export class Classes {
                                 `method against the others, and ${method.name} is an @on(...) method: order it against ` +
                                 `another class's @on(${method.eventOf ? method.event : `Events.${method.event}`}) method ` +
                                 `(${written}(Other.prototype.method))`));
+                            continue;
+                        }
+                        if (stage === "Physics") {
+                            if (!this.physics) {
+                                this.problems.push(problemAt("PTS0004", arg, `${written}(Stages.Physics) orders against the physics step, and this game uses ` +
+                                    "neither Physics3D nor Physics2D"));
+                                continue;
+                            }
+                            add(["PhysicsStages.Step"]);
                             continue;
                         }
                         // Against each other one, but those that say the same of themselves
@@ -377,7 +629,7 @@ export class Classes {
             const name = ownName(this.checker, this.checker.getSymbolAtLocation(callee));
             if (!name) {
                 this.problems.push(problemAt("PTS0004", d, `a simulated class's members take @purrnet/simulation's ` +
-                    "decorators (@simulate, @on, @command, @view, @local, @verified, @after, @before) and no others"));
+                    "decorators (@simulate, @on, @command, @withOwnership, @view, @local, @verified, @after, @before) and no others"));
                 continue;
             }
             out.push({ name, node: d, args: call ? call.arguments : [] });
@@ -428,7 +680,7 @@ export class Classes {
                 "heard as it happens (@on), and an input is what a @simulate method takes"));
             return;
         }
-        if (cls.kind === "input" && (type.k === "text" || type.k === "list")) {
+        if (cls.kind === "input" && (type.k === "text" || type.k === "list" || type.k === "map" || type.k === "set")) {
             this.problems.push(problemAt("PTS0001", node.name, `an input holds what a player's devices give each tick ` +
                 `(numbers, booleans, Vec2s), and ${spoken(type)} isn't: send text or a list in a @command`));
             return;
@@ -445,7 +697,40 @@ export class Classes {
                 "(: f32, : i32, : boolean, : Vec3) or an initializer"));
             return null;
         }
+        const container = this.containerFromInit(node.initializer, node.name);
+        if (container !== undefined)
+            return container;
         return this.typeOfType(this.checker.getTypeAtLocation(node.initializer), node.name);
+    }
+    /** Reads explicit type arguments on `new Map<K, V>()` / `new Set<T>()` so `i32` is preserved instead of erasing to `number`. */
+    containerFromInit(init, at, requireTypeArgs = true) {
+        let e = init;
+        while (ts.isParenthesizedExpression(e))
+            e = e.expression;
+        if (!ts.isNewExpression(e) || !ts.isIdentifier(e.expression))
+            return undefined;
+        const text = e.expression.text;
+        if (text === "Map") {
+            const ta = e.typeArguments;
+            if (!ta || ta.length !== 2) {
+                if (!requireTypeArgs)
+                    return undefined;
+                this.problems.push(problemAt("PTS0001", at, `say what this Map holds: new Map<PlayerID, i32>() or ${at.getText()}: Map<string, i32> = new Map()`));
+                return null;
+            }
+            return this.mapOf(this.typeOfNode(ta[0], ta[0]), this.typeOfNode(ta[1], ta[1]), e);
+        }
+        if (text === "Set") {
+            const ta = e.typeArguments;
+            if (!ta || ta.length !== 1) {
+                if (!requireTypeArgs)
+                    return undefined;
+                this.problems.push(problemAt("PTS0001", at, `say what this Set holds: new Set<i32>() or ${at.getText()}: Set<i32> = new Set()`));
+                return null;
+            }
+            return this.setOf(this.typeOfNode(ta[0], ta[0]), e);
+        }
+        return undefined;
     }
     /** A type as written. null after saying why the match can't hold it. */
     typeOfNode(node, at) {
@@ -457,22 +742,32 @@ export class Classes {
             return VOID;
         if (node.kind === ts.SyntaxKind.StringKeyword)
             return TEXT;
+        if (node.kind === ts.SyntaxKind.AnyKeyword || node.kind === ts.SyntaxKind.UnknownKeyword) {
+            this.problems.push(problemAt("PTS0001", node, `${node.getText()} isn't a type the match holds: name a concrete type ` +
+                "(f32, i32, boolean, string, Vec3, PlayerID, Runner | null, i32[], Map<K, V>, Set<T>)"));
+            return null;
+        }
         if (ts.isParenthesizedTypeNode(node))
             return this.typeOfNode(node.type, at);
-        if (ts.isArrayTypeNode(node))
+        if (ts.isArrayTypeNode(node)) {
+            if (node.elementType.kind === ts.SyntaxKind.AnyKeyword || node.elementType.kind === ts.SyntaxKind.UnknownKeyword) {
+                this.problems.push(problemAt("PTS0001", node, `${node.getText()} has no element type: name what the list holds (i32[], f32[], string[], Vec3[])`));
+                return null;
+            }
             return this.listOf(this.typeOfNode(node.elementType, at), node, at);
+        }
         if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) {
             this.problems.push(problemAt("PTS0001", node, `a readonly list isn't one the match holds: write ` +
                 `${node.type.getText()}, and change it only where you mean to`));
             return null;
         }
         if (ts.isUnionTypeNode(node)) {
-            // A reference that may be null: Runner | null
+            // A reference or RayHit that may be null: Runner | null, Physics3D.RayHit | null
             const rest = node.types.filter(t => !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword)
                 && t.kind !== ts.SyntaxKind.UndefinedKeyword);
             if (rest.length === 1) {
                 const one = this.typeOfNode(rest[0], at);
-                if (one && one.k === "entity")
+                if (one && (one.k === "entity" || one.k === "rayHit" || one.k === "defined"))
                     return one;
                 if (one) {
                     this.problems.push(problemAt("PTS0001", node, `${spoken(one)} can't be null in the match: it always ` +
@@ -493,12 +788,73 @@ export class Classes {
                 case "PlayerID":
                 case "Sender": return PLAYER;
                 case "Devices": return { k: "devices" };
+                case "BodyType": return BODY_TYPE;
+                case "Simulated":
+                case "EntityHandle":
+                case "EntityTarget": return { k: "entity", of: null };
+                case "Physics3D.RayHit":
+                    this.usePhysics(3, node);
+                    return { k: "rayHit", dim: 3 };
+                case "Physics2D.RayHit":
+                    this.usePhysics(2, node);
+                    return { k: "rayHit", dim: 2 };
             }
             if (own?.startsWith("Events."))
                 return { k: "event", name: own.slice("Events.".length), of: null };
+            if (own?.startsWith("Physics3D.")) {
+                const rest = own.slice("Physics3D.".length);
+                if (rest in PHYSICS3D_EVENTS) {
+                    this.usePhysics(3, node);
+                    return { k: "event", name: rest, of: null, physics: 3 };
+                }
+                const spec = physicsComponentFromOwn(own);
+                if (spec) {
+                    this.usePhysics(3, node);
+                    return { k: "physicsComp", dim: 3, name: spec.tsName, purr: spec.purr };
+                }
+            }
+            if (own?.startsWith("Physics2D.")) {
+                const rest = own.slice("Physics2D.".length);
+                if (rest in PHYSICS2D_EVENTS) {
+                    this.usePhysics(2, node);
+                    return { k: "event", name: rest, of: null, physics: 2 };
+                }
+                const spec = physicsComponentFromOwn(own);
+                if (spec) {
+                    this.usePhysics(2, node);
+                    return { k: "physicsComp", dim: 2, name: spec.tsName, purr: spec.purr };
+                }
+            }
             const cls = this.classOf(symbol);
             if (cls)
                 return typeOfClass(cls);
+            if (ts.isIdentifier(node.typeName)) {
+                const tn = node.typeName.text;
+                if (tn === "Array" && node.typeArguments?.length === 1) {
+                    const elem = node.typeArguments[0];
+                    if (elem.kind === ts.SyntaxKind.AnyKeyword || elem.kind === ts.SyntaxKind.UnknownKeyword) {
+                        this.problems.push(problemAt("PTS0001", node, `${node.getText()} has no element type: name what the list holds (i32[], f32[], string[], Vec3[])`));
+                        return null;
+                    }
+                    return this.listOf(this.typeOfNode(elem, at), node, at);
+                }
+                if (tn === "Map") {
+                    const ta = node.typeArguments;
+                    if (!ta || ta.length !== 2) {
+                        this.problems.push(problemAt("PTS0001", node, "Map takes key and value types: Map<PlayerID, i32> or Map<string, i32>"));
+                        return null;
+                    }
+                    return this.mapOf(this.typeOfNode(ta[0], ta[0]), this.typeOfNode(ta[1], ta[1]), node);
+                }
+                if (tn === "Set") {
+                    const ta = node.typeArguments;
+                    if (!ta || ta.length !== 1) {
+                        this.problems.push(problemAt("PTS0001", node, "Set takes an element type: Set<i32>, Set<string> or Set<PlayerID>"));
+                        return null;
+                    }
+                    return this.setOf(this.typeOfNode(ta[0], ta[0]), node);
+                }
+            }
         }
         this.refuseType(node.getText(), at);
         return null;
@@ -527,6 +883,8 @@ export class Classes {
             return VEC3;
         if (own === "Quat")
             return QUAT;
+        if (own === "BodyType")
+            return BODY_TYPE;
         const cls = this.classOf(type.getSymbol());
         if (cls)
             return typeOfClass(cls);
@@ -543,8 +901,8 @@ export class Classes {
     listOf(element, node, at) {
         if (!element)
             return null;
-        if (element.k === "list" || element.k === "event" || element.k === "input" || element.k === "devices"
-            || element.k === "void") {
+        if (element.k === "list" || element.k === "map" || element.k === "set" || element.k === "event" || element.k === "input" || element.k === "devices"
+            || element.k === "void" || element.k === "physicsComp") {
             this.problems.push(problemAt("PTS0001", node, `a list of ${element.k === "list" ? "lists" : spoken(element)} ` +
                 `isn't one the match holds: a list holds numbers, booleans, strings, Vec2s, Vec3s, Quats, players or ` +
                 `references to entities${element.k === "list" ? " (keep the inner lists in a field of each entity)" : ""}`));
@@ -553,10 +911,37 @@ export class Classes {
         void at;
         return { k: "list", of: element };
     }
+    /** A Map<K, V>: K is an i32, string, PlayerID or entity; V is a value or list. */
+    mapOf(key, value, node) {
+        if (!key || !value)
+            return null;
+        if (!["int", "text", "player", "entity", "defined"].includes(key.k)) {
+            this.problems.push(problemAt("PTS0001", node, `a Map's key is an i32, string, PlayerID or entity, and ` +
+                `this is ${spoken(key)}${key.k === "float" ? " (use i32 instead of number)" : ""}`));
+            return null;
+        }
+        if (value.k === "map" || value.k === "set" || value.k === "event" || value.k === "input" || value.k === "devices"
+            || value.k === "void" || value.k === "physicsComp") {
+            this.problems.push(problemAt("PTS0001", node, `a Map's value can't be ${spoken(value)}: use numbers, booleans, strings, Vec2, Vec3, Quat, PlayerID, entities or lists`));
+            return null;
+        }
+        return { k: "map", key, value };
+    }
+    /** A Set<K>: K is an i32, string, PlayerID or entity. */
+    setOf(key, node) {
+        if (!key)
+            return null;
+        if (!["int", "text", "player", "entity", "defined"].includes(key.k)) {
+            this.problems.push(problemAt("PTS0001", node, `a Set's element is an i32, string, PlayerID or entity, and ` +
+                `this is ${spoken(key)}${key.k === "float" ? " (use i32 instead of number)" : ""}`));
+            return null;
+        }
+        return { k: "set", of: key };
+    }
     refuseType(written, at) {
-        const fix = /^Map<|^Set<|^Record</.test(written) ? "maps and sets aren't built for simulated TypeScript yet"
+        const fix = /^Record</.test(written) ? "use Map<K, V> instead of Record<K, V> in the match"
             : "the match holds f32 (number), i32, boolean, string, Vec2, Vec3, Quat, PlayerID, a reference to a " +
-                "simulated class's entity (Runner | null) and lists of them (i32[])";
+                "simulated class's entity (Runner | null), lists (i32[]), Map<K, V> and Set<T>";
         this.problems.push(problemAt("PTS0001", at, `${written} isn't a type the match holds: ${fix}`));
     }
     method(cls, node) {
@@ -567,9 +952,10 @@ export class Classes {
         const name = node.name.text;
         const flags = ts.getCombinedModifierFlags(node);
         const isStatic = (flags & ts.ModifierFlags.Static) !== 0;
-        if (node.asteriskToken || flags & ts.ModifierFlags.Async) {
-            this.problems.push(problemAt("PTS0002", node.name, `${name} is ${node.asteriskToken ? "a generator" : "async"}, ` +
-                "and waiting in simulated TypeScript isn't built yet"));
+        const isAsync = (flags & ts.ModifierFlags.Async) !== 0;
+        if (node.asteriskToken) {
+            this.problems.push(problemAt("PTS0002", node.name, `${name} is a generator, which isn't built in simulated ` +
+                "code: write an async method with await Match.wait(seconds)"));
             return;
         }
         if (node.typeParameters?.length) {
@@ -600,24 +986,34 @@ export class Classes {
             }
         }
         // @on(...) @local, in either order, is one mark: this machine's, as it hears the event; @verified with them hears
-        // it once the server confirmed its tick
+        // it once the server confirmed its tick. @command @withOwnership, in either order, is an owner-only command.
         const verifiedMark = marks.find(m => m.name === "verified");
         let verified = !!verifiedMark;
         const heardHere = marks.length === (verified ? 3 : 2) && marks.some(m => m.name === "on")
             && marks.some(m => m.name === "local");
+        const ownershipMark = marks.find(m => m.name === "withOwnership");
+        const withOwnership = !!ownershipMark;
+        const ownedCommand = marks.length === 2 && marks.some(m => m.name === "command") && withOwnership;
         if (verifiedMark && !heardHere) {
             const heard = marks.find(m => m.name === "on")?.args[0]?.getText() ?? "Hit";
             this.problems.push(problemAt("PTS0004", verifiedMark.node, `@verified marks a method of this machine's that ` +
                 `hears an event once the server confirmed its tick: @on(${heard}) @local @verified ${name}(...)`));
             return;
         }
-        if (marks.length > 1 && !heardHere) {
-            this.problems.push(problemAt("PTS0004", marks[1].node, `${name} has two marks: a method is one of ` +
-                "@simulate, @on(...), @command and @view, or @on(...) @local (and @verified)"));
+        if (ownershipMark && !ownedCommand) {
+            this.problems.push(problemAt("PTS0004", ownershipMark.node, `@withOwnership marks an instance @command ` +
+                `method that only its entity's owner may send: @command @withOwnership ${name}(...)`));
             return;
         }
-        const mark = heardHere ? marks.find(m => m.name === "on") : marks[0];
+        if (marks.length > 1 && !heardHere && !ownedCommand) {
+            this.problems.push(problemAt("PTS0004", marks[1].node, `${name} has two marks: a method is one of ` +
+                "@simulate, @on(...), @command (with optional @withOwnership) and @view, or @on(...) @local (and @verified)"));
+            return;
+        }
+        const mark = heardHere ? marks.find(m => m.name === "on")
+            : ownedCommand ? marks.find(m => m.name === "command") : marks[0];
         let eventOf = null;
+        let eventPhysics;
         if (mark) {
             switch (mark.name) {
                 case "simulate":
@@ -635,34 +1031,45 @@ export class Classes {
                     const symbol = arg ? this.checker.getSymbolAtLocation(arg) : undefined;
                     const own = ownName(this.checker, symbol);
                     event = own?.startsWith("Events.") ? own.slice("Events.".length) : null;
+                    if (own?.startsWith("Physics3D.") && own.slice("Physics3D.".length) in PHYSICS3D_EVENTS) {
+                        event = own.slice("Physics3D.".length);
+                        eventPhysics = 3;
+                        this.usePhysics(3, arg);
+                    }
+                    else if (own?.startsWith("Physics2D.") && own.slice("Physics2D.".length) in PHYSICS2D_EVENTS) {
+                        event = own.slice("Physics2D.".length);
+                        eventPhysics = 2;
+                        this.usePhysics(2, arg);
+                    }
                     const custom = this.classOf(symbol);
                     if (custom?.kind === "event") {
                         event = custom.name;
                         eventOf = custom;
                     }
-                    else if (!event || ![...EVENTS, ...SHOWN].includes(event)) {
+                    else if (!eventPhysics && (!event || ![...EVENTS, ...SHOWN].includes(event))) {
                         this.problems.push(problemAt("PTS0004", mark.node, `@on takes one of the match's events: ` +
-                            `${[...EVENTS, ...SHOWN].map(e => `Events.${e}`).join(", ")}, or a class that extends MatchEvent`));
+                            `${[...EVENTS, ...SHOWN].map(e => `Events.${e}`).join(", ")}, Physics3D/Physics2D events, ` +
+                            "or a class that extends MatchEvent"));
                         return;
                     }
-                    if (kind === "on" && SHOWN.includes(event)) {
+                    if (kind === "on" && !eventPhysics && SHOWN.includes(event)) {
                         this.problems.push(problemAt("PTS0004", mark.node, `Events.${event} is this machine's: it's heard ` +
                             `as this machine ${event === "Shown" ? "starts" : "stops"} showing the entity, by ` +
                             `@on(Events.${event}) @local ${name}()`));
                         return;
                     }
-                    if (isStatic && SHOWN.includes(event)) {
+                    if (isStatic && !eventPhysics && SHOWN.includes(event)) {
                         this.problems.push(problemAt("PTS0004", node.name, `Events.${event} is heard by the entity this ` +
                             `machine ${event === "Shown" ? "starts" : "stops"} showing: ${name} is a method of the object, not static`));
                         return;
                     }
-                    if (kind === "local" && !eventOf && !HEARD.includes(event)) {
+                    if (kind === "local" && !eventOf && !eventPhysics && !HEARD.includes(event)) {
                         this.problems.push(problemAt("PTS0004", mark.node, `Events.${event} is the match's alone: this ` +
                             `machine hears ${HEARD.map(e => `Events.${e}`).join(", ")} and the game's own events`));
                         return;
                     }
-                    if (kind === "local" && isStatic && (event === "Spawned" || event === "Destroyed")) {
-                        this.problems.push(problemAt("PTS0004", node.name, `Events.${event} is heard by the entity it ` +
+                    if (kind === "local" && isStatic && (event === "Spawned" || event === "Destroyed" || eventPhysics)) {
+                        this.problems.push(problemAt("PTS0004", node.name, `${eventPhysics ? `Physics${eventPhysics}D` : "Events"}.${event} is heard by the entity it ` +
                             `happens to: ${name} is a method of the object, not static`));
                         return;
                     }
@@ -674,11 +1081,6 @@ export class Classes {
                     if (event === "Started" && !isStatic) {
                         this.problems.push(problemAt("PTS0004", node.name, `Events.Started comes before any entity: ` +
                             `its method is static (@on(Events.Started) static ${name}())`));
-                        return;
-                    }
-                    if (isStatic && ["EarlySpawned", "Spawned", "Destroyed"].includes(event)) {
-                        this.problems.push(problemAt("PTS0004", node.name, `Events.${event} is heard by the entity it ` +
-                            `happens to: ${name} is a method of the object, not static`));
                         return;
                     }
                     break;
@@ -717,11 +1119,13 @@ export class Classes {
                     `(this.send(Upgrade, { ... })) and hear it in an @on(Upgrade) method each class overrides`));
                 return;
             }
-            const same = kind === replaced.kind && event === replaced.event && verified === replaced.verified;
+            const same = kind === replaced.kind && event === replaced.event && eventPhysics === replaced.eventPhysics
+                && verified === replaced.verified;
             if (!marks.length) {
                 kind = replaced.kind;
                 event = replaced.event;
                 eventOf = replaced.eventOf;
+                eventPhysics = replaced.eventPhysics;
                 verified = replaced.verified;
             }
             else if (!same) {
@@ -729,6 +1133,24 @@ export class Classes {
                     `${spokenKind(replaced)}, and an override is the kind of method it replaces: leave its mark out`));
                 return;
             }
+            if (isAsync !== replaced.isAsync) {
+                this.problems.push(problemAt("PTS0004", node.name, `${name} overrides ${theirs}, which is ` +
+                    `${replaced.isAsync ? "async" : "not async"}: both must match`));
+                return;
+            }
+        }
+        if (withOwnership && isStatic) {
+            this.problems.push(problemAt("PTS0004", ownershipMark.node, `@withOwnership checks who owns the entity, ` +
+                `and ${name} is static (has no entity): take sender: Sender instead`));
+            return;
+        }
+        if (isAsync && (kind === "simulate" || kind === "command" || kind === "sample")) {
+            this.problems.push(problemAt("PTS0004", node.name, kind === "simulate"
+                ? `a @simulate method runs each tick and can't be async: call an async helper method from it, or make an @on(...) method async`
+                : kind === "command"
+                    ? `a @command method can't be async: call an async helper method from it`
+                    : `an input's sample can't be async`));
+            return;
         }
         if (orders.length && kind !== "simulate" && kind !== "on") {
             this.problems.push(problemAt("PTS0004", orders[0].node, `@${orders[0].name} orders the match's methods ` +
@@ -743,7 +1165,8 @@ export class Classes {
         }
         if (kind === "view") {
             // A view is the page's code: what it's given is the binding's (a model), never lowered
-            cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, params: [], sender: null,
+            cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, withOwnership: false, isAsync,
+                params: [], sender: null,
                 returns: VOID, doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [],
                 isAbstract: false });
             return;
@@ -761,13 +1184,15 @@ export class Classes {
                 this.problems.push(problemAt("PTS0004", rest[0], `an @on(...) @local method is handed its event alone`));
                 return;
             }
-            cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, params: [], sender: null,
+            cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, withOwnership: false, isAsync,
+                params: [], sender: null,
                 returns: VOID, doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [],
                 isAbstract: false });
             return;
         }
         const params = [];
         let sender = null;
+        const seenComps = new Set();
         node.parameters.forEach((p, i) => {
             if (!ts.isIdentifier(p.name)) {
                 this.problems.push(problemAt("PTS0002", p.name, "a destructured parameter isn't built: name it"));
@@ -786,19 +1211,36 @@ export class Classes {
             const type = this.typeOfNode(p.type, p.name);
             if (!type)
                 return;
-            const param = { name: p.name.text, node: p, type };
             if (isSender) {
                 if (kind !== "command") {
                     this.problems.push(problemAt("PTS0004", p, `${p.name.text}: Sender is who sent a command: mark ` +
                         `${name} @command, or write PlayerID`));
                     return;
                 }
-                if (i !== node.parameters.length - 1 || !p.questionToken) {
-                    this.problems.push(problemAt("PTS0004", p, `a command's sender is its last parameter, optional ` +
-                        `(${p.name.text}?: Sender), as the page calls it without one`));
+                if (i !== node.parameters.length - 1) {
+                    this.problems.push(problemAt("PTS0004", p, `a command's sender is its last parameter ` +
+                        `(${p.name.text}: Sender or ${p.name.text}?: Sender), as the page calls it without one`));
                     return;
                 }
-                sender = param;
+                sender = { name: p.name.text, node: p, type };
+                return;
+            }
+            if (type.k === "physicsComp" && (kind === "simulate" || kind === "on" || kind === "command")) {
+                if (type.name === "TilemapCollider") {
+                    this.problems.push(problemAt("PTS0004", p, "TilemapCollider compiles into merged Box colliders at spawn time and cannot be taken as a system parameter"));
+                    return;
+                }
+                if (kind !== "command" && (p.questionToken || p.initializer)) {
+                    this.problems.push(problemAt("PTS0002", p, `an optional parameter isn't built (but a command's ` +
+                        "last, sender?: Sender)"));
+                    return;
+                }
+                if (seenComps.has(type.purr)) {
+                    this.problems.push(problemAt("PTS0008", p, `${name} takes ${spoken(type)} twice`));
+                    return;
+                }
+                seenComps.add(type.purr);
+                params.push({ name: p.name.text, node: p, type, component: "physics" });
                 return;
             }
             if (p.questionToken || p.initializer) {
@@ -807,50 +1249,105 @@ export class Classes {
                 return;
             }
             if (type.k === "event") {
-                if (kind !== "on" || i !== 0 || type.name !== event) {
-                    const written = type.of ? type.name : `Events.${type.name}`;
+                if (kind !== "on" || i !== 0 || type.name !== event || type.physics !== eventPhysics) {
+                    const written = type.of ? type.name : type.physics ? `Physics${type.physics}D.${type.name}` : `Events.${type.name}`;
                     this.problems.push(problemAt("PTS0004", p, `${written} is what an @on(${written}) method is handed, first`));
                     return;
                 }
+                params.push({ name: p.name.text, node: p, type });
+                return;
             }
-            else if (type.k === "input") {
-                if (kind !== "simulate" || isStatic) {
+            if (type.k === "input") {
+                if (kind !== "simulate") {
                     this.problems.push(problemAt("PTS0004", p, `${spoken(type)} is a player's input, which a ` +
                         `@simulate method of an entity takes: the input of the player who owns it`));
                     return;
                 }
+                params.push({ name: p.name.text, node: p, type });
+                return;
             }
-            else if (type.k === "devices") {
+            if (type.k === "devices") {
                 if (kind !== "sample") {
                     this.problems.push(problemAt("PTS0004", p, "the devices are read by an input's sample(devices)"));
                     return;
                 }
+                params.push({ name: p.name.text, node: p, type });
+                return;
             }
-            else if (kind === "simulate" || kind === "on" || kind === "sample") {
+            if (type.k === "entity" && type.of && (kind === "simulate" || kind === "on")) {
+                if (!isStatic && type.of === cls) {
+                    this.problems.push(problemAt("PTS0004", p, `${name} is already a method on ${cls.name}: access its fields via \`this\` instead of a parameter`));
+                    return;
+                }
+                if (seenComps.has(type.of.name)) {
+                    this.problems.push(problemAt("PTS0008", p, `${name} takes ${type.of.name} twice`));
+                    return;
+                }
+                seenComps.add(type.of.name);
+                params.push({ name: p.name.text, node: p, type, component: "simulated" });
+                return;
+            }
+            if (kind === "simulate" || kind === "on" || kind === "sample") {
+                const evtLabel = eventOf ? event : eventPhysics ? `Physics${eventPhysics}D.${event}` : `Events.${event}`;
                 this.problems.push(problemAt("PTS0004", p, kind === "simulate"
-                    ? `a @simulate method takes nothing, or a player's input (controls: Controls)`
-                    : kind === "on" ? `an @on method takes its event (e: ${eventOf ? event : `Events.${event}`}), or nothing`
+                    ? `a @simulate method takes component parameters (body: Physics3D.Body, state: CrateState), a player's input (controls: Controls), or nothing`
+                    : kind === "on" ? `an @on method takes its event (e: ${evtLabel}) and optional component parameters`
                         : "sample takes the devices (devices: Devices)"));
                 return;
             }
-            params.push(param);
+            if (kind === "command") {
+                if (type.k === "map" || type.k === "set") {
+                    this.problems.push(problemAt("PTS0001", p.name, `a command carries values, text and lists, not ${spoken(type)}`));
+                    return;
+                }
+                if (type.k === "list" && type.of.k === "text") {
+                    this.problems.push(problemAt("PTS0001", p.name, "a command's list holds numbers, booleans, vectors, players or entities, not strings: pass text in a string parameter"));
+                    return;
+                }
+            }
+            params.push({ name: p.name.text, node: p, type });
         });
-        if (kind === "command" && !sender) {
-            this.problems.push(problemAt("PTS0004", node.name, `${name} is a command, which the match is told the ` +
-                `sender of: end its parameters with sender?: Sender (and check it, if only the owner may send it: ` +
-                "if (sender !== this.owner) return;)"));
+        const hasCompParams = params.some(p => p.component !== undefined);
+        if (kind === "simulate" && isStatic && params.some(p => p.type.k === "input") && !hasCompParams) {
+            this.problems.push(problemAt("PTS0004", node.name, `a static @simulate method taking an Input also needs at least one component parameter (e.g. body: Physics3D.Body) to match entities`));
+            return;
+        }
+        if (kind === "on" && isStatic && !hasCompParams
+            && (eventPhysics !== undefined || ["EarlySpawned", "Spawned", "Destroyed"].includes(event))) {
+            const evtLabel = eventPhysics ? `Physics${eventPhysics}D.${event}` : `Events.${event}`;
+            this.problems.push(problemAt("PTS0004", node.name, `${evtLabel} is heard by the entity it ` +
+                `happens to: ${name} is a method of the object, or a static ECS handler with component parameters (e: ${evtLabel}, state: MyState)`));
+            return;
+        }
+        if (kind === "command" && !sender && !withOwnership) {
+            this.problems.push(problemAt("PTS0004", node.name, isStatic
+                ? `${name} is a static @command, which takes sender: Sender (or sender?: Sender) so it knows who sent it`
+                : `${name} is a @command with neither a sender parameter nor @withOwnership: add sender: Sender ` +
+                    `(or sender?: Sender), or mark it @command @withOwnership if only its owner may send it`));
             return;
         }
         let returns = VOID;
         if (node.type) {
-            returns = this.typeOfNode(node.type, node.type) ?? VOID;
+            if (isAsync) {
+                if (ts.isTypeReferenceNode(node.type) && ts.isIdentifier(node.type.typeName)
+                    && node.type.typeName.text === "Promise" && node.type.typeArguments?.length === 1) {
+                    returns = this.typeOfNode(node.type.typeArguments[0], node.type) ?? VOID;
+                }
+                else {
+                    this.problems.push(problemAt("PTS0001", node.type, `an async method returns Promise<T> (or omit the return type for void)`));
+                }
+            }
+            else {
+                returns = this.typeOfNode(node.type, node.type) ?? VOID;
+            }
         }
         else if (kind === "helper") {
             const signature = this.checker.getSignatureFromDeclaration(node);
             const type = signature && this.checker.getReturnTypeOfSignature(signature);
-            if (type && !(type.flags & ts.TypeFlags.Void)) {
+            const awaited = isAsync && type ? this.checker.getAwaitedType(type) : type;
+            if (awaited && !(awaited.flags & ts.TypeFlags.Void)) {
                 this.problems.push(problemAt("PTS0001", node.name, `${name} gives a value: write its type ` +
-                    `(${name}(...): f32)`));
+                    `(${isAsync ? `async ${name}(...): Promise<f32>` : `${name}(...): f32`})`));
             }
         }
         if (kind !== "helper" && returns.k !== "void") {
@@ -858,7 +1355,8 @@ export class Classes {
                 : "@" + kind} method gives nothing back`));
         }
         const method = {
-            name, node, owner: cls, kind, isStatic, event, eventOf, verified, params, sender, returns, doc: docOf(node),
+            name, node, owner: cls, kind, isStatic, event, eventOf, ...(eventPhysics ? { eventPhysics } : {}),
+            verified, withOwnership, isAsync, params, sender, returns, doc: docOf(node),
             purr: `${cls.name}_${name}`, after: [], before: [], isAbstract,
         };
         cls.methods.push(method);

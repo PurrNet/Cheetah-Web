@@ -17,11 +17,23 @@ export type PType =
     | { readonly k: "text" }
     /** A list, TypeScript's `T[]`: a value the match copies where TypeScript would share it. */
     | { readonly k: "list"; readonly of: PType }
+    /** A map, TypeScript's `Map<K, V>`: insertion-ordered, copied where TypeScript would share it. */
+    | { readonly k: "map"; readonly key: PType; readonly value: PType }
+    /** A set, TypeScript's `Set<T>`: insertion-ordered, copied where TypeScript would share it. */
+    | { readonly k: "set"; readonly of: PType }
     | { readonly k: "entity"; readonly of: SimClass | null }
     | { readonly k: "devices" }
     | { readonly k: "input"; readonly of: SimClass }
-    /** An event: one of Events' (`of` null) or a class that extends MatchEvent. */
-    | { readonly k: "event"; readonly name: string; readonly of: SimClass | null };
+    /** An event: one of Events' (`of` null), a physics event (`physics`: 2 | 3), or a class that extends MatchEvent. */
+    | { readonly k: "event"; readonly name: string; readonly of: SimClass | null; readonly physics?: 2 | 3 }
+    /** Physics BodyType enum ("static" | "kinematic" | "dynamic"). */
+    | { readonly k: "bodyType" }
+    /** Physics RayHit struct (3D or 2D). */
+    | { readonly k: "rayHit"; readonly dim: 2 | 3 }
+    /** A built-in physics component parameter (e.g. `body: Physics3D.Body`, `box: Physics2D.BoxCollider`). */
+    | { readonly k: "physicsComp"; readonly dim: 2 | 3; readonly name: string; readonly purr: string }
+    /** A handle to an entity of a `defineEntity` bundle. */
+    | { readonly k: "defined"; readonly of: SimEntity };
 
 export const FLOAT: PType = { k: "float" };
 export const INT: PType = { k: "int" };
@@ -32,6 +44,12 @@ export const QUAT: PType = { k: "quat" };
 export const PLAYER: PType = { k: "player" };
 export const VOID: PType = { k: "void" };
 export const TEXT: PType = { k: "text" };
+export const BODY_TYPE: PType = { k: "bodyType" };
+
+/** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
+export function purrKeyType(type: PType): string {
+    return type.k === "entity" || type.k === "defined" ? "Entity" : purrType(type);
+}
 
 /** The type as Purr writes it. */
 export function purrType(type: PType): string {
@@ -46,10 +64,16 @@ export function purrType(type: PType): string {
     case "void": return "void";
     case "text": return "string";
     case "list": return `List<${purrType(type.of)}>`;
+    case "map": return `Map<${purrKeyType(type.key)}, ${purrType(type.value)}>`;
+    case "set": return `Set<${purrKeyType(type.of)}>`;
     case "entity": return type.of ? `Entity<${type.of.name}>` : "Entity";
     case "devices": return "Devices";
     case "input": return type.of.name;
     case "event": return type.name;
+    case "bodyType": return "BodyType";
+    case "rayHit": return "RayHit";
+    case "physicsComp": return type.purr;
+    case "defined": return `Entity<${type.of.name}>`;
     }
 }
 
@@ -66,10 +90,16 @@ export function spoken(type: PType): string {
     case "void": return "nothing";
     case "text": return "a string";
     case "list": return `a list of ${spoken(type.of).replace(/^an? /, "")}s`;
+    case "map": return "a Map";
+    case "set": return "a Set";
     case "entity": return type.of ? `a ${type.of.name}` : "an entity";
     case "devices": return "the devices";
     case "input": return `a ${type.of.name}`;
-    case "event": return type.of ? `a ${type.name}` : `an Events.${type.name}`;
+    case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
+    case "bodyType": return "a BodyType";
+    case "rayHit": return `a Physics${type.dim}D.RayHit`;
+    case "physicsComp": return `a Physics${type.dim}D.${type.name}`;
+    case "defined": return `a ${type.of.name}`;
     }
 }
 
@@ -77,8 +107,13 @@ export function sameType(a: PType, b: PType): boolean {
     if (a.k !== b.k) return false;
     if (a.k === "entity" && b.k === "entity") return a.of === b.of;
     if (a.k === "input" && b.k === "input") return a.of === b.of;
-    if (a.k === "event" && b.k === "event") return a.name === b.name;
+    if (a.k === "event" && b.k === "event") return a.name === b.name && a.physics === b.physics;
     if (a.k === "list" && b.k === "list") return sameType(a.of, b.of);
+    if (a.k === "map" && b.k === "map") return sameType(a.key, b.key) && sameType(a.value, b.value);
+    if (a.k === "set" && b.k === "set") return sameType(a.of, b.of);
+    if (a.k === "rayHit" && b.k === "rayHit") return a.dim === b.dim;
+    if (a.k === "physicsComp" && b.k === "physicsComp") return a.dim === b.dim && a.name === b.name;
+    if (a.k === "defined" && b.k === "defined") return a.of === b.of;
     return true;
 }
 
@@ -99,6 +134,8 @@ export interface SimParam {
     readonly name: string;
     readonly node: ts.ParameterDeclaration;
     readonly type: PType;
+    /** Sibling / ECS component parameter injected on a @simulate, @on or @command method. */
+    readonly component?: "simulated" | "physics";
 }
 
 export interface SimMethod {
@@ -107,14 +144,20 @@ export interface SimMethod {
     readonly owner: SimClass;
     readonly kind: MethodKind;
     readonly isStatic: boolean;
-    /** `@on(...)`'s event, by its name in Purr: Events.X's X, or the event class's name. */
+    /** `@on(...)`'s event, by its name in Purr: Events.X's X, Physics3D/2D's Touched/Parted/Hit/JointBroke, or custom event name. */
     readonly event: string | null;
     /** `@on(Hit)`'s class, for an event of the game's own. */
     readonly eventOf: SimClass | null;
+    /** `@on(Physics3D.Touched)` / `@on(Physics2D.Touched)`: 3 or 2 for built-in physics events. */
+    readonly eventPhysics?: 2 | 3;
     /** `@on(...) @local @verified`: heard once the server confirmed the event's tick. */
     readonly verified: boolean;
+    /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
+    readonly withOwnership: boolean;
+    /** `async` simulated method or `@on(...)` handler (may `await Match.wait(...)` / `await Match.nextTick()`). */
+    readonly isAsync: boolean;
     readonly params: readonly SimParam[];
-    /** A command's `sender?: Sender`. */
+    /** A command's `sender: Sender` or `sender?: Sender`. */
     readonly sender: SimParam | null;
     readonly returns: PType;
     readonly doc: string;
@@ -125,6 +168,43 @@ export interface SimMethod {
     readonly before: string[];
     /** `abstract armor(): i32;`: no body, a class under gives it one (notes/three/inheritance.md). */
     readonly isAbstract: boolean;
+}
+
+/** One slot inside a top-level `export const Name = defineEntity({ ... })` bundle. */
+export type SimEntitySlot =
+    | {
+        readonly key: string;
+        readonly kind: "simulated";
+        readonly cls: SimClass;
+        readonly node: ts.Node;
+    }
+    | {
+        readonly key: string;
+        readonly kind: "physics";
+        readonly dim: 2 | 3;
+        /** TypeScript class name under Physics3D/Physics2D (e.g. "Body", "BoxCollider", "TilemapCollider"). */
+        readonly tsName: string;
+        /** Purr component name (e.g. "Body", "Box", "Sphere", "Tilemap"). */
+        readonly purr: string;
+        /** Qualified Purr schema name for runtime binding (e.g. "Box3D.Body", "Box2D.Box"). */
+        readonly schemaName: string;
+        /** Parsed static option expressions from `new Physics3D.Body({ ... })`, by TS option name. */
+        readonly options: ReadonlyMap<string, ts.Expression>;
+        readonly node: ts.Node;
+    };
+
+/** A top-level `export const Name = defineEntity({ ... })` declaration. */
+export interface SimEntity {
+    readonly name: string;
+    readonly node: ts.VariableDeclaration;
+    readonly statement: ts.VariableStatement;
+    readonly file: ts.SourceFile;
+    readonly doc: string;
+    readonly slots: readonly SimEntitySlot[];
+    /** Which physics dimension this bundle uses (3, 2, or null if no physics components). */
+    readonly physics: 2 | 3 | null;
+    /** True if the bundle includes a Body component (so it uses Body's pose instead of Transform). */
+    readonly hasBody: boolean;
 }
 
 export interface SimClass {

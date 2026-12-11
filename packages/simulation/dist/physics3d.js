@@ -1,0 +1,275 @@
+// 3D physics (Box3D) surface for simulated TypeScript (packages/box3d/box3d.purr).
+// Bodies and colliders are composed onto entities with `defineEntity({ ... })`, accessed in simulated methods as
+// sibling parameters (`@simulate hop(body: Physics3D.Body)`), queried via `Physics3D.raycast/cast/overlap/inside`,
+// and linked via `Physics3D.*Joint(...)`.
+import { PHYSICS_COMPONENT, } from "./authoring.js";
+import { PurrError } from "./errors.js";
+import { Quat, Vec3 } from "./math.js";
+function simulatedOnly(what) {
+    return new PurrError("PWB0015", `${what} is simulated code's, and the page called it: run physics queries, joints ` +
+        "and world settings inside @simulate, @on or @command methods");
+}
+/** 3D deterministic physics (Box3D). */
+export var Physics3D;
+(function (Physics3D) {
+    /** World gravity in meters/second² (default `(0, -10, 0)`). Read or write in simulated code. */
+    Physics3D.gravity = new Vec3(0, -10, 0);
+    /** Solver substeps per tick (default `4`). Read or write in simulated code. */
+    Physics3D.substeps = 4;
+    /** Minimum closing speed (m/s) that emits `Physics3D.Hit` (default `1`). Read or write in simulated code. */
+    Physics3D.hitSpeed = 1;
+    /** Minimum closing speed (m/s) for restitution bounce (default `1`). Read or write in simulated code. */
+    Physics3D.bounceSpeed = 1;
+    /** Whether resting bodies fall asleep (default `true`). Read or write in simulated code. */
+    Physics3D.sleeping = true;
+    /** A 3D rigid body (`Box3D.Body`). */
+    class Body {
+        [PHYSICS_COMPONENT] = "Box3D.Body";
+        type;
+        position;
+        rotation;
+        velocity;
+        angularVelocity;
+        impulse;
+        angularImpulse;
+        gravityScale;
+        linearDamping;
+        angularDamping;
+        bullet;
+        asleep;
+        mass;
+        layer;
+        mask;
+        group;
+        force;
+        torque;
+        lockPositionX;
+        lockPositionY;
+        lockPositionZ;
+        lockRotationX;
+        lockRotationY;
+        lockRotationZ;
+        sleepSpeed;
+        enabled;
+        sleeping;
+        constructor(options = {}) {
+            this.type = options.type ?? "dynamic";
+            this.position = options.position ?? Vec3.zero;
+            this.rotation = options.rotation ?? Quat.identity;
+            this.velocity = options.velocity ?? Vec3.zero;
+            this.angularVelocity = options.angularVelocity ?? Vec3.zero;
+            this.impulse = Vec3.zero;
+            this.angularImpulse = Vec3.zero;
+            this.gravityScale = options.gravityScale ?? 1;
+            this.linearDamping = options.linearDamping ?? 0;
+            this.angularDamping = options.angularDamping ?? 0;
+            this.bullet = options.bullet ?? false;
+            this.asleep = options.asleep ?? false;
+            this.mass = options.mass ?? 0;
+            this.layer = options.layer ?? 1;
+            this.mask = options.mask ?? -1;
+            this.group = options.group ?? 0;
+            this.force = Vec3.zero;
+            this.torque = Vec3.zero;
+            this.lockPositionX = options.lockPositionX ?? false;
+            this.lockPositionY = options.lockPositionY ?? false;
+            this.lockPositionZ = options.lockPositionZ ?? false;
+            this.lockRotationX = options.lockRotationX ?? false;
+            this.lockRotationY = options.lockRotationY ?? false;
+            this.lockRotationZ = options.lockRotationZ ?? false;
+            this.sleepSpeed = options.sleepSpeed ?? 0.05;
+            this.enabled = options.enabled ?? true;
+            this.sleeping = options.sleeping ?? true;
+        }
+    }
+    Physics3D.Body = Body;
+    /** A 3D box collider (`Box3D.Box`). */
+    class BoxCollider {
+        [PHYSICS_COMPONENT] = "Box3D.Box";
+        size;
+        offset;
+        rotation;
+        density;
+        friction;
+        bounce;
+        trigger;
+        constructor(options = {}) {
+            this.size = options.size ?? Vec3.one;
+            this.offset = options.offset ?? Vec3.zero;
+            this.rotation = options.rotation ?? Quat.identity;
+            this.density = options.density ?? 1000;
+            this.friction = options.friction ?? 0.6;
+            this.bounce = options.bounce ?? 0;
+            this.trigger = options.trigger ?? false;
+        }
+    }
+    Physics3D.BoxCollider = BoxCollider;
+    /** A 3D sphere collider (`Box3D.Sphere`). */
+    class SphereCollider {
+        [PHYSICS_COMPONENT] = "Box3D.Sphere";
+        radius;
+        offset;
+        density;
+        friction;
+        bounce;
+        trigger;
+        constructor(options = {}) {
+            this.radius = options.radius ?? 0.5;
+            this.offset = options.offset ?? Vec3.zero;
+            this.density = options.density ?? 1000;
+            this.friction = options.friction ?? 0.6;
+            this.bounce = options.bounce ?? 0;
+            this.trigger = options.trigger ?? false;
+        }
+    }
+    Physics3D.SphereCollider = SphereCollider;
+    /** A 3D capsule collider (`Box3D.Capsule`), standing along local Y. */
+    class CapsuleCollider {
+        [PHYSICS_COMPONENT] = "Box3D.Capsule";
+        radius;
+        height;
+        offset;
+        rotation;
+        density;
+        friction;
+        bounce;
+        trigger;
+        constructor(options = {}) {
+            this.radius = options.radius ?? 0.5;
+            this.height = options.height ?? 2;
+            this.offset = options.offset ?? Vec3.zero;
+            this.rotation = options.rotation ?? Quat.identity;
+            this.density = options.density ?? 1000;
+            this.friction = options.friction ?? 0.6;
+            this.bounce = options.bounce ?? 0;
+            this.trigger = options.trigger ?? false;
+        }
+    }
+    Physics3D.CapsuleCollider = CapsuleCollider;
+    /** A 3D convex hull collider (`Box3D.HullCollider`). */
+    class HullCollider {
+        [PHYSICS_COMPONENT] = "Box3D.HullCollider";
+        vertices;
+        scale;
+        offset;
+        rotation;
+        density;
+        friction;
+        bounce;
+        trigger;
+        constructor(options = {}) {
+            this.vertices = [...(options.vertices ?? [])];
+            this.scale = options.scale ?? Vec3.one;
+            this.offset = options.offset ?? Vec3.zero;
+            this.rotation = options.rotation ?? Quat.identity;
+            this.density = options.density ?? 1000;
+            this.friction = options.friction ?? 0.6;
+            this.bounce = options.bounce ?? 0;
+            this.trigger = options.trigger ?? false;
+        }
+    }
+    Physics3D.HullCollider = HullCollider;
+    /** A 3D static triangle mesh collider (`Box3D.MeshCollider`). */
+    class MeshCollider {
+        [PHYSICS_COMPONENT] = "Box3D.MeshCollider";
+        vertices;
+        indices;
+        scale;
+        offset;
+        rotation;
+        friction;
+        bounce;
+        constructor(options = {}) {
+            this.vertices = [...(options.vertices ?? [])];
+            this.indices = [...(options.indices ?? [])];
+            this.scale = options.scale ?? Vec3.one;
+            this.offset = options.offset ?? Vec3.zero;
+            this.rotation = options.rotation ?? Quat.identity;
+            this.friction = options.friction ?? 0.6;
+            this.bounce = options.bounce ?? 0;
+        }
+    }
+    Physics3D.MeshCollider = MeshCollider;
+    /** Two 3D bodies started touching (or entered a trigger). Heard with `@on(Physics3D.Touched)`. */
+    class Touched {
+    }
+    Physics3D.Touched = Touched;
+    /** Two 3D bodies stopped touching (or left a trigger). Heard with `@on(Physics3D.Parted)`. */
+    class Parted {
+    }
+    Physics3D.Parted = Parted;
+    /** Two 3D bodies collided faster than `Physics3D.hitSpeed`. Heard with `@on(Physics3D.Hit)`. */
+    class Hit {
+    }
+    Physics3D.Hit = Hit;
+    /** A breakable 3D joint broke. Heard with `@on(Physics3D.JointBroke)`. */
+    class JointBroke {
+    }
+    Physics3D.JointBroke = JointBroke;
+    /** Casts a 3D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    function raycast(_from, _to, _options) {
+        throw simulatedOnly("Physics3D.raycast(...)");
+    }
+    Physics3D.raycast = raycast;
+    /** Casts a 3D ray from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    function raycastAll(_from, _to, _options) {
+        throw simulatedOnly("Physics3D.raycastAll(...)");
+    }
+    Physics3D.raycastAll = raycastAll;
+    /** Sweeps a 3D shape from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    function cast(_shape, _from, _to, _options) {
+        throw simulatedOnly("Physics3D.cast(...)");
+    }
+    Physics3D.cast = cast;
+    /** Sweeps a 3D shape from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    function castAll(_shape, _from, _to, _options) {
+        throw simulatedOnly("Physics3D.castAll(...)");
+    }
+    Physics3D.castAll = castAll;
+    /** Returns every entity whose body overlaps `shape` at `at`. Simulated code's. */
+    function overlap(_shape, _at, _options) {
+        throw simulatedOnly("Physics3D.overlap(...)");
+    }
+    Physics3D.overlap = overlap;
+    /** Returns every entity currently inside `sensor`'s sensor shapes. Simulated code's. */
+    function inside(_sensor) {
+        throw simulatedOnly("Physics3D.inside(...)");
+    }
+    Physics3D.inside = inside;
+    /** Spawns a 3D distance joint between bodies `a` and `b`. Simulated code's. */
+    function distanceJoint(_a, _b, _options) {
+        throw simulatedOnly("Physics3D.distanceJoint(...)");
+    }
+    Physics3D.distanceJoint = distanceJoint;
+    /** Spawns a 3D hinge joint between bodies `a` and `b`. Simulated code's. */
+    function hingeJoint(_a, _b, _options) {
+        throw simulatedOnly("Physics3D.hingeJoint(...)");
+    }
+    Physics3D.hingeJoint = hingeJoint;
+    /** Spawns a 3D slider joint between bodies `a` and `b`. Simulated code's. */
+    function sliderJoint(_a, _b, _options) {
+        throw simulatedOnly("Physics3D.sliderJoint(...)");
+    }
+    Physics3D.sliderJoint = sliderJoint;
+    /** Spawns a 3D ball-and-socket joint between bodies `a` and `b`. Simulated code's. */
+    function ballJoint(_a, _b, _options) {
+        throw simulatedOnly("Physics3D.ballJoint(...)");
+    }
+    Physics3D.ballJoint = ballJoint;
+    /** Spawns a 3D fixed joint between bodies `a` and `b`. Simulated code's. */
+    function fixedJoint(_a, _b, _options) {
+        throw simulatedOnly("Physics3D.fixedJoint(...)");
+    }
+    Physics3D.fixedJoint = fixedJoint;
+    /** Spawns a 3D wheel joint between bodies `a` and `b`. Simulated code's. */
+    function wheelJoint(_a, _b, _options) {
+        throw simulatedOnly("Physics3D.wheelJoint(...)");
+    }
+    Physics3D.wheelJoint = wheelJoint;
+    /** Disables collision between bodies `a` and `b`. Simulated code's. */
+    function ignoreCollision(_a, _b, _options) {
+        throw simulatedOnly("Physics3D.ignoreCollision(...)");
+    }
+    Physics3D.ignoreCollision = ignoreCollision;
+})(Physics3D || (Physics3D = {}));
+//# sourceMappingURL=physics3d.js.map

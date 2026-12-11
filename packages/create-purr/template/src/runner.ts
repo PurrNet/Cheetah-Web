@@ -1,7 +1,7 @@
 // The game: what every machine in the match simulates the same, tick by tick. A class that extends Simulated is one of
 // the match's kinds of entity; its fields are the match's state, and its marked methods run in the match. The page
 // (main.ts) shows it with Three.js.
-import { command, Events, local, on, simulate, Simulated, Time, Vec3, view, type i32, type Sender } from "@purrnet/simulation";
+import { command, Events, local, Match, on, simulate, Simulated, Vec3, view, withOwnership, type i32 } from "@purrnet/simulation";
 import type { Object3D } from "three";
 import { Controls } from "./controls.js";
 
@@ -24,23 +24,22 @@ export class Runner extends Simulated {
         const step = new Vec3(controls.move.x, 0, -controls.move.y);
         if (step.x !== 0 || step.z !== 0) {
             this.going = false;
-            this.position = this.position.add(step.normalized().scale(this.speed * Time.deltaTime));
+            this.position = this.position.add(step.normalized().scale(this.speed * Match.deltaTime));
             return;
         }
         if (!this.going) return;
         const to = this.target.sub(this.position);
         const left = to.length();
-        if (left <= this.speed * Time.deltaTime) {
+        if (left <= this.speed * Match.deltaTime) {
             this.position = this.target;
             this.going = false;
             return;
         }
-        this.position = this.position.add(to.scale(this.speed * Time.deltaTime / left));
+        this.position = this.position.add(to.scale(this.speed * Match.deltaTime / left));
     }
 
     /** Sent by the page when its player clicks the ground (main.ts): where this runner goes. */
-    @command goTo(at: Vec3, sender?: Sender) {
-        if (sender !== this.owner) return;
+    @command @withOwnership goTo(at: Vec3) {
         this.target = new Vec3(at.x, 0.5, at.z);
         this.going = true;
     }

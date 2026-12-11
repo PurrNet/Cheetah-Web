@@ -2,7 +2,7 @@
 // @purrnet/three shows the game with Three.js. Simulated classes are written with what's here
 // (notes/three/typescript.md) and lowered to the game by @purrnet/vite.
 
-export { Simulation } from "./simulation.js";
+export { Session, Simulation } from "./simulation.js";
 export type { ComponentOf, LoadOptions, Status } from "./simulation.js";
 export { PurrError } from "./errors.js";
 export type { PurrErrorCode } from "./errors.js";
@@ -10,23 +10,36 @@ export type { Command, Component, Entity, Game, GameFile, Rotation, Singleton, V
 export { Quat, Vec2, Vec3 } from "./math.js";
 export type { f32, i32 } from "./math.js";
 export {
-    after, before, command, Events, Input, local, MatchEvent, noPlayer, on, simulate, Simulated, Stages, Time, verified,
-    view, View,
+    after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, simulate, Simulated, Stages,
+    verified, view, View, withOwnership,
 } from "./authoring.js";
 export type {
     Button,
+    DefinedEntity,
     Devices,
+    EntityDefinition,
+    EntityHandle,
+    EntityInstance,
+    EntitySlot,
+    EntitySpawnValues,
+    EntityTarget,
     EventValues,
     FieldsOf,
     Gamepad,
     Keyboard,
     Mouse,
     OrderTarget,
+    PhysicsComponent,
     PlayerID,
     Pointer,
+    ResolvedSlot,
     Sender,
     SimulatedClass,
+    SlotOverride,
     SpawnValues,
     Stage,
     ViewOptions,
 } from "./authoring.js";
+export { Physics3D } from "./physics3d.js";
+export type { BodyType } from "./physics3d.js";
+export { Physics2D } from "./physics2d.js";

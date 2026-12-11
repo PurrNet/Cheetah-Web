@@ -26,7 +26,7 @@ export type SectionKind = (typeof SectionKind)[keyof typeof SectionKind];
 export class PacketEntity implements Entity {
     /** Its row in this frame's packet. */
     row = 0;
-    mine = false;
+    isOwner = false;
     alive = true;
     /** The frame it was last in. */
     seen = 0;
@@ -271,7 +271,7 @@ export class FramePacket {
             }
             entity.born = born || entity.born;
             entity.row = row;
-            entity.mine = (flags & MINE) !== 0;
+            entity.isOwner = (flags & MINE) !== 0;
             entity.seen = frame;
             entities[row] = entity;
         }

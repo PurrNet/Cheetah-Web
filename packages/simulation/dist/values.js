@@ -1,6 +1,7 @@
 // The game's values as JavaScript: read out of the frame's packet (a component's, a singleton's), and written into the
 // bytes a command is sent with. The schema says each type's fields: their kind, place and size (purr_schema_json,
 // engine/src/embed_game.c); the packet's STRINGS hold text and lists (purr/embed_game.h).
+import { entityOfObject } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
 const VECTOR = ["x", "y", "z", "w"];
@@ -42,10 +43,30 @@ function scalarOf(kind, type, size) {
     }
     return null;
 }
+/** Drops layout-version tags (e.g. "Map<string, int>#map-order-2" -> "Map<string, int>"). */
+function baseType(type) {
+    const hash = type.indexOf("#");
+    return hash >= 0 ? type.slice(0, hash) : type;
+}
 /** The element type of a list's name ("List<int>": "int"). */
 function inner(type) {
-    const open = type.indexOf("<");
-    return open >= 0 && type.endsWith(">") ? type.slice(open + 1, -1).trim() : type;
+    const t = baseType(type);
+    const open = t.indexOf("<");
+    return open >= 0 && t.endsWith(">") ? t.slice(open + 1, -1).trim() : t;
+}
+/** Splits a Map's inner "K, V" at its top-level comma. */
+function splitMapTypes(text) {
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === "<")
+            depth++;
+        else if (ch === ">")
+            depth--;
+        else if (ch === "," && depth === 0)
+            return [text.slice(0, i).trim(), text.slice(i + 1).trim()];
+    }
+    return null;
 }
 /** @internal The game's values, read and written by the schema. */
 export class Values {
@@ -63,8 +84,8 @@ export class Values {
         const view = packet.view;
         const out = {};
         for (const field of this.types[type]?.fields ?? []) {
-            if (field.kind === "map" || field.kind === "grid")
-                continue; // Not in the packet
+            if (field.kind === "grid")
+                continue; // Not decoded on the page yet
             out[field.name] = this.readField(packet, view, field, at + field.offset);
         }
         return out;
@@ -91,6 +112,42 @@ export class Values {
                     items.push(this.readField(packet, view, element, entry.at + i));
                 }
                 return items;
+            }
+            case "map": {
+                const type = baseType(field.type);
+                const isSet = type.startsWith("Set<") && type.endsWith(">");
+                const entry = packet.entry(view.getUint32(at, true));
+                if (isSet) {
+                    const out = new Set();
+                    if (!entry || entry.length < 8)
+                        return out;
+                    const count = view.getUint32(entry.at, true);
+                    const keyField = this.typeField(inner(type));
+                    if (!keyField.size)
+                        return out;
+                    for (let i = 0; i < count && 8 + (i + 1) * keyField.size <= entry.length; i++) {
+                        out.add(this.readField(packet, view, keyField, entry.at + 8 + i * keyField.size));
+                    }
+                    return out;
+                }
+                const out = new Map();
+                if (!entry || entry.length < 8)
+                    return out;
+                const count = view.getUint32(entry.at, true);
+                const pair = splitMapTypes(inner(type));
+                if (!pair)
+                    return out;
+                const keyField = this.typeField(pair[0]);
+                const valField = this.typeField(pair[1]);
+                if (!keyField.size || !valField.size)
+                    return out;
+                const keysBytes = (count * keyField.size + 7) & ~7;
+                for (let i = 0; i < count && 8 + keysBytes + (i + 1) * valField.size <= entry.length; i++) {
+                    const k = this.readField(packet, view, keyField, entry.at + 8 + i * keyField.size);
+                    const v = this.readField(packet, view, valField, entry.at + 8 + keysBytes + i * valField.size);
+                    out.set(k, v);
+                }
+                return out;
             }
             case "entity":
                 return packet.entityOf(view.getUint32(at, true), view.getUint32(at + 4, true), view.getUint32(at + 8, true), view.getUint32(at + 12, true));
@@ -132,6 +189,39 @@ export class Values {
         const kind = this.enums.has(type) ? "enum" : type === "string" ? "text"
             : type === "Entity" || type.startsWith("Entity<") ? "entity" : type.replace(/[0-9]+$/, "");
         return { name: "", type, kind, dim, ref: -1, offset: 0, size, element: 0 };
+    }
+    /** A Purr type name (inside a Map or Set) as a synthetic SchemaField with its C byte size. */
+    typeField(rawType) {
+        const type = baseType(rawType);
+        if (type === "string")
+            return { name: "", type, kind: "text", dim: 1, ref: -1, offset: 0, size: 8, element: 0 };
+        if (type === "Entity" || type.startsWith("Entity<")) {
+            return { name: "", type, kind: "entity", dim: 1, ref: -1, offset: 0, size: 16, element: 0 };
+        }
+        if (type.startsWith("List<") && type.endsWith(">")) {
+            const elem = this.typeField(inner(type));
+            return { name: "", type, kind: "list", dim: 1, ref: elem.ref, offset: 0, size: 8, element: elem.size };
+        }
+        if ((type.startsWith("Map<") || type.startsWith("Set<")) && type.endsWith(">")) {
+            return { name: "", type, kind: "map", dim: 1, ref: -1, offset: 0, size: 32, element: 0 };
+        }
+        if (this.enums.has(type))
+            return { name: "", type, kind: "enum", dim: 1, ref: -1, offset: 0, size: 4, element: 0 };
+        const structIdx = this.types.findIndex(t => t.name === type);
+        if (structIdx >= 0) {
+            return { name: "", type, kind: "struct", dim: 1, ref: structIdx, offset: 0, size: this.types[structIdx].size, element: 0 };
+        }
+        if (type === "quaternion")
+            return { name: "", type, kind: "float", dim: 4, ref: -1, offset: 0, size: 16, element: 0 };
+        const dim = /[234]$/.test(type) && !/^u?(short|long)$/.test(type) ? Number(type.slice(-1)) : 1;
+        const base = type.replace(/[0-9]+$/, "");
+        const scalarSize = (base === "bool" || base === "byte" || base === "sbyte") ? 1
+            : (base === "short" || base === "ushort") ? 2
+                : (base === "long" || base === "ulong" || base === "double") ? 8 : 4;
+        const kind = base === "bool" ? "bool" : base === "byte" || base === "sbyte" ? "byte"
+            : base === "long" || base === "ulong" ? "long" : base === "double" ? "double"
+                : base === "float" ? "float" : "int";
+        return { name: "", type, kind, dim, ref: -1, offset: 0, size: scalarSize * dim, element: 0 };
     }
     /**
      * The bytes `values` are sent as for the command `type` (`name` in messages): its value, its declared defaults
@@ -225,8 +315,9 @@ export class Values {
             case "entity": {
                 if (given === null)
                     return;
-                const words = given.words;
-                if (!words || given.local) {
+                const resolved = entityOfObject(given) ?? given;
+                const words = resolved.words;
+                if (!words || resolved.local) {
                     throw wrong("one of the match's entities, as sim.entities or sim.get gave it, or null");
                 }
                 words.forEach((word, i) => view.setUint32(at + i * 4, word, true));

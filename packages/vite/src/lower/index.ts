@@ -11,7 +11,7 @@ import {
 } from "./code.js";
 import {
     problemAt, purrLocal, purrType,
-    type Problem, type PType, type Shown, type SimClass, type SimField, type SimMethod,
+    type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimField, type SimMethod,
 } from "./model.js";
 import { Out, type Origin } from "./out.js";
 import { Tree, type Dispatch, type Region, type Variant } from "./tree.js";
@@ -28,11 +28,11 @@ export interface Settings {
     readonly maxPlayers?: number;
 }
 
-/** What the page's bundle keeps of a simulated class, and what it's bound to in the game's module. */
+/** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
-    readonly kind: "simulated" | "input" | "event";
-    /** Where the class ends in its file: the binding's call goes after the file. */
+    readonly kind: "simulated" | "input" | "event" | "entity";
+    /** Where the class or entity declaration ends in its file: the binding's call goes after the file. */
     readonly end: number;
     /** The parts of the file the bundle leaves out (the match's fields, simulated methods, the marks), as spaces. */
     readonly blank: readonly { readonly start: number; readonly end: number }[];
@@ -55,19 +55,30 @@ export interface Binding {
         readonly arrow: { readonly start: number; readonly end: number };
         readonly reads: readonly { readonly start: number; readonly end: number; readonly text: string }[];
     }[];
+    /** For `kind === "entity"` (`defineEntity`): its named slots and component views. */
+    readonly slots?: readonly {
+        readonly key: string;
+        readonly kind: "simulated" | "component";
+        readonly simulated?: string;
+        readonly componentName?: string;
+        readonly body?: "3d" | "2d";
+    }[];
+    readonly entityViews?: readonly { readonly simulated: string; readonly names: readonly string[] }[];
 }
 
 export interface Lowered {
     /** The game, as Purr. */
     readonly purr: string;
+    /** Built-in Purr packages needed by this game (e.g. `["box3d"]` or `["box2d"]`). */
+    readonly packages: readonly string[];
     /** Where each of its lines came from: `origins[line - 1]`. */
     readonly origins: readonly (Origin | null)[];
     readonly problems: readonly Problem[];
-    /** Each file's simulated classes, by the file's path as TypeScript has it. */
+    /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
     readonly files: ReadonlyMap<string, readonly Binding[]>;
     /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */
     readonly texts: ReadonlyMap<string, string>;
-    /** The program had no simulated class. */
+    /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
 }
 
@@ -98,11 +109,11 @@ export class Frontend {
         this.program = program;
         const checker = program.getTypeChecker();
         const files = program.getSourceFiles().filter(f => !f.isDeclarationFile
-            && !/[\\/]node_modules[\\/]/.test(f.fileName) && /\b(Simulated|Input|MatchEvent)\b/.test(f.text));
+            && !/[\\/]node_modules[\\/]/.test(f.fileName) && /\b(Simulated|Input|MatchEvent|defineEntity)\b/.test(f.text));
         const classes = new Classes(checker, files);
         const problems: Problem[] = [...classes.problems];
-        // TypeScript's own errors in a file with simulated classes: the lowering reads what TypeScript worked out
-        const withClasses = new Set(classes.all.map(c => c.file));
+        // TypeScript's own errors in a file with simulated classes or defined entities: the lowering reads what TypeScript worked out
+        const withClasses = new Set([...classes.all.map(c => c.file), ...classes.entities.map(e => e.file)]);
         for (const file of withClasses) {
             for (const d of [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]) {
                 if (d.category !== ts.DiagnosticCategory.Error || d.start === undefined || !d.file) continue;
@@ -124,13 +135,20 @@ export class Frontend {
             list.push(bindingOf(cls, classes.all, writer.shown.filter(s => s.owner === cls)));
             bindings.set(cls.file.fileName, list);
         }
-        return { purr: out.text(), origins: out.origins, problems, files: bindings, texts,
-                 empty: classes.all.length === 0 };
+        for (const ent of classes.entities) {
+            texts.set(ent.file.fileName, ent.file.text);
+            const list = bindings.get(ent.file.fileName) ?? [];
+            list.push(entityBindingOf(ent));
+            bindings.set(ent.file.fileName, list);
+        }
+        const packages = classes.physics === 3 ? ["box3d"] : classes.physics === 2 ? ["box2d"] : [];
+        return { purr: out.text(), packages, origins: out.origins, problems, files: bindings, texts,
+                 empty: classes.all.length === 0 && classes.entities.length === 0 };
     }
 }
 
 function failed(file: string, code: string, message: string): Lowered {
-    return { purr: "", origins: [], problems: [{ code, file, line: 1, column: 1, message }], files: new Map(),
+    return { purr: "", packages: [], origins: [], problems: [{ code, file, line: 1, column: 1, message }], files: new Map(),
              texts: new Map(), empty: true };
 }
 
@@ -152,6 +170,8 @@ class Writer {
     private readonly shownIndex = new Map<ts.CallExpression, number>();
     /** The functions of SUPPORT the game's code calls, written once after it. */
     private readonly support = new Set<string>();
+    /** Defined entities with compound parts / tilemaps that need a `purrAttachParts_<Name>` helper. */
+    private readonly attachParts = new Set<SimEntity>();
     /** The Views, as their methods were lowered. */
     readonly shown: Shown[] = [];
 
@@ -168,6 +188,9 @@ class Writer {
         const out = this.out;
         out.line(0, "// Written by @purrnet/vite from the game's simulated TypeScript. Don't edit it: it's written again", null);
         out.line(0, "// each time the TypeScript changes, and purr's errors in it are said at the TypeScript's lines.", null);
+        if (this.classes.physics) {
+            out.line(0, `using Box${this.classes.physics}D;`, this.classes.physicsOrigin);
+        }
         out.line(0, "settings", null);
         out.line(0, "{", null);
         out.line(1, `title = ${JSON.stringify(this.settings.title)};`, null);
@@ -180,6 +203,10 @@ class Writer {
             this.numberViews(cls);
             this.declare(cls);
         }
+        for (const ent of this.classes.entities) {
+            this.declareEntity(ent);
+        }
+        if (this.classes.timeScaled) this.writeMatchTime();
         this.settleHelpers();
         this.planSystems();
         for (const cls of this.classes.all) {
@@ -207,11 +234,111 @@ class Writer {
             else this.function(next);
         }
         for (const shown of this.shown) this.shownEvent(shown);
+        for (const ent of this.attachParts) this.attachPartsFunction(ent);
         for (const name of [...this.support].sort()) {
             out.blank();
             for (const line of SUPPORT[name]!) out.line(0, line, null);
         }
         return out;
+    }
+
+    /** A defined entity's marker component (`component Crate { }`). */
+    private declareEntity(ent: SimEntity): void {
+        const out = this.out;
+        out.blank();
+        out.doc(0, ent.doc, ent.statement);
+        out.line(0, `component ${ent.name} { }`, ent.node.name);
+    }
+
+    /** Attaches extra compound / tilemap `Part` shapes to a spawned `defineEntity`. */
+    private attachPartsFunction(ent: SimEntity): void {
+        const out = this.out;
+        // Use a lightweight dummy Code instance (owner doesn't matter for static entity slot rendering)
+        const dummyOwner = this.classes.all[0]!;
+        const dummyMethod: SimMethod = dummyOwner?.methods[0] ?? {
+            name: "__parts", node: ent.node as unknown as ts.MethodDeclaration, owner: dummyOwner,
+            kind: "helper", isStatic: true, event: null, eventOf: null, verified: false,
+            withOwnership: false, isAsync: false,
+            params: [], sender: null, returns: { k: "void" }, doc: "", purr: "__parts",
+            after: [], before: [], isAbstract: false,
+        };
+        const helper = new Code({
+            checker: this.checker, classes: this.classes, tree: this.tree, helperNeeds: this.helperNeeds,
+            shownIndex: this.shownIndex, support: this.support, use: () => {}, useAny: () => {},
+        }, dummyMethod, new Out(), this.problems);
+        const lines = helper.compileEntityParts(ent);
+        if (!lines.length) return;
+        out.blank();
+        out.line(0, `Entity<${ent.name}> purrAttachParts_${ent.name}(Entity<${ent.name}> owner)`, ent.node.name);
+        out.line(0, "{", null);
+        for (const line of lines) out.line(1, line, ent.node.name);
+        out.line(1, "return owner;", ent.node.name);
+        out.line(0, "}", null);
+    }
+
+    /** Emits PurrMatchTime, its tick system, clamping/wait helpers, and physics hold when Match.timeScale is written. */
+    private writeMatchTime(): void {
+        const out = this.out;
+        const at = this.classes.timeScaleOrigin;
+        out.blank();
+        out.line(0, "// The match's own time scale (Match.timeScale), the same on every machine.", at);
+        out.line(0, "singleton PurrMatchTime", at);
+        out.line(0, "{", null);
+        out.line(1, "[Snap] float timeScale = 1;", at);
+        out.line(1, "float deltaTime;", at);
+        out.line(1, "float time;", at);
+        out.line(1, "float fixedTime;", at);
+        out.line(1, "double ticks;", at);
+        out.line(1, "float owed;", at);
+        out.line(1, "long steps;", at);
+        out.line(1, "bool fixedStep;", at);
+        out.line(0, "}", null);
+        out.blank();
+        out.line(0, "system PurrMatchTimeTicks(mut PurrMatchTime clock, Time time)", at);
+        out.line(0, "{", null);
+        out.line(1, "clock.deltaTime = clock.timeScale * time.dt;", at);
+        out.line(1, "clock.time = float(clock.ticks) * time.dt;", at);
+        out.line(1, "clock.fixedTime = float(clock.steps) * time.dt;", at);
+        out.line(1, "clock.ticks = clock.ticks + clock.timeScale;", at);
+        out.line(1, "clock.owed = clock.owed + clock.timeScale;", at);
+        out.line(1, "clock.fixedStep = clock.owed >= 1;", at);
+        out.line(1, "if (clock.fixedStep)", at);
+        out.line(1, "{", null);
+        out.line(2, "clock.owed = clock.owed - 1;", at);
+        out.line(2, "clock.steps = clock.steps + 1;", at);
+        out.line(1, "}", null);
+        out.line(0, "}", null);
+        out.blank();
+        out.line(0, "float purrMatchTimeSet(float was, float wanted)", at);
+        out.line(0, "{", null);
+        out.line(1, "if (wanted != wanted || wanted < 0 || wanted > 100) return was;", at);
+        out.line(1, "if (wanted > 1) return 1;", at);
+        out.line(1, "return wanted + 0;", at);
+        out.line(0, "}", null);
+        out.blank();
+        out.line(0, "float purrMatchTimeWait(float seconds, float dt)", at);
+        out.line(0, "{", null);
+        out.line(1, "if (!(seconds > 0)) return 1;", at);
+        out.line(1, "float ticks = seconds / dt;", at);
+        out.line(1, "if (!(ticks < 2147483520)) return 2147483520;", at);
+        out.line(1, "return Math.Max(1, Math.Floor(ticks + 0.5));", at);
+        out.line(0, "}", null);
+        if (this.classes.physics) {
+            const dim = this.classes.physics;
+            const nativeFn = dim === 3 ? "b3t_hold" : "b2t_hold";
+            out.blank();
+            out.line(0, `namespace Box${dim}D`, at);
+            out.line(0, "{", null);
+            out.line(1, "[After(PurrMatchTimeTicks), Before(Simulate)]", at);
+            out.line(1, "system HoldForTimeScale(PurrMatchTime clock)", at);
+            out.line(1, "{", null);
+            out.line(2, "if (!clock.fixedStep) HoldStep();", at);
+            out.line(1, "}", null);
+            out.blank();
+            out.line(1, `[NativeName("${nativeFn}")]`, at);
+            out.line(1, "extern void HoldStep();", at);
+            out.line(0, "}", null);
+        }
     }
 
     /** The `View(...)` calls of a class's simulated methods, in the order they're written. */
@@ -358,6 +485,31 @@ class Writer {
             }
             return items.length ? `[${items.join(", ")}]` : null;
         }
+        case "map": {
+            if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Map") {
+                if (!node.arguments || node.arguments.length === 0) return null;
+                return refuse("an empty Map (new Map<K, V>()): add entries in @on(Events.Started) or @on(Events.EarlySpawned)");
+            }
+            return refuse("new Map<K, V>()");
+        }
+        case "set": {
+            if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Set") {
+                if (!node.arguments || node.arguments.length === 0) return null;
+                if (node.arguments.length === 1 && ts.isArrayLiteralExpression(node.arguments[0]!)) {
+                    const items: string[] = [];
+                    for (const element of node.arguments[0]!.elements) {
+                        const before = this.problems.length;
+                        const item = ts.isSpreadElement(element) ? refuse("each element written there")
+                            : this.constant(element, type.of);
+                        if (this.problems.length !== before) return null;
+                        items.push(item ?? zeroOf(type.of));
+                    }
+                    return items.length ? `[${items.join(", ")}]` : null;
+                }
+                return refuse("new Set<T>() or new Set<T>([1, 2])");
+            }
+            return refuse("new Set<T>() or new Set<T>([1, 2])");
+        }
         case "entity":
             if (node.kind === ts.SyntaxKind.NullKeyword) return null;
             return refuse("null: an entity is set once it's made");
@@ -460,9 +612,10 @@ class Writer {
         }
     }
 
-    /** The views the code reaches of what's written, deduplicated: a body compiled twice has its Views once. */
+    /** The views and compound entity parts the code reaches of what's written. */
     private keepShown(code: Code): void {
         for (const shown of code.shown) if (!this.shown.some(s => s.event === shown.event)) this.shown.push(shown);
+        for (const ent of code.needs.attachParts) this.attachParts.add(ent);
     }
 
     /** A function: a method of no mark compiled for a set of classes, or an entry as one, for `super`. */
@@ -484,9 +637,12 @@ class Writer {
         }
         if (!method.isStatic) {
             if (needs.transform) params.push(`${needs.transform === 2 ? "mut " : ""}Transform purrTransform`);
+            if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
             if (needs.entity) params.push(`Entity<${cls.name}> purrEntity`);
         }
         if (needs.time) params.push("Time purrTime");
+        if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         if (needs.world) params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
         for (const p of method.params) params.push(`${purrType(p.type)} ${name(p.name)}`);
@@ -500,7 +656,7 @@ class Writer {
         } else {
             out.doc(0, method.doc, method.node);
         }
-        out.line(0, `${purrType(method.returns)} ${variant.purr}(${params.join(", ")})`, method.node.name);
+        out.line(0, `${method.isAsync ? "async " : ""}${purrType(method.returns)} ${variant.purr}(${params.join(", ")})`, method.node.name);
         out.line(0, "{", null);
         out.append(body);
         out.line(0, "}", null);
@@ -521,6 +677,8 @@ class Writer {
         const values = method.params.map(p => purrLocal(p.name, this.classes.all));
         const params = [`Entity<${on.name}> purrTarget`];
         if (needs.time) params.push("Time purrTime");
+        if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
         method.params.forEach((p, i) => params.push(`${purrType(p.type)} ${values[i]}`));
@@ -549,8 +707,11 @@ class Writer {
             };
             for (const [cls, access] of componentsOf(n, owner)) passed.push(component(cls.name, access, target(cls)));
             if (n.transform) passed.push(component("Transform", n.transform, "purrTarget"));
+            if (n.body) passed.push(component("Body", n.body, "purrTarget"));
             if (n.entity) passed.push(target(owner));
             if (n.time) passed.push("purrTime");
+            if (n.matchTime) passed.push("purrMatchTime");
+            if (n.physics) passed.push("purrPhysics");
             for (const s of sortedStatics(n)) passed.push(`purr${s.name}Statics`);
             if (n.world) passed.push("purrWorld");
             const call = `${v.purr}(${[...passed, ...values].join(", ")})`;
@@ -592,13 +753,28 @@ class Writer {
                 if (c !== cls) params.push(`${access === 2 ? "mut " : ""}${c.name} ${componentName(c, cls)}`);
             }
             if (needs.transform) params.push(`${needs.transform === 2 ? "mut " : ""}Transform purrTransform`);
+            if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
         } else if (method.event === "Started") {
             params.push("with Main");
         }
+        // Sibling / ECS component parameters (`body: Physics3D.Body`, `crate: CrateState`, etc.)
+        for (const p of method.params) {
+            if (!p.component) continue;
+            const compType = p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type);
+            const access = needs.paramAccess.get(p.name) ?? 0;
+            if (access === 2) params.push(`mut ${compType} ${name(p.name)}`);
+            else if (access === 1) params.push(`${compType} ${name(p.name)}`);
+            else params.push(`with ${compType}`);
+        }
         if (needs.time) params.push("Time purrTime");
+        if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         for (const [q, reads] of [...needs.queries].sort(([a], [b]) => a.name < b.name ? -1 : 1)) {
             params.push(`query (${reads ? `${q.name} purr${q.name}` : `with ${q.name}`}) purrAll${q.name}`);
+        }
+        for (const [ent] of [...needs.entityQueries].sort(([a], [b]) => a.name < b.name ? -1 : 1)) {
+            params.push(`query (with ${ent.name}) purrAll${ent.name}`);
         }
         if (needs.world) params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
         if (region) {
@@ -612,6 +788,9 @@ class Writer {
         const ordered = (names: readonly string[]) => [...new Set(names.flatMap(n => this.systemsOf.get(n) ?? [n]))]
             .filter(n => n !== purr);
         const after = ordered(method.after), before = ordered(method.before);
+        if (method.kind === "simulate" && needs.matchTime && !after.includes("PurrMatchTimeTicks")) {
+            after.unshift("PurrMatchTimeTicks");
+        }
         const order = [...after.length ? [`After(${after.join(", ")})`] : [],
                        ...before.length ? [`Before(${before.join(", ")})`] : []];
         if (order.length) out.line(0, `[${order.join(", ")}]`, method.node.name);
@@ -620,11 +799,12 @@ class Writer {
         } else if (method.kind === "on") {
             const event = method.event === "Started" ? "EarlySpawned" : method.event!;
             const param = method.params.find(p => p.type.k === "event");
-            out.line(0, `event(${event}${param ? ` ${name(param.name)}` : ""}) ${purr}(${params.join(", ")})`,
+            out.line(0, `${method.isAsync ? "async " : ""}event(${event}${param ? ` ${name(param.name)}` : ""}) ${purr}(${params.join(", ")})`,
                      method.node.name);
         } else {
-            const values = method.params.map(p => `${purrType(p.type)} ${name(p.name)}`);
-            params.push(`PlayerID ${name(method.sender!.name)}`);
+            const values = method.params.filter(p => !p.component).map(p => `${purrType(p.type)} ${name(p.name)}`);
+            if (method.withOwnership) params.push("with ownership");
+            if (method.sender) params.push(`PlayerID ${name(method.sender.name)}`);
             out.line(0, `command(${values.join(", ")}) ${purr}(${params.join(", ")})`, method.node.name);
         }
         out.line(0, "{", null);
@@ -665,10 +845,12 @@ class Writer {
             }
             if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
                 && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
-                const called = this.tree.method((node.expression as ts.PropertyAccessExpression).name.text, cls);
-                if (called && called.kind !== "view" && called.kind !== "local" && called.kind !== "command") {
+                const calledName = (node.expression as ts.PropertyAccessExpression).name.text;
+                const called = this.tree.method(calledName, cls);
+                if ((called && called.kind !== "view" && called.kind !== "local" && called.kind !== "command")
+                    || calledName === "giveOwnership" || calledName === "removeOwnership") {
                     this.problems.push(problemAt("PTS0007", node, `${method.name} is ${what}, this machine's, and ` +
-                        `${called.name} is the match's code, which the page doesn't have: compute what the view needs ` +
+                        `${calledName} is the match's code, which the page doesn't have: compute what the view needs ` +
                         "in the view, or keep it in a field the view reads"));
                 }
             }
@@ -704,7 +886,8 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
         fields: Object.fromEntries(cls.fields.map(f => [f.name, f.purr])),
         staticFields: Object.fromEntries(cls.statics.map(f => [f.name, f.purr])),
         commands: cls.methods.filter(m => m.kind === "command").map(m => ({
-            name: m.name, purr: m.purr, values: Object.fromEntries(m.params.map(p => [p.name, purrLocal(p.name, all)])),
+            name: m.name, purr: m.purr,
+            values: Object.fromEntries(m.params.filter(p => !p.component).map(p => [p.name, purrLocal(p.name, all)])),
         })),
         // Its own views and those above it: an object of the class runs each, an override in its place
         views: [...new Set([cls, ...ancestors(cls)].flatMap(c => c.methods.filter(m => m.kind === "view").map(m => m.name)))],
@@ -717,6 +900,36 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
             arrow: { start: s.arrow.getStart(file), end: s.arrow.end },
             reads: s.reads,
         })),
+    };
+}
+
+function entityBindingOf(ent: SimEntity): Binding {
+    const slots = ent.slots.map(s => s.kind === "simulated"
+        ? { key: s.key, kind: "simulated" as const, simulated: s.cls.name }
+        : {
+            key: s.key, kind: "component" as const, componentName: s.schemaName,
+            ...(s.tsName === "Body" ? { body: s.dim === 3 ? "3d" as const : "2d" as const } : {}),
+        });
+    const entityViews = ent.slots
+        .filter((s): s is Extract<typeof s, { kind: "simulated" }> => s.kind === "simulated")
+        .map(s => ({
+            simulated: s.cls.name,
+            names: [...new Set([s.cls, ...ancestors(s.cls)].flatMap(c => c.methods.filter(m => m.kind === "view").map(m => m.name)))],
+        }))
+        .filter(v => v.names.length > 0);
+    return {
+        name: ent.name,
+        kind: "entity",
+        end: ent.statement.end,
+        blank: [],
+        fields: {},
+        staticFields: {},
+        commands: [],
+        views: [],
+        heard: [],
+        shown: [],
+        slots,
+        entityViews,
     };
 }
 

@@ -4,30 +4,33 @@
 import {
     boundClasses,
     boundEvents,
+    definedEntityObject,
+    entityInfo,
     entityOfObject,
     eventObject,
     hostStarted,
     hostStopped,
     simulatedInfo,
     simulatedObject,
+    type DefinedEntity,
+    type DefinedEntityInfo,
+    type EntityDefinition,
+    type EntityInstance,
+    type PlayerID,
     type Simulated,
     type SimulatedHost,
     type SimulatedInfo,
 } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { described as failure, Output, reportFailure, type RunningProgram } from "./failure.js";
-import { Quat, Vec3 } from "./math.js";
+import { Quat, Vec2, Vec3 } from "./math.js";
 import { PageDevices } from "./input.js";
 import { FramePacket, PacketEntity, type HeardEvent } from "./packet.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
 import { Values, type SchemaEnum, type SchemaType } from "./values.js";
 
-/** How the game's match starts, and the page's part in it. */
+/** How the game's page connects to the runtime and reads devices. Use `Session` to open, join or leave a match. */
 export interface LoadOptions {
-    /** Open a match others join by its room's code (`sim.status.room`). */
-    readonly host?: boolean;
-    /** Join the match of this room's code, as the host's `sim.status.room` said it. */
-    readonly join?: string;
     /** Another relay's address, where the default (PurrLay) isn't the one. */
     readonly relay?: string;
     /** The PurrNet project a room on PurrLay belongs to: its public key, as the project's link holds it. */
@@ -81,6 +84,7 @@ export interface PageExports {
     purr_page_schema(): number;
     purr_page_schema_size(): number;
     purr_page_buffer(size: number): number;
+    purr_page_request?(kind: number, text: number, port: number): number;
     purr_page_command(type: number, birthLow: number, birthHigh: number, lineageLow: number, lineageHigh: number,
                       value: number, size: number): number;
 }
@@ -99,8 +103,8 @@ type Hearer = (event: HeardEvent, values: Record<string, unknown>) => void;
  * entity it's for, when its code takes an entity's components. */
 type SendArguments<V> = {} extends V ? [values?: V, target?: Entity] : [values: V, target?: Entity];
 
-/** What `entities`, `get` and a binding's `models` take: one of the module's components, or a simulated class. */
-export type ComponentOf<V> = Component<V> | (abstract new () => Simulated & V);
+/** What `entities`, `get` and a binding's `models` take: one of the module's components, a simulated class, or a defined entity. */
+export type ComponentOf<V> = Component<V> | (abstract new () => Simulated & V) | DefinedEntity;
 
 const STATES = ["offline", "connecting", "connected"] as const;
 
@@ -124,10 +128,14 @@ export class Simulation implements SimulatedHost {
     readonly game: Game;
     /** Each simulated class's objects, one an entity, made as the page first asks for it. */
     private readonly objects = new Map<Function, WeakMap<PacketEntity, Simulated>>();
+    /** Each defined entity bundle's live objects, one per entity, made as the page first asks for it. */
+    private readonly definedObjects = new Map<DefinedEntityInfo, WeakMap<PacketEntity, EntityInstance>>();
     /** The values the page read of an entity this frame, by component: read once a frame. */
     private read = new WeakMap<PacketEntity, Map<number, Record<string, unknown> | undefined>>();
     private readFrame = -1;
     private transformNumber: number;
+    private body3dNumber: number;
+    private body2dNumber: number;
     private ownerNumber: number;
     private readonly page: PurrPage;
     private readonly devices: PageDevices;
@@ -172,12 +180,16 @@ export class Simulation implements SimulatedHost {
         });
         this.values = new Values(schema.types, schema.enums ?? [], game.flags ?? []);
         this.transformNumber = this.typeOf.get("Transform") ?? -1;
+        this.body3dNumber = this.typeOf.get("Box3D.Body") ?? -1;
+        this.body2dNumber = this.typeOf.get("Box2D.Body") ?? -1;
         this.ownerNumber = this.typeOf.get("Owner") ?? -1;
         const words = (schema.types.length + 63) >>> 6;
         this.wanted = new Uint32Array(words * 2);
         this.sent = new Uint32Array(words * 2);
         this.wantedDirty = schema.types.length > 0;
         if (this.transformNumber >= 0) this.markWanted(this.transformNumber);
+        if (this.body3dNumber >= 0) this.markWanted(this.body3dNumber);
+        if (this.body2dNumber >= 0) this.markWanted(this.body2dNumber);
         this.bindHearers();
         hostStarted(this);
     }
@@ -212,7 +224,7 @@ export class Simulation implements SimulatedHost {
     }
 
     /** @internal The options load takes. */
-    static readonly optionNames: readonly string[] = ["host", "join", "relay", "projectKey", "print", "printErr", "canvas"];
+    static readonly optionNames: readonly string[] = ["relay", "projectKey", "print", "printErr", "canvas"];
 
     /** @internal A binding's options, checked by its class. */
     static checkOwnOptions(_options: LoadOptions): void {}
@@ -375,6 +387,16 @@ export class Simulation implements SimulatedHost {
     /** @internal SimulatedHost's: one of the match's entities is the object of its simulated class. */
     pageValue(value: unknown): unknown {
         if (Array.isArray(value)) return Object.freeze(value.map(v => this.pageValue(v)));
+        if (value instanceof Map) {
+            const out = new Map<unknown, unknown>();
+            for (const [k, v] of value) out.set(this.pageValue(k), this.pageValue(v));
+            return out;
+        }
+        if (value instanceof Set) {
+            const out = new Set<unknown>();
+            for (const v of value) out.add(this.pageValue(v));
+            return out;
+        }
         if (!(value instanceof PacketEntity)) return value;
         const type = this.classOf(value);
         return type ? this.objectOf(type, value) : value;
@@ -406,16 +428,29 @@ export class Simulation implements SimulatedHost {
 
     /**
      * The entities that have `component` in the last frame, in the match's order: a new array each call. Of a simulated
-     * class (`sim.entities(Runner)`), its objects: one an entity, the same one each frame while it lives.
+     * class (`sim.entities(Runner)`) or defined entity (`sim.entities(Crate)`), its live objects: one an entity, the
+     * same one each frame while it lives.
      */
+    entities<D extends EntityDefinition>(def: DefinedEntity<D>): EntityInstance<D>[];
     entities<T extends Simulated>(type: abstract new () => T): T[];
     entities<V>(component: Component<V>): Entity[];
     entities(component: ComponentOf<unknown>): Entity[] {
+        const def = entityInfo(component, "entities");
         const type = this.typeNumber(component, "entities", "component");
         this.wantType(type);
         const entities = this.packet.entitiesWith(type, []);
+        if (def) return entities.map(entity => this.definedObjectOf(def, entity));
         if (typeof component !== "function") return entities;
         return entities.map(entity => this.objectOf(component, entity));
+    }
+
+    /** @internal A binding's: the live object for a `defineEntity` bundle, the same one while the entity lives. */
+    definedObjectOf<D extends EntityDefinition>(info: DefinedEntityInfo, entity: PacketEntity): EntityInstance<D> {
+        let map = this.definedObjects.get(info);
+        if (!map) this.definedObjects.set(info, map = new WeakMap());
+        let object = map.get(entity);
+        if (!object) map.set(entity, object = definedEntityObject<D>(info, entity, this));
+        return object as EntityInstance<D>;
     }
 
     /**
@@ -438,7 +473,9 @@ export class Simulation implements SimulatedHost {
      */
     get<V>(entity: Entity, component: ComponentOf<V>): V | undefined {
         const type = this.typeNumber(component, "get", "component");
-        const packetEntity = this.entity(entity, `get(entity, ${component.name})`);
+        const def = entityInfo(component, "get");
+        const label = def ? def.name : (component as Component | Function).name;
+        const packetEntity = this.entity(entity, `get(entity, ${label})`);
         this.wantType(type);
         const at = this.packet.valueOf(type, packetEntity);
         return at < 0 ? undefined : this.values.read(this.packet, type, at) as V;
@@ -534,29 +571,38 @@ export class Simulation implements SimulatedHost {
     typeNumber(type: ComponentOf<unknown> | Singleton | Command | string, asking: string,
                kind?: "component" | "singleton" | "command"): number {
         this.check();
+        let resolved: Component | Singleton | Command | string;
         if (typeof type === "function") {
             const info = simulatedInfo(type, asking);
             if (!info || kind === "singleton" || kind === "command") {
                 const what = info ? `${info.name}, a simulated class` : described(type);
                 throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind ?? "component"}s, and was given ${what}`);
             }
-            type = info.component;
+            resolved = info.component;
+        } else if (typeof type === "object" && type !== null && entityInfo(type, asking)) {
+            const def = entityInfo(type, asking)!;
+            if (kind === "singleton" || kind === "command") {
+                throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind}s, and was given ${def.name}, a defined entity`);
+            }
+            resolved = def.component;
+        } else {
+            resolved = type as Component | Singleton | Command | string;
         }
-        if (typeof type !== "string") {
+        if (typeof resolved !== "string") {
             const kinds = kind ? [kind] : ["component", "singleton", "command"];
-            if (!type || !kinds.includes(type.kind) || typeof type.name !== "string") {
+            if (!resolved || !kinds.includes(resolved.kind) || typeof resolved.name !== "string") {
                 const example = kind === "singleton" ? "Tally" : kind === "command" ? "Mark" : "Runner";
-                const what = type && typeof type === "object" && "kind" in type && typeof type.name === "string"
-                    ? `${type.name}, a ${type.kind}` : described(type);
+                const what = resolved && typeof resolved === "object" && "kind" in resolved && typeof resolved.name === "string"
+                    ? `${resolved.name}, a ${resolved.kind}` : described(resolved);
                 throw new PurrError("PWB0006", `${asking} takes one of the game's ${kind ?? "component"}s, as the module ` +
                     `purr web wrote exports it (\`import { ${example} } from "./game/game.js"\`), and was given ${what}`);
             }
-            if (type.game !== this.game && type.game?.typesHash !== this.game.typesHash) {
-                throw new PurrError("PWB0008", `${asking} was given ${type.name} of the game "${type.game?.name}", ` +
-                    `and this simulation runs "${this.game.name}": import ${type.name} from the same game.js as the game you loaded`);
+            if (resolved.game !== this.game && resolved.game?.typesHash !== this.game.typesHash) {
+                throw new PurrError("PWB0008", `${asking} was given ${resolved.name} of the game "${resolved.game?.name}", ` +
+                    `and this simulation runs "${this.game.name}": import ${resolved.name} from the same game.js as the game you loaded`);
             }
         }
-        const name = typeof type === "string" ? type : type.name;
+        const name = typeof resolved === "string" ? resolved : resolved.name;
         const number = this.typeOf.get(name);
         if (number === undefined) {
             throw new PurrError("PWB0006", `${asking}: the running game has no ${name}. Its module and program are of ` +
@@ -571,17 +617,43 @@ export class Simulation implements SimulatedHost {
         return this.cached(entity as PacketEntity, type);
     }
 
+    /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
+    valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined {
+        const type = this.typeOf.get(componentName);
+        if (type === undefined) return undefined;
+        return this.cached(entity as PacketEntity, type);
+    }
+
+    /** @internal SimulatedHost's: live Simulated object for an entity. */
+    simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T {
+        return this.objectOf(type, entity as PacketEntity) as T;
+    }
+
     /** @internal SimulatedHost's. */
     singleValues(singleton: Singleton): Record<string, unknown> | undefined {
         return this.single(singleton) as Record<string, unknown> | undefined;
     }
 
-    /** @internal SimulatedHost's: an entity's Transform, blended between ticks. */
+    /** @internal SimulatedHost's: an entity's Transform, or its Box3D.Body / Box2D.Body pose, blended between ticks. */
     placeOf(entity: object): { position: Vec3; rotation: Quat } | undefined {
-        if (this.transformNumber < 0) return undefined;
-        const transform = this.cached(entity as PacketEntity, this.transformNumber);
-        if (!transform) return undefined;
-        return { position: transform.localPosition as Vec3, rotation: transform.localRotation as Quat };
+        const packetEntity = entity as PacketEntity;
+        if (this.transformNumber >= 0) {
+            const transform = this.cached(packetEntity, this.transformNumber);
+            if (transform) return { position: transform.localPosition as Vec3, rotation: transform.localRotation as Quat };
+        }
+        if (this.body3dNumber >= 0) {
+            const body = this.cached(packetEntity, this.body3dNumber);
+            if (body) return { position: body.position as Vec3, rotation: body.rotation as Quat };
+        }
+        if (this.body2dNumber >= 0) {
+            const body = this.cached(packetEntity, this.body2dNumber);
+            if (body) {
+                const p = body.position as Vec2;
+                const angle = Number(body.angle ?? 0);
+                return { position: new Vec3(p.x, p.y, 0), rotation: Quat.axisAngle(Vec3.forward, angle) };
+            }
+        }
+        return undefined;
     }
 
     /** @internal SimulatedHost's: the entity's Owner's player, 0 for none. */
@@ -591,7 +663,31 @@ export class Simulation implements SimulatedHost {
     }
 
     /** @internal SimulatedHost's. */
-    isMine(entity: object): boolean { return (entity as PacketEntity).mine; }
+    isOwner(entity: object): boolean { return (entity as PacketEntity).isOwner; }
+
+    /** @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match. */
+    request(kind: number, member: string, text: string | null = null, number = 0): void {
+        this.check();
+        const exports = this.page.exports();
+        if (!exports?.purr_page_request) {
+            throw new PurrError("PWB0003", `${member}: the loaded program has no purr_page_request export; build it again with \`purr web\``);
+        }
+        let textPtr = 0;
+        if (text !== null) {
+            const bytes = new TextEncoder().encode(text);
+            textPtr = exports.purr_page_buffer(bytes.length + 1);
+            if (!textPtr) {
+                throw new PurrError("PWB0014", `${member}: text is too long (${bytes.length} bytes)`);
+            }
+            const mem = new Uint8Array(this.page.memory()!.buffer, textPtr, bytes.length + 1);
+            mem.set(bytes);
+            mem[bytes.length] = 0;
+        }
+        this.statusFrame = -1;
+        if (!exports.purr_page_request(kind, textPtr, number >>> 0)) {
+            throw new PurrError("PWB0014", `the program refused ${member}`);
+        }
+    }
 
     /** @internal SimulatedHost's. */
     isAlive(entity: object): boolean { return (entity as PacketEntity).alive; }
@@ -719,6 +815,8 @@ export class Simulation implements SimulatedHost {
             });
             this.values = new Values(next.types, next.enums ?? [], this.game.flags ?? []);
             this.transformNumber = this.typeOf.get("Transform") ?? -1;
+            this.body3dNumber = this.typeOf.get("Box3D.Body") ?? -1;
+            this.body2dNumber = this.typeOf.get("Box2D.Body") ?? -1;
             this.ownerNumber = this.typeOf.get("Owner") ?? -1;
         }
         const words = (this.schema.types.length + 63) >>> 6;
@@ -729,13 +827,19 @@ export class Simulation implements SimulatedHost {
         this.wantedDirty = this.schema.types.length > 0;
         this.read = new WeakMap();
         if (this.transformNumber >= 0) this.markWanted(this.transformNumber);
+        if (this.body3dNumber >= 0) this.markWanted(this.body3dNumber);
+        if (this.body2dNumber >= 0) this.markWanted(this.body2dNumber);
         for (const name of this.wantedNames) {
             const index = this.typeOf.get(name);
             if (index !== undefined) this.markWanted(index);
         }
         this.bindHearers();
+        this.onLayoutReload(this.schema);
         if (this.viewWantEnabled) this.sendWant();
     }
+
+    /** @internal Hook for bindings (`@purrnet/three`) to refresh cached schema offsets on hot reload. */
+    protected onLayoutReload(_schema: Schema): void {}
 
     private cached(entity: PacketEntity, type: number): Record<string, unknown> | undefined {
         this.check();
@@ -781,20 +885,16 @@ function checkGame(game: Game): void {
 
 function checkOptions(options: LoadOptions, known: readonly string[]): void {
     if (!options || typeof options !== "object") {
-        throw new PurrError("PWB0010", `Simulation.load's options are an object, like { host: true }, and were ${described(options)}`);
+        throw new PurrError("PWB0010", `Simulation.load's options are an object, like { canvas: renderer.domElement }, and were ${described(options)}`);
     }
     for (const key of Object.keys(options)) {
+        if (key === "host" || key === "join") {
+            throw new PurrError("PWB0010", `Simulation.load no longer takes \`${key}\`: call \`await Simulation.load(game)\` ` +
+                `and then \`Session.${key === "host" ? "open()" : "join(code)"}\``);
+        }
         if (!known.includes(key)) {
             throw new PurrError("PWB0010", `Simulation.load has no option "${key}"; it takes ${known.join(", ")}`);
         }
-    }
-    if (options.host && options.join) {
-        throw new PurrError("PWB0010", "Simulation.load was told to host a match and to join one: give `host: true` " +
-            "to open a match others join, or `join` with its room's code, not both");
-    }
-    if (options.join !== undefined && (typeof options.join !== "string" || !/^[0-9a-z]+(\/[0-9]+)?$/i.test(options.join))) {
-        throw new PurrError("PWB0010", `Simulation.load's \`join\` is a room's code, letters and digits as the host's ` +
-            `sim.status.room says it (like "K7QF2M"), and was ${described(options.join)}`);
     }
     if (options.canvas !== undefined && (typeof HTMLElement === "undefined" || !(options.canvas instanceof HTMLElement))) {
         throw new PurrError("PWB0010", `Simulation.load's \`canvas\` is the element the game is played on, like ` +
@@ -807,6 +907,105 @@ function checkOptions(options: LoadOptions, known: readonly string[]): void {
     }
 }
 
+const SESSION_REQUEST = {
+    START: 1,
+    JOIN: 2,
+    LEAVE: 4,
+    OPEN: 5,
+    CLOSE: 6,
+    KICK: 7,
+    KICK_ALL: 8,
+    END: 9,
+    BAN: 13,
+    UNBAN: 14,
+} as const;
+
+function activeSimulation(member: string): Simulation {
+    if (!current || current === "loading") {
+        throw new PurrError("PWB0009", `${member} requires a running simulation: call \`await Simulation.load(game)\` first`);
+    }
+    return current;
+}
+
+function checkPlayer(member: string, player: PlayerID): number {
+    if (typeof player !== "number" || !Number.isInteger(player) || player < 1) {
+        throw new PurrError("PWB0010", `${member} takes a player of the match (PlayerID from 1), and was given ${described(player)}`);
+    }
+    return player;
+}
+
+/**
+ * Opening, joining, leaving and managing the page's match session (plain import, one game loaded at a time).
+ * Call after `await Simulation.load(game)`.
+ */
+export const Session: {
+    /** Lets others join the match this machine runs: its code appears in `Session.room`. */
+    open(): void;
+    /** Joins the match in the room with `code` (its host's `Session.room`). */
+    join(code: string): void;
+    /** Leaves the current match. */
+    leave(): void;
+    /** Kicks `player` out of the match this machine runs. */
+    kick(player: PlayerID, message?: string): void;
+    /** Kicks every other player out of the match this machine runs. */
+    kickAll(message?: string): void;
+    /** Kicks `player` and keeps them out for the rest of this match. */
+    ban(player: PlayerID, message?: string): void;
+    /** Lifts `Session.ban` for `player`. */
+    unban(player: PlayerID): void;
+    /** Stops new players from joining the match this machine runs; current players stay. */
+    close(): void;
+    /** Ends the match this machine runs, for everyone. */
+    end(): void;
+    /** Starts a fresh match on this machine in `Main`. */
+    start(): void;
+    /** The room code others join this match by, or "" when not in an open room. */
+    readonly room: string;
+} = Object.freeze({
+    open(): void {
+        activeSimulation("Session.open()").request(SESSION_REQUEST.OPEN, "Session.open()");
+    },
+    join(code: string): void {
+        const sim = activeSimulation("Session.join(...)");
+        if (typeof code !== "string" || !/^[0-9a-z]+(\/[0-9]+)?$/i.test(code.trim())) {
+            throw new PurrError("PWB0010", `Session.join takes a room code, letters and digits as the host's ` +
+                `Session.room says it (like "K7QF2M"), and was given ${described(code)}`);
+        }
+        sim.request(SESSION_REQUEST.JOIN, "Session.join(...)", code.trim());
+    },
+    leave(): void {
+        activeSimulation("Session.leave()").request(SESSION_REQUEST.LEAVE, "Session.leave()");
+    },
+    kick(player: PlayerID, message = ""): void {
+        const sim = activeSimulation("Session.kick(...)");
+        sim.request(SESSION_REQUEST.KICK, "Session.kick(...)", message, checkPlayer("Session.kick(...)", player));
+    },
+    kickAll(message = ""): void {
+        activeSimulation("Session.kickAll()").request(SESSION_REQUEST.KICK_ALL, "Session.kickAll()", message);
+    },
+    ban(player: PlayerID, message = ""): void {
+        const sim = activeSimulation("Session.ban(...)");
+        sim.request(SESSION_REQUEST.BAN, "Session.ban(...)", message, checkPlayer("Session.ban(...)", player));
+    },
+    unban(player: PlayerID): void {
+        const sim = activeSimulation("Session.unban(...)");
+        sim.request(SESSION_REQUEST.UNBAN, "Session.unban(...)", null, checkPlayer("Session.unban(...)", player));
+    },
+    close(): void {
+        activeSimulation("Session.close()").request(SESSION_REQUEST.CLOSE, "Session.close()");
+    },
+    end(): void {
+        activeSimulation("Session.end()").request(SESSION_REQUEST.END, "Session.end()");
+    },
+    start(): void {
+        activeSimulation("Session.start()").request(SESSION_REQUEST.START, "Session.start()");
+    },
+    get room(): string {
+        if (!current || current === "loading") return "";
+        return current.status.room;
+    },
+});
+
 declare global {
     // purr.js's configuration and the files it downloads, which it reads as it starts (platform/web/purr.js)
     var Purr: Record<string, unknown> | undefined;
@@ -817,8 +1016,6 @@ declare global {
 async function start<T extends Simulation>(game: Game, options: LoadOptions,
                                            create: (page: PurrPage, schema: Schema) => T): Promise<T> {
     const words: string[] = [];
-    if (options.host) words.push("--host");
-    if (options.join) words.push("--join", options.join);
     let refuse: (error: PurrError) => void = () => {};
     const failed = new Promise<never>((_, no) => { refuse = no; });
     failed.catch(() => {});

@@ -10,11 +10,11 @@ export interface Settings {
     /** Players a match takes (16 when left out). */
     readonly maxPlayers?: number;
 }
-/** What the page's bundle keeps of a simulated class, and what it's bound to in the game's module. */
+/** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
-    readonly kind: "simulated" | "input" | "event";
-    /** Where the class ends in its file: the binding's call goes after the file. */
+    readonly kind: "simulated" | "input" | "event" | "entity";
+    /** Where the class or entity declaration ends in its file: the binding's call goes after the file. */
     readonly end: number;
     /** The parts of the file the bundle leaves out (the match's fields, simulated methods, the marks), as spaces. */
     readonly blank: readonly {
@@ -58,18 +58,32 @@ export interface Binding {
             readonly text: string;
         }[];
     }[];
+    /** For `kind === "entity"` (`defineEntity`): its named slots and component views. */
+    readonly slots?: readonly {
+        readonly key: string;
+        readonly kind: "simulated" | "component";
+        readonly simulated?: string;
+        readonly componentName?: string;
+        readonly body?: "3d" | "2d";
+    }[];
+    readonly entityViews?: readonly {
+        readonly simulated: string;
+        readonly names: readonly string[];
+    }[];
 }
 export interface Lowered {
     /** The game, as Purr. */
     readonly purr: string;
+    /** Built-in Purr packages needed by this game (e.g. `["box3d"]` or `["box2d"]`). */
+    readonly packages: readonly string[];
     /** Where each of its lines came from: `origins[line - 1]`. */
     readonly origins: readonly (Origin | null)[];
     readonly problems: readonly Problem[];
-    /** Each file's simulated classes, by the file's path as TypeScript has it. */
+    /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
     readonly files: ReadonlyMap<string, readonly Binding[]>;
     /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */
     readonly texts: ReadonlyMap<string, string>;
-    /** The program had no simulated class. */
+    /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
 }
 /** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */

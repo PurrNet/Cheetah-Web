@@ -41,6 +41,8 @@ export declare class Values {
     private readField;
     /** A list's element of a number, vector, text or reference type, as a field of its own. */
     private elementField;
+    /** A Purr type name (inside a Map or Set) as a synthetic SchemaField with its C byte size. */
+    private typeField;
     /**
      * The bytes `values` are sent as for the command `type` (`name` in messages): its value, its declared defaults
      * where `values` leaves a field out, then its text and lists, as purr_embed_command takes them.

@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { Vec3 } from "@purrnet/simulation";
 import { Simulation } from "@purrnet/three";
+// Generated on first `npm run dev` or `npm run build` (run Vite before `tsc --noEmit` on a fresh checkout)
 import { game } from "./game/game.js"; // Written by purr() (vite.config.ts) from the simulated classes
 import { Runner } from "./runner.js";
 
@@ -22,14 +23,14 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshSta
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-// The game: Main's match on this page alone, or `?host` / `?join=<room>` in the address to play with others
+// The game: Main's match on this page alone; call Session.open() or Session.join(code) to play with others
 const sim = await Simulation.load(game, { scene, canvas });
 
 // A model for each runner: yours stands out. Its position and rotation are the match's, each frame; Runner's @view
 // animates a child of it (the body), not the model itself
 const body = new THREE.CapsuleGeometry(0.4, 0.6, 4, 12);
 sim.models(Runner, (runner) => {
-    const color = runner.mine ? "#f2a33a" : "#6aa7e8";
+    const color = runner.isOwner ? "#f2a33a" : "#6aa7e8";
     const model = new THREE.Group();
     model.add(new THREE.Mesh(body, new THREE.MeshStandardMaterial({ color })));
     return model;
@@ -39,7 +40,7 @@ sim.models(Runner, (runner) => {
 const pointer = new THREE.Vector2();
 const ray = new THREE.Raycaster();
 canvas.addEventListener("pointerdown", (event) => {
-    const me = sim.entities(Runner).find((runner) => runner.mine);
+    const me = sim.entities(Runner).find((runner) => runner.isOwner);
     if (!me) return;
     pointer.set((event.offsetX / canvas.clientWidth) * 2 - 1, -(event.offsetY / canvas.clientHeight) * 2 + 1);
     ray.setFromCamera(pointer, camera);
@@ -61,7 +62,7 @@ renderer.setAnimationLoop(() => {
     resize();
     sim.frame();
     // The camera follows your runner
-    const me = sim.entities(Runner).find((runner) => runner.mine);
+    const me = sim.entities(Runner).find((runner) => runner.isOwner);
     const model = me && sim.modelOf(me);
     if (model) follow.lerp(model.position, 0.1);
     camera.position.set(follow.x, follow.y + 9, follow.z + 9);

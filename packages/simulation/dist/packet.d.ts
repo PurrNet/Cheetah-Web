@@ -16,7 +16,7 @@ export declare class PacketEntity implements Entity {
     readonly words: readonly [number, number, number, number];
     /** Its row in this frame's packet. */
     row: number;
-    mine: boolean;
+    isOwner: boolean;
     alive: boolean;
     /** The frame it was last in. */
     seen: number;
