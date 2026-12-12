@@ -299,6 +299,10 @@ export type EventValues<E> = Partial<{ -readonly [K in keyof E as E[K] extends F
 export type SpawnValues<T> = Partial<FieldsOf<T>> & {
     readonly position?: Vec3;
     readonly rotation?: Quat;
+    readonly parent?: Simulated | Entity | null;
+    readonly localPosition?: Vec3;
+    readonly localRotation?: Quat;
+    readonly localScale?: Vec3;
     readonly owner?: PlayerID;
     readonly inChunk?: Chunk;
 };
@@ -353,6 +357,8 @@ export interface SimulatedHost {
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
+    parentOf(entity: object): Entity | null;
+    localPlaceOf(entity: object): { localPosition: Vec3; localRotation: Quat; localScale: Vec3 } | undefined;
     placeOf(entity: object): { position: Vec3; rotation: Quat } | undefined;
     ownerOf(entity: object): number;
     isOwner(entity: object): boolean;
@@ -376,8 +382,8 @@ export interface PhysicsComponent<O = object> {
 
 /** A handle to one of the match's entities (a spawned `defineEntity` instance, a joint, or a `Simulated` object). */
 export interface EntityHandle extends Entity {
-    readonly position: Vec3;
-    readonly rotation: Quat;
+    position: Vec3;
+    rotation: Quat;
     readonly owner: PlayerID;
     readonly isOwner: boolean;
     /** Whether the entity is still alive. In simulated code, requires a typed `Simulated` or `defineEntity` reference; on the page, works on any `EntityHandle`. */
@@ -414,6 +420,10 @@ export type EntitySpawnValues<D extends EntityDefinition> = {
 } & {
     readonly position?: Vec3 | Vec2;
     readonly rotation?: Quat;
+    readonly parent?: Simulated | Entity | null;
+    readonly localPosition?: Vec3;
+    readonly localRotation?: Quat;
+    readonly localScale?: Vec3;
     readonly angle?: f32;
     readonly owner?: PlayerID;
     readonly inChunk?: Chunk;
@@ -482,6 +492,20 @@ export abstract class Simulated {
                 `in simulated code (${name}.spawn({ ... })), and read the page's with sim.entities(${name})`);
         }
     }
+
+    get parent(): Simulated | Entity | null { return this[HOST].parentOf(this[ENTITY]); }
+    setParent(_parent: Simulated | Entity | null, _worldPositionStays = true): void {
+        throw simulatedOnly("setParent(...)", "a change to the match");
+    }
+
+    get localPosition(): Vec3 { return this[HOST].localPlaceOf(this[ENTITY])?.localPosition ?? Vec3.zero; }
+    set localPosition(_: Vec3) { throw pageWrites(this, "localPosition"); }
+
+    get localRotation(): Quat { return this[HOST].localPlaceOf(this[ENTITY])?.localRotation ?? Quat.identity; }
+    set localRotation(_: Quat) { throw pageWrites(this, "localRotation"); }
+
+    get localScale(): Vec3 { return this[HOST].localPlaceOf(this[ENTITY])?.localScale ?? Vec3.one; }
+    set localScale(_: Vec3) { throw pageWrites(this, "localScale"); }
 
     /** Where it is. In simulated code it's set (`this.position = ...`); on the page it's where the last frame showed it. */
     get position(): Vec3 { return this[HOST].placeOf(this[ENTITY])?.position ?? Vec3.zero; }
@@ -658,6 +682,11 @@ export function definedEntityObject<D extends EntityDefinition>(
     const object: Record<PropertyKey, unknown> = {
         [ENTITY]: entity,
         [HOST]: host,
+        get parent(): Entity | null { return host.parentOf(entity); },
+        setParent(): never { throw simulatedOnly("setParent(...)", "a change to the match"); },
+        get localPosition(): Vec3 { return host.localPlaceOf(entity)?.localPosition ?? Vec3.zero; },
+        get localRotation(): Quat { return host.localPlaceOf(entity)?.localRotation ?? Quat.identity; },
+        get localScale(): Vec3 { return host.localPlaceOf(entity)?.localScale ?? Vec3.one; },
         get position(): Vec3 { return host.placeOf(entity)?.position ?? Vec3.zero; },
         get rotation(): Quat { return host.placeOf(entity)?.rotation ?? Quat.identity; },
         get owner(): PlayerID { return host.ownerOf(entity) as PlayerID; },

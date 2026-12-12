@@ -71,13 +71,19 @@ function splitMapTypes(text) {
 /** @internal The game's values, read and written by the schema. */
 export class Values {
     types;
+    simulated;
     enums = new Map();
     flags;
-    constructor(types, enums, flags) {
+    constructor(types, enums, flags, simulated = false) {
         this.types = types;
+        this.simulated = simulated;
         for (const e of enums)
             this.enums.set(e.name, e);
         this.flags = new Set(flags);
+    }
+    /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
+    typescriptEnum(type) {
+        return this.simulated && !type.includes(".");
     }
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet, type, at) {
@@ -154,7 +160,7 @@ export class Values {
             case "enum": {
                 const scalar = scalarOf("int", "int", field.size);
                 const number = scalar.get(view, at);
-                if (this.flags.has(field.type))
+                if (this.flags.has(field.type) || this.typescriptEnum(field.type))
                     return number;
                 const e = this.enums.get(field.type);
                 const i = e ? e.values.indexOf(number) : -1;
@@ -331,6 +337,13 @@ export class Values {
                 if (this.flags.has(field.type)) {
                     if (typeof given !== "number")
                         throw wrong(`a number (${field.type} is a flags enum: its members' bits)`);
+                    scalar.set(view, at, given);
+                    return;
+                }
+                if (this.typescriptEnum(field.type)) {
+                    if (typeof given !== "number" || !Number.isInteger(given) || given < -2147483648 || given > 2147483647) {
+                        throw wrong(`a 32-bit integer for ${field.type}`);
+                    }
                     scalar.set(view, at, given);
                     return;
                 }

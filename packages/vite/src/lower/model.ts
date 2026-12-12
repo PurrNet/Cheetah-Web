@@ -5,6 +5,7 @@ import ts from "@typescript/typescript6";
 
 /** A type the match holds. */
 export type PType =
+    | { readonly k: "shared"; readonly name: string }
     | { readonly k: "float" }
     | { readonly k: "int" }
     | { readonly k: "bool" }
@@ -13,6 +14,7 @@ export type PType =
     | { readonly k: "int3" }
     | { readonly k: "quat" }
     | { readonly k: "player" }
+    | { readonly k: "enum"; readonly of: ts.EnumDeclaration }
     | { readonly k: "void" }
     | { readonly k: "geoMesh" }
     | { readonly k: "geoBounds" }
@@ -92,7 +94,9 @@ export function purrType(type: PType): string {
     case "int3": return "int3";
     case "quat": return "quaternion";
     case "player": return "PlayerID";
+    case "enum": return purrWord(type.of.name.text);
     case "void": return "void";
+    case "shared": return type.name;
     case "geoMesh": return "Geometry.Mesh";
     case "geoBounds": return "Geometry.Bounds";
     case "navMesh": return "Navigation.NavMesh";
@@ -133,7 +137,9 @@ export function spoken(type: PType): string {
     case "int3": return "an Int3";
     case "quat": return "a Quat";
     case "player": return "a PlayerID";
+    case "enum": return `a ${type.of.name.text} value`;
     case "void": return "nothing";
+    case "shared": return type.name;
     case "geoMesh": return "a Geometry.Mesh";
     case "geoBounds": return "a Geometry.Bounds";
     case "navMesh": return "a Navigation.NavMesh";
@@ -165,6 +171,8 @@ export function spoken(type: PType): string {
 
 export function sameType(a: PType, b: PType): boolean {
     if (a.k !== b.k) return false;
+    if (a.k === "shared" && b.k === "shared") return a.name === b.name;
+    if (a.k === "enum" && b.k === "enum") return a.of === b.of;
     if (a.k === "entity" && b.k === "entity") return a.of === b.of;
     if (a.k === "input" && b.k === "input") return a.of === b.of;
     if (a.k === "event" && b.k === "event") return a.name === b.name && a.physics === b.physics;

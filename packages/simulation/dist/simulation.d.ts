@@ -26,9 +26,9 @@ export interface TravelInfo {
     readonly paused: boolean;
     readonly replaying: boolean;
     readonly playing: boolean;
-    /** Number of ticks checked against recorded hashes during replay/desync checks. */
+    /** Replay ticks checked against recorded hashes. Live desyncCheck reports mismatches separately as errors. */
     readonly checked: number;
-    /** Number of ticks whose world hash diverged (`0` = deterministic). */
+    /** Replay ticks whose world hash differed from the recording. */
     readonly differs: number;
     readonly unreadable: number;
     readonly otherBuild: number;
@@ -174,8 +174,9 @@ export declare class Simulation implements SimulatedHost {
     private readonly packet;
     private readonly typeOf;
     private schema;
-    /** The simulated class each entity is of, found as it first shows (a class's entities have its component). */
+    /** Deepest class first. Keep sibling types too for events heard on the frame an entity disappears. */
     private readonly classOfEntity;
+    private readonly bundled;
     /** The page's methods that hear each event, by its type; made again when more classes are bound. */
     private hearers;
     /** Those that hear it once the server confirmed its tick (@verified). */
@@ -184,6 +185,8 @@ export declare class Simulation implements SimulatedHost {
     /** The bound classes of this game, with their component's type. */
     private classes;
     private values;
+    /** Simulated TypeScript sees numeric enums. Raw game.js descriptors expose their string unions. */
+    private boundValues;
     private readonly listeners;
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     private wanted;
@@ -264,6 +267,11 @@ export declare class Simulation implements SimulatedHost {
      * (`renderer.setAnimationLoop`), before drawing.
      */
     frame(): void;
+    /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
+    backgroundFrame(): void;
+    private syncPacket;
+    /** Re-parses if a background frame rewrote the packet buffer in WASM memory before the page's next `frame()`. */
+    private ensureFreshPacket;
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
     private hear;
     /**
@@ -306,6 +314,7 @@ export declare class Simulation implements SimulatedHost {
      * the game's own code does. Throws what's wrong with the values or the target; outside a match it's refused.
      */
     send<V>(command: Command<V>, ...[values, target]: SendArguments<V>): void;
+    private sendValues;
     /** Stops the game and lets the page load another. */
     close(): void;
     /** @internal A binding's: hears each frame's packet, after it's read. */
@@ -325,6 +334,14 @@ export declare class Simulation implements SimulatedHost {
     simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T;
     /** @internal SimulatedHost's. */
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
+    /** @internal Resolve the link on demand, preserving the page object's identity. */
+    parentOf(entity: object): Entity | null;
+    /** @internal Packet transforms are relative to the parent. */
+    localPlaceOf(entity: object): {
+        localPosition: Vec3;
+        localRotation: Quat;
+        localScale: Vec3;
+    } | undefined;
     /** @internal SimulatedHost's: an entity's Transform, or its Box3D.Body / Box2D.Body pose, blended between ticks. */
     placeOf(entity: object): {
         position: Vec3;
@@ -356,6 +373,7 @@ export declare class Simulation implements SimulatedHost {
     matchesGame(game: Game): boolean;
     /** @internal SimulatedHost's: singleton values looked up by Purr type name (used across HMR). */
     singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
+    private boundSingleton;
     private isOurGame;
     /** Installs a schema (at startup, on layout change, or on live hot reload) and remaps wanted types by name. */
     private applySchema;

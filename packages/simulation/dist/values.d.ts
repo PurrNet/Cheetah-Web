@@ -34,9 +34,12 @@ export interface SchemaEnum {
 /** @internal The game's values, read and written by the schema. */
 export declare class Values {
     private readonly types;
+    private readonly simulated;
     private readonly enums;
     private readonly flags;
-    constructor(types: readonly SchemaType[], enums: readonly SchemaEnum[], flags: readonly string[]);
+    constructor(types: readonly SchemaType[], enums: readonly SchemaEnum[], flags: readonly string[], simulated?: boolean);
+    /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
+    private typescriptEnum;
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet: FramePacket, type: number, at: number): Record<string, unknown>;
     private readField;

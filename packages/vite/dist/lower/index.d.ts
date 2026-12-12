@@ -1,3 +1,4 @@
+import { Shared } from "../shared.js";
 import { type Problem } from "./model.js";
 import { type Origin } from "./out.js";
 export type { Origin } from "./out.js";
@@ -100,7 +101,7 @@ export declare class Frontend {
     private readonly root;
     /** `root`: the project's folder, where its tsconfig.json is. */
     constructor(root: string);
-    lower(settings: Settings): Lowered;
+    lower(settings: Settings, shared?: Shared): Lowered;
 }
 /** Both the page and the native server need every clip referenced by the lowered program. */
 export declare function writeAssets(folder: string, lowered: Lowered): boolean;

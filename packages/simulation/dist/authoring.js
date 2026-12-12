@@ -170,6 +170,16 @@ export class Simulated {
                 `in simulated code (${name}.spawn({ ... })), and read the page's with sim.entities(${name})`);
         }
     }
+    get parent() { return this[HOST].parentOf(this[ENTITY]); }
+    setParent(_parent, _worldPositionStays = true) {
+        throw simulatedOnly("setParent(...)", "a change to the match");
+    }
+    get localPosition() { return this[HOST].localPlaceOf(this[ENTITY])?.localPosition ?? Vec3.zero; }
+    set localPosition(_) { throw pageWrites(this, "localPosition"); }
+    get localRotation() { return this[HOST].localPlaceOf(this[ENTITY])?.localRotation ?? Quat.identity; }
+    set localRotation(_) { throw pageWrites(this, "localRotation"); }
+    get localScale() { return this[HOST].localPlaceOf(this[ENTITY])?.localScale ?? Vec3.one; }
+    set localScale(_) { throw pageWrites(this, "localScale"); }
     /** Where it is. In simulated code it's set (`this.position = ...`); on the page it's where the last frame showed it. */
     get position() { return this[HOST].placeOf(this[ENTITY])?.position ?? Vec3.zero; }
     set position(_) { throw pageWrites(this, "position"); }
@@ -325,6 +335,11 @@ export function definedEntityObject(info, entity, host) {
     const object = {
         [ENTITY]: entity,
         [HOST]: host,
+        get parent() { return host.parentOf(entity); },
+        setParent() { throw simulatedOnly("setParent(...)", "a change to the match"); },
+        get localPosition() { return host.localPlaceOf(entity)?.localPosition ?? Vec3.zero; },
+        get localRotation() { return host.localPlaceOf(entity)?.localRotation ?? Quat.identity; },
+        get localScale() { return host.localPlaceOf(entity)?.localScale ?? Vec3.one; },
         get position() { return host.placeOf(entity)?.position ?? Vec3.zero; },
         get rotation() { return host.placeOf(entity)?.rotation ?? Quat.identity; },
         get owner() { return host.ownerOf(entity); },

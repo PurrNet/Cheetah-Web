@@ -2,7 +2,7 @@
 // @purrnet/simulation's Simulated or Input, its fields and methods, with what's refused at its place.
 import ts from "@typescript/typescript6";
 import { parseAnimatorController, } from "./animator.js";
-import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, docOf, problemAt, purrWord, sameType, spoken, } from "./model.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, docOf, problemAt, purrType, purrWord, sameType, spoken, } from "./model.js";
 import { PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, } from "./physics.js";
 // The page binds these types by their original names. Unlike field names they cannot be escaped.
 const reservedTypes = new Set([
@@ -22,7 +22,7 @@ const reservedTypes = new Set([
     "null",
 ]);
 /** Where @purrnet/simulation's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
+const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
 /** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker, symbol) {
     if (!symbol)
@@ -47,7 +47,10 @@ const SHOWN = ["Shown", "Hidden"];
 const BASES = { Simulated: "simulated", Input: "input", MatchEvent: "event" };
 export class Classes {
     checker;
+    shared;
     all = [];
+    /** Only enums referenced by the match, including imports from files with no simulated class. */
+    enums = new Set();
     byNode = new Map();
     entities = [];
     byEntityNode = new Map();
@@ -66,6 +69,7 @@ export class Classes {
     usesGeometry = false;
     usesNavigation = false;
     usesChunks = false;
+    parenting = false;
     usesBehaviorTrees = false;
     usesAnimator = false;
     /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
@@ -77,8 +81,9 @@ export class Classes {
     replaces = new Map();
     /** The class each class under another extends, by its declaration, until every class is found. */
     above = new Map();
-    constructor(checker, files) {
+    constructor(checker, files, shared) {
         this.checker = checker;
+        this.shared = shared;
         // The classes first, so a field or defineEntity may name one declared after it
         for (const file of files)
             ts.forEachChild(file, node => this.find(file, node));
@@ -97,7 +102,7 @@ export class Classes {
         for (const file of files)
             ts.forEachChild(file, node => this.findAnimatorController(file, node));
         this.parseBehaviorTrees();
-        this.scanTimeScale();
+        this.scanMatchFeatures();
         this.order();
         for (const type of [...this.all, ...this.entities]) {
             if (reservedTypes.has(type.name) || type.name.startsWith("purr_") || !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(type.name))
@@ -131,6 +136,32 @@ export class Classes {
             this.problems.push(problemAt("PTS0004", at, `this game already uses Physics${this.physics}D and cannot also use Physics${dim}D: ` +
                 "pick either Physics3D (Box3D) or Physics2D (Box2D) for a game"));
         }
+    }
+    enumOf(symbol) {
+        if (!symbol)
+            return undefined;
+        if (symbol.flags & ts.SymbolFlags.Alias)
+            symbol = this.checker.getAliasedSymbol(symbol);
+        const decl = symbol.valueDeclaration;
+        if (!decl)
+            return undefined;
+        const node = ts.isEnumMember(decl) ? decl.parent : ts.isEnumDeclaration(decl) ? decl : undefined;
+        if (!node || node.getSourceFile().isDeclarationFile || OWN_FILE.test(node.getSourceFile().fileName))
+            return undefined;
+        this.enums.add(node);
+        return { k: "enum", of: node };
+    }
+    /** Resolve through the member symbol so imports and namespace aliases keep the declaration's name. */
+    enumMember(node) {
+        if (!ts.isPropertyAccessExpression(node))
+            return undefined;
+        const symbol = this.checker.getSymbolAtLocation(node.name);
+        if (!symbol || !(symbol.flags & ts.SymbolFlags.EnumMember))
+            return undefined;
+        const type = this.enumOf(symbol);
+        if (type)
+            return { code: `${purrType(type)}.${purrWord(symbol.name)}`, type };
+        return undefined;
     }
     /** The defined entity of a variable symbol's declaration. */
     entityOf(symbol) {
@@ -201,8 +232,8 @@ export class Classes {
         }
         node.forEachChild(child => this.scanPhysics(child));
     }
-    /** Detects whether any simulated method writes `Match.timeScale`. */
-    scanTimeScale() {
+    /** Keep the direct local pose fast path when no simulated method can parent an entity. */
+    scanMatchFeatures() {
         const isMatchTimeScale = (expr) => {
             while (ts.isParenthesizedExpression(expr))
                 expr = expr.expression;
@@ -212,22 +243,28 @@ export class Classes {
                 && ownName(this.checker, this.checker.getSymbolAtLocation(expr.expression)) === "Match";
         };
         const visit = (node) => {
-            if (this.timeScaled)
+            if (this.timeScaled && this.parenting)
                 return;
+            if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+                const name = node.expression.name.text;
+                const arg = node.arguments[0];
+                if (name === "setParent" || (name === "spawn" && arg && ts.isObjectLiteralExpression(arg)
+                    && arg.properties.some(p => p.name && ts.isIdentifier(p.name) && p.name.text === "parent"))) {
+                    this.parenting = true;
+                }
+            }
             if (ts.isBinaryExpression(node)
                 && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
                 && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
                 && isMatchTimeScale(node.left)) {
                 this.timeScaled = true;
-                this.timeScaleOrigin = node;
-                return;
+                this.timeScaleOrigin ??= node;
             }
             if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
                 && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
                 && isMatchTimeScale(node.operand)) {
                 this.timeScaled = true;
-                this.timeScaleOrigin = node;
-                return;
+                this.timeScaleOrigin ??= node;
             }
             node.forEachChild(visit);
         };
@@ -288,7 +325,7 @@ export class Classes {
                     continue;
                 }
                 const key = prop.name.text;
-                if (["position", "rotation", "angle", "owner", "isOwner", "alive", "local", "send", "giveOwnership", "removeOwnership", "snap", "destroy"].includes(key)) {
+                if (["position", "rotation", "localPosition", "localRotation", "localScale", "parent", "setParent", "angle", "owner", "isOwner", "alive", "local", "send", "giveOwnership", "removeOwnership", "snap", "destroy"].includes(key)) {
                     this.problems.push(problemAt("PTS0008", prop.name, `"${key}" is reserved on entity handles; rename this slot in ${name}`));
                     continue;
                 }
@@ -905,6 +942,9 @@ export class Classes {
         }
         if (ts.isTypeReferenceNode(node)) {
             const symbol = this.checker.getSymbolAtLocation(node.typeName);
+            const shared = this.shared.types.get(this.shared.name(this.checker, symbol));
+            if (shared)
+                return shared;
             const own = ownName(this.checker, symbol);
             switch (own) {
                 case "f32": return FLOAT;
@@ -960,6 +1000,7 @@ export class Classes {
                     this.usesAnimator = true;
                     return ANIM_TRANSITION_INFO;
                 case "Simulated":
+                case "Entity":
                 case "EntityHandle":
                 case "EntityTarget": return { k: "entity", of: null };
                 case "Physics3D.RayHit":
@@ -998,6 +1039,9 @@ export class Classes {
             const cls = this.classOf(symbol);
             if (cls)
                 return typeOfClass(cls);
+            const enumeration = this.enumOf(symbol);
+            if (enumeration)
+                return enumeration;
             if (ts.isIdentifier(node.typeName)) {
                 const tn = node.typeName.text;
                 if (tn === "Array" && node.typeArguments?.length === 1) {
@@ -1031,6 +1075,15 @@ export class Classes {
     }
     /** A type TypeScript worked out (a field's initializer's). */
     typeOfType(type, at) {
+        const shared = this.shared.types.get(this.shared.name(this.checker, type.getSymbol()));
+        if (shared)
+            return shared;
+        // A numeric member is also a NumberLiteral. Preserve its enum before widening to number.
+        if (type.flags & ts.TypeFlags.EnumLike) {
+            const enumeration = this.enumOf(type.getSymbol());
+            if (enumeration)
+                return enumeration;
+        }
         if (type.flags & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral))
             return FLOAT;
         if (type.flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral))
@@ -1123,12 +1176,12 @@ export class Classes {
         void at;
         return { k: "list", of: element };
     }
-    /** A Map<K, V>: K is an i32, string, PlayerID or entity; V is a value or list. */
+    /** A Map<K, V>: K is an i32, enum, string, PlayerID or entity. V is a value or list. */
     mapOf(key, value, node) {
         if (!key || !value)
             return null;
-        if (!["int", "text", "player", "entity", "defined"].includes(key.k)) {
-            this.problems.push(problemAt("PTS0001", node, `a Map's key is an i32, string, PlayerID or entity, and ` +
+        if (!["int", "enum", "text", "player", "entity", "defined"].includes(key.k)) {
+            this.problems.push(problemAt("PTS0001", node, `a Map's key is an i32, enum, string, PlayerID or entity, and ` +
                 `this is ${spoken(key)}${key.k === "float" ? " (use i32 instead of number)" : ""}`));
             return null;
         }
@@ -1139,12 +1192,12 @@ export class Classes {
         }
         return { k: "map", key, value };
     }
-    /** A Set<K>: K is an i32, string, PlayerID or entity. */
+    /** A Set<K>: K is an i32, enum, string, PlayerID or entity. */
     setOf(key, node) {
         if (!key)
             return null;
-        if (!["int", "text", "player", "entity", "defined"].includes(key.k)) {
-            this.problems.push(problemAt("PTS0001", node, `a Set's element is an i32, string, PlayerID or entity, and ` +
+        if (!["int", "enum", "text", "player", "entity", "defined"].includes(key.k)) {
+            this.problems.push(problemAt("PTS0001", node, `a Set's element is an i32, enum, string, PlayerID or entity, and ` +
                 `this is ${spoken(key)}${key.k === "float" ? " (use i32 instead of number)" : ""}`));
             return null;
         }

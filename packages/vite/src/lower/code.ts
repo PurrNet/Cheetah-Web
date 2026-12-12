@@ -16,6 +16,10 @@ import {
 } from "./physics.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 
+function localPose(name: string): boolean {
+    return name === "localPosition" || name === "localRotation" || name === "localScale";
+}
+
 /** None, read, written. */
 export type Access = 0 | 1 | 2;
 
@@ -512,7 +516,7 @@ export class Code {
             throw err;
         }
         // A const list, map, set, Geometry.Mesh, Navigation.NavMesh or Audience changed in place is mut in Purr too
-        const mutable = (!isConst || type.k === "list" || type.k === "map" || type.k === "set" || type.k === "geoMesh" || type.k === "navMesh" || type.k === "audience") && this.assigned(d.name);
+        const mutable = (!isConst || type.k === "shared" || type.k === "list" || type.k === "map" || type.k === "set" || type.k === "geoMesh" || type.k === "navMesh" || type.k === "audience") && this.assigned(d.name);
         const purr = this.declare(d.name.text, type, d.name, !mutable && type.k === "float" && !!value.rounded);
         if (type.k === "devices" && mutable) throw this.refuse("PTS0002", d.name, "a part of the devices is read, not changed");
         // A part of the devices is named by Purr's own type (Keyboard, Mouse): var says it
@@ -887,7 +891,7 @@ export class Code {
         const capture = (expression: ts.Expression, prefix = "") => {
             const value = this.expression(expression);
             const type = value.whole !== undefined && value.type.k === "int" ? FLOAT : value.type;
-            if (!["float", "int", "bool", "vec2", "vec3", "quat", "player", "entity", "text", "list", "map", "set"].includes(type.k)) {
+            if (!["float", "int", "bool", "vec2", "vec3", "quat", "player", "enum", "entity", "text", "list", "map", "set"].includes(type.k)) {
                 throw this.refuse("PTS0001", expression, `${expression.getText()} is ${spoken(type)}, which a View ` +
                     "doesn't carry: read what it needs of it (hit.damage), or keep it in a local first");
             }
@@ -900,7 +904,7 @@ export class Code {
             reads.push({ start: expression.getStart(), end: expression.end, text: `${prefix}__purrV.${field.name}` });
         };
         const isMatchField = (name: string) => !this.method.isStatic
-            && (!!this.tree.field(name, cls) || ["position", "rotation", "owner"].includes(name));
+            && (!!this.tree.field(name, cls) || ["position", "rotation", "owner", "parent", "localPosition", "localRotation", "localScale"].includes(name));
         const visit = (n: ts.Node): void => {
             // A write: of the match's, or of what's copied
             const target = ts.isBinaryExpression(n) && isAssignment(n.operatorToken.kind) ? n.left
@@ -926,7 +930,7 @@ export class Code {
                     }
                     const called = this.tree.method(name, cls) ?? this.tree.method(name, cls, true);
                     if ((called && !["view", "local", "command"].includes(called.kind)) || name === "send"
-                        || name === "destroy" || name === "giveOwnership" || name === "removeOwnership" || name === "snap") {
+                        || name === "setParent" || name === "destroy" || name === "giveOwnership" || name === "removeOwnership" || name === "snap") {
                         throw this.refuse("PTS0007", n, `${name} is the match's code, which the page doesn't have: ` +
                             "call it outside the View, and hand the View what it needs");
                     }
@@ -1166,7 +1170,17 @@ export class Code {
                 `${left.getText()} = Math.trunc(${left.getText()} / ${right.getText()})`);
         }
         const code = operator === "=" ? this.coerce(value, target.type, right) : this.operand(value, target.type, right);
-        const finalCode = target.asLong && !/^-?\d+$/.test(code) ? `long(${code})` : code;
+        let finalCode = target.asLong && !/^-?\d+$/.test(code) ? `long(${code})` : code;
+        if (this.classes.parenting && ts.isPropertyAccessExpression(cleanLeft) && cleanLeft.name.text === "rotation"
+            && (target.kind === "plain" ? target.code === "purrTransform.localRotation" : target.component === "Transform")) {
+            if (target.kind === "edit" && !/^[\w.]+$/.test(target.entity)) {
+                const once = `purrRotated${++this.temps}`;
+                this.out.line(indent, `var ${once} = ${target.entity};`, node);
+                target.entity = once;
+            }
+            const entity = target.kind === "plain" ? this.self() : target.entity;
+            finalCode = `(Math.Inverse(${this.rotationChain(entity)}) * ${finalCode})`;
+        }
         if (target.kind === "plain") {
             this.out.line(indent, `${target.code} ${operator} ${finalCode};`, node);
             return;
@@ -1225,6 +1239,15 @@ export class Code {
         }
         const name = node.name.text;
         const object = skipOuter(node.expression);
+        if (this.classes.shared.fields.size) {
+            const symbol = this.checker.getTypeAtLocation(object).getSymbol();
+            const field = this.classes.shared.fields.get(this.classes.shared.name(this.checker, symbol) + "." + name);
+            if (field) {
+                const base = this.target(object);
+                return base.kind === "plain" ? { kind: "plain", code: base.code + "." + name, type: field }
+                    : { ...base, field: base.field + "." + name, type: field };
+            }
+        }
         // Physics3D.gravity = ... / Physics2D.gravity = ...
         const ownObj = ts.isIdentifier(object) ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined;
         if (ownObj === "Chunks" && (name === "size" || name === "linger")) {
@@ -1252,6 +1275,11 @@ export class Code {
             // A static is its declaring class's: Harvester.count, where Unit declares it, is Unit's
             this.needs.static(found.owner, 2);
             return { kind: "plain", code: `purr${found.owner.name}Statics.${found.field.purr}`, type: found.field.type };
+        }
+        if (localPose(name) && this.ownReceiver(object)) {
+            this.requireTransform({ k: "entity", of: this.owner }, object);
+            this.needs.transform = 2;
+            return { kind: "plain", code: `purrTransform.${name}`, type: name === "localRotation" ? QUAT : VEC3 };
         }
         // Component parameter write: body.impulse = ..., crate.hp -= 10
         if (ts.isIdentifier(object)) {
@@ -1368,6 +1396,12 @@ export class Code {
             return { kind: "plain", code: `${this.componentName(owner)}.${field.purr}`, type: field.type };
         }
         const entity = this.expression(object);
+        if (localPose(name) && (entity.type.k === "entity" || entity.type.k === "defined")) {
+            this.requireTransform(entity.type, object);
+            this.needs.world = 2;
+            return { kind: "edit", component: "Transform", entity: entity.code, field: name,
+                     type: name === "localRotation" ? QUAT : VEC3 };
+        }
         if (entity.type.k === "defined") {
             const ent = entity.type.of;
             this.needs.world = 2;
@@ -1377,7 +1411,7 @@ export class Code {
                 }
                 if (!ent.hasBody) {
                     return { kind: "edit", component: "Transform", entity: entity.code,
-                             field: name === "position" ? "localPosition" : "localRotation", type: name === "position" ? VEC3 : QUAT };
+                             field: name === "position" ? (this.classes.parenting ? "position" : "localPosition") : "localRotation", type: name === "position" ? VEC3 : QUAT };
                 }
                 throw this.refuse("PTS0002", node.name, `on a 2D physics entity, set its Body slot (${object.getText()}.body.position / .angle)`);
             }
@@ -1412,11 +1446,87 @@ export class Code {
                 return { kind: "edit", component: "Body", entity: entity.code, field: name, type: name === "position" ? VEC3 : QUAT };
             }
             return { kind: "edit", component: "Transform", entity: entity.code,
-                     field: name === "position" ? "localPosition" : "localRotation", type: name === "position" ? VEC3 : QUAT };
+                     field: name === "position" ? (this.classes.parenting ? "position" : "localPosition") : "localRotation", type: name === "position" ? VEC3 : QUAT };
         }
         const { field, owner } = this.instanceField(this.narrowed(object, of), name, node);
         return { kind: "edit", component: owner.name, entity: entity.type.of ? this.cast(entity.code, entity.type.of, owner) : `Entity<${owner.name}>(${entity.code})`,
                  field: field.purr, type: field.type };
+    }
+
+    private ownReceiver(object: ts.Expression): boolean {
+        return !this.isInput && (object.kind === ts.SyntaxKind.ThisKeyword && !this.method.isStatic
+            || ts.isIdentifier(object) && this.find(object.text)?.componentParam?.kind === "simulated");
+    }
+
+    private requireTransform(type: PType, node: ts.Node): void {
+        if (type.k !== "entity" && type.k !== "defined") {
+            throw this.refuse("PTS0002", node, "parenting takes a simulated entity or null");
+        }
+        if (type.k === "defined" ? type.of.hasBody : type.of && this.classes.bodyDimFor(type.of)) {
+            throw this.refuse("PTS0012", node, "a physics Body owns this entity's pose. Use an entity with a Transform for parenting and local coordinates");
+        }
+    }
+
+    private parentArgument(node: ts.Expression): string {
+        if (this.ownReceiver(skipOuter(node))) {
+            this.requireTransform({ k: "entity", of: this.owner }, node);
+            return this.self();
+        }
+        const up = this.expression(node);
+        this.requireTransform(up.type, node);
+        return up.code;
+    }
+
+    private hierarchyRead(entity: Value, name: string, node: ts.Node, own: boolean): Value {
+        this.requireTransform(entity.type, node);
+        if (!own || name === "parent") this.needs.world = Math.max(this.needs.world, 1) as Access;
+        if (name === "parent") return { code: `purrWorld.Parent(${entity.code})`, type: { k: "entity", of: null } };
+        if (own) this.needs.transform = Math.max(this.needs.transform, 1) as Access;
+        const transform = own ? "purrTransform" : `purrWorld.Get<Transform>(${entity.code})`;
+        return { code: `${transform}.${name}`, type: name === "localRotation" ? QUAT : VEC3 };
+    }
+
+    // Like PCS0589, check later statements of the same block, up to a wait.
+    private checkLocalWrites(call: ts.CallExpression, child: ts.Expression, parent: ts.Expression): void {
+        const line = call.parent;
+        if (!ts.isExpressionStatement(line) || !ts.isBlock(line.parent)) return;
+        const visit = (n: ts.Node): boolean => {
+            if (ts.isFunctionLike(n)) return false;
+            if (ts.isAwaitExpression(n)) return true;
+            if (ts.isBinaryExpression(n) && isAssignment(n.operatorToken.kind) && ts.isPropertyAccessExpression(n.left)
+                && localPose(n.left.name.text) && skipOuter(n.left.expression).getText() === child.getText()) {
+                throw this.refuse("PTS0011", call, `setParent keeps the world pose at tick end and recomputes ${n.left.getText()}. ` +
+                    `To set local coordinates right away, pass ${child.getText()}.setParent(${parent.getText()}, false)`);
+            }
+            return n.forEachChild(visit) ?? false;
+        };
+        for (const next of line.parent.statements) if (next.pos >= line.end && visit(next)) break;
+    }
+
+    // Purr stores localRotation. Compose the chain independently of non-uniform scale.
+    private rotationChain(entity: string, includeSelf = false): string {
+        this.needs.world = Math.max(this.needs.world, 1) as Access;
+        this.customSupport.set("purrRotationChain", [
+            "quaternion purrRotationChain(World world, Entity first)",
+            "{",
+            "    mut Entity up = first;",
+            "    mut quaternion turn = quaternion.identity;",
+            "    while (up != default)",
+            "    {",
+            "        turn = world.Get<Transform>(up).localRotation * turn;",
+            "        up = world.Parent(up);",
+            "    }",
+            "    return turn;",
+            "}",
+        ]);
+        return `purrRotationChain(purrWorld, ${includeSelf ? entity : `purrWorld.Parent(${entity})`})`;
+    }
+
+    private otherPose(entity: string, name: "position" | "rotation"): Value {
+        if (name === "position") return { type: VEC3, code: this.classes.parenting
+            ? `purrWorld.LocalToWorld(${entity}).c3.xyz` : `purrWorld.Get<Transform>(${entity}).localPosition` };
+        const local = `purrWorld.Get<Transform>(${entity}).localRotation`;
+        return { type: QUAT, code: this.classes.parenting ? this.rotationChain(entity, true) : local };
     }
 
     /** Pose target (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
@@ -1431,7 +1541,8 @@ export class Code {
             return { kind: "plain", code: `purrBody.${name}`, type };
         }
         this.needs.transform = 2;
-        return { kind: "plain", code: `purrTransform.local${name === "position" ? "Position" : "Rotation"}`, type };
+        return { kind: "plain", code: name === "rotation" ? "purrTransform.localRotation"
+            : this.classes.parenting ? "purrTransform.position" : "purrTransform.localPosition", type };
     }
 
     /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
@@ -1446,6 +1557,8 @@ export class Code {
             return { code: `purrBody.${name}`, type };
         }
         this.needs.transform = Math.max(this.needs.transform, 1) as Access;
+        if (this.classes.parenting) return { type, code: name === "position" ? "purrTransform.position"
+            : `(${this.rotationChain(this.self())} * purrTransform.localRotation)` };
         return { code: `purrTransform.local${name === "position" ? "Position" : "Rotation"}`, type };
     }
 
@@ -1624,6 +1737,10 @@ export class Code {
     private asText(node: ts.Expression): string {
         const value = this.expression(node);
         if (value.type.k === "text") return value.code;
+        if (value.type.k === "enum") return `int(${value.code})`;
+        if (value.type.k === "player") {
+            throw this.refuse("PTS0002", node, "PlayerID is opaque. Use a display name in simulated text or format the ID in a View or @local handler");
+        }
         if (isNumber(value.type) || value.type.k === "bool") return this.operand(value, value.type, node);
         throw this.refuse("PTS0002", node, `${spoken(value.type)} isn't shown as text by simulated code: show its ` +
             `parts${isVector(value.type) ? ` (\`\${${node.getText()}.x}\`)` : ""}`);
@@ -2057,6 +2174,7 @@ export class Code {
     private isConstant(node: ts.Expression): boolean {
         node = skipOuter(node);
         if (ts.isAsExpression(node)) return this.isConstant(node.expression);
+        if (this.classes.enumMember(node)) return true;
         if (ts.isNumericLiteral(node) || node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword
             || textOf(node) !== null) {
             return true;
@@ -2077,8 +2195,15 @@ export class Code {
     }
 
     private property(node: ts.PropertyAccessExpression): Value {
+        const member = this.classes.enumMember(node);
+        if (member) return member;
         const name = node.name.text;
         const object = skipOuter(node.expression);
+        const shared = this.classes.shared;
+        if (shared.enums.size) {
+            const owner = shared.name(this.checker, this.checker.getSymbolAtLocation(object));
+            if (shared.enums.has(owner)) return { code: owner + "." + name, type: shared.types.get(owner)! };
+        }
         // @purrnet/simulation's names: Match.*, Vec3.zero, and Math's constants
         const ownObject = ts.isIdentifier(object) ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined;
         if (ownObject === "Match") {
@@ -2210,6 +2335,9 @@ export class Code {
             this.needs.static(found.owner, 1);
             return { code: `purr${found.owner.name}Statics.${found.field.purr}`, type: found.field.type };
         }
+        if ((name === "parent" || localPose(name)) && this.ownReceiver(object)) {
+            return this.hierarchyRead({ code: this.self(), type: { k: "entity", of: this.owner } }, name, object, true);
+        }
         // Component parameter read: body.position, crate.hp, box.sensor
         if (ts.isIdentifier(object)) {
             const local = this.find(object.text);
@@ -2288,6 +2416,9 @@ export class Code {
             return { code: `${this.componentName(owner)}.${field.purr}`, type: field.type };
         }
         const value = this.expression(object);
+        if ((name === "parent" || localPose(name)) && (value.type.k === "entity" || value.type.k === "defined")) {
+            return this.hierarchyRead(value, name, object, false);
+        }
         switch (value.type.k) {
         case "text":
             if (name === "length") return { code: `${value.code}.length`, type: INT };
@@ -2369,8 +2500,7 @@ export class Code {
                 if (ent.hasBody && ent.physics === 2 && name === "position") {
                     return { code: `float3(purrWorld.Get<Body>(${value.code}).position.x, purrWorld.Get<Body>(${value.code}).position.y, 0.0)`, type: VEC3 };
                 }
-                return { code: `purrWorld.Get<Transform>(${value.code}).local${name === "position" ? "Position" : "Rotation"}`,
-                         type: name === "position" ? VEC3 : QUAT };
+                return this.otherPose(value.code, name);
             }
             if (name === "owner") {
                 this.needs.world = Math.max(this.needs.world, 1) as Access;
@@ -2398,6 +2528,11 @@ export class Code {
         case "int3":
             if (name === "x" || name === "y" || name === "z") return { code: `${value.code}.${name}`, type: INT };
             break;
+        case "shared": {
+            const field = this.classes.shared.fields.get(value.type.name + "." + name);
+            if (field) return { code: value.code + "." + name, type: field };
+            break;
+        }
         case "geoMesh":
             this.classes.usesGeometry = true;
             if (name === "vertices") return { code: `${value.code}.vertices`, type: { k: "list", of: VEC3 } };
@@ -2485,8 +2620,7 @@ export class Code {
                 if (this.classes.bodyDimFor(cls) === 3) {
                     return { code: `purrWorld.Get<Body>(${value.code}).${name}`, type: name === "position" ? VEC3 : QUAT };
                 }
-                return { code: `purrWorld.Get<Transform>(${value.code}).local${name === "position" ? "Position" : "Rotation"}`,
-                         type: name === "position" ? VEC3 : QUAT };
+                return this.otherPose(value.code, name);
             }
             if (name === "owner") {
                 this.needs.world = Math.max(this.needs.world, 1) as Access;
@@ -2557,6 +2691,15 @@ export class Code {
 
     private call(node: ts.CallExpression): Value {
         const callee = node.expression;
+        const shared = this.classes.shared;
+        if (shared.helpers.size) {
+            const helper = shared.helpers.get(shared.name(this.checker, this.checker.getSymbolAtLocation(callee)));
+            if (helper) {
+                const args = this.args(node, [helper.required, helper.params.length]);
+                const values = args.map((a, i) => this.typed(a, helper.params[i]!));
+                return { code: helper.name + "(" + values.join(", ") + ")", type: helper.result };
+            }
+        }
         if (ts.isPropertyAccessExpression(callee)) {
             const name = callee.name.text;
             const object = skipOuter(callee.expression);
@@ -2687,6 +2830,17 @@ export class Code {
                     if (name === "giveOwnership") return this.ownershipCall(this.self(), node, true);
                     if (name === "removeOwnership") return this.ownershipCall(this.self(), node, false);
                 }
+            }
+            if (name === "setParent" && !this.isInput) {
+                const child = this.ownReceiver(object)
+                    ? { code: this.self(), type: { k: "entity" as const, of: this.owner } }
+                    : this.expression(object);
+                this.requireTransform(child.type, object);
+                const [parent, stays] = this.args(node, [1, 2]);
+                const up = this.parentArgument(parent!);
+                const keep = stays ? this.typed(stays, BOOL) : "true";
+                if (keep === "true") this.checkLocalWrites(node, object, parent!);
+                return { code: `${child.code}.SetParent(${up}${keep === "true" ? "" : ", " + keep})`, type: VOID };
             }
             if (object.kind === ts.SyntaxKind.SuperKeyword && !this.isInput) return this.superCall(name, node);
             if (object.kind === ts.SyntaxKind.ThisKeyword && !this.method.isStatic && !this.isInput) {
@@ -2945,6 +3099,15 @@ export class Code {
     }
 
     private construct(node: ts.NewExpression, want?: PType): Value {
+        const shared = this.classes.shared;
+        if (shared.types.size) {
+            const name = shared.name(this.checker, this.checker.getSymbolAtLocation(node.expression));
+            const type = shared.types.get(name);
+            if (type && !shared.enums.has(name)) {
+                this.args(node, 0);
+                return { code: name + " { }", type };
+            }
+        }
         if (ts.isIdentifier(node.expression) && !this.find(node.expression.text)) {
             if (node.expression.text === "Map") {
                 const args = this.args(node, [0, 1]);
@@ -3061,6 +3224,44 @@ export class Code {
             : { code: `float${parts}(${values.join(", ")})`, type: parts === 2 ? VEC2 : VEC3 };
     }
 
+    private spawnPose(given: ts.Expression | undefined, physics: boolean) {
+        const pose = new Map<string, ts.Expression>();
+        if (given && ts.isObjectLiteralExpression(given)) for (const p of given.properties) {
+            if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) continue;
+            const key = p.name.text;
+            if (key !== "parent" && !localPose(key) && key !== "position" && key !== "rotation") continue;
+            if (physics && (key === "parent" || localPose(key))) {
+                throw this.refuse("PTS0012", p, "spawn an entity with a Transform for parenting or local coordinates. A physics Body owns its pose");
+            }
+            pose.set(key, ts.isPropertyAssignment(p) ? p.initializer : p.name);
+        }
+        const target = pose.get("parent");
+        const parent = target && skipOuter(target).kind !== ts.SyntaxKind.NullKeyword ? target : undefined;
+        const world = pose.has("position") || pose.has("rotation");
+        if (given && (parent && world && [...pose.keys()].some(localPose)
+            || pose.has("position") && pose.has("localPosition") || pose.has("rotation") && pose.has("localRotation"))) {
+            throw this.refuse("PTS0002", given, "choose one space for spawn: position and rotation in the world, or localPosition, localRotation and localScale under the parent");
+        }
+        return { parent, world, position: pose.get("position") ?? pose.get("localPosition"),
+            rotation: pose.get("rotation") ?? pose.get("localRotation"), scale: pose.get("localScale") };
+    }
+
+    private parentSpawn(spawn: Value, parent: ts.Expression | undefined, world: boolean): Value {
+        if (!parent) return spawn;
+        const up = this.parentArgument(parent);
+        const type = purrType(spawn.type);
+        if ((spawn.type.k !== "entity" && spawn.type.k !== "defined") || !spawn.type.of) throw new Error("untyped spawn");
+        const fn = "purrParentSpawn_" + spawn.type.of.name;
+        this.customSupport.set(fn, [
+            `${type} ${fn}(${type} made, Entity parent, bool stays)`,
+            "{",
+            "    made.SetParent(parent, stays);",
+            "    return made;",
+            "}",
+        ]);
+        return { code: `${fn}(${spawn.code}, ${up}, ${world})`, type: spawn.type };
+    }
+
     private spawn(cls: SimClass, node: ts.CallExpression): Value {
         if (this.isInput) throw this.refuse("PTS0002", node, "an input's sample reads the devices alone");
         if (cls.isAbstract) {
@@ -3071,8 +3272,7 @@ export class Code {
         const [given] = this.args(node, [0, 1]);
         // Each field to the class that declares it: Elite { rank = 2 }, Harvester, Unit { hp = 40 }
         const fields = new Map<SimClass, string[]>();
-        let position: string | null = null;
-        let rotation: string | null = null;
+        const { parent, world, position, rotation, scale } = this.spawnPose(given, false);
         let owner: string | null = null;
         let inChunk: string | null = null;
         if (given) {
@@ -3087,9 +3287,8 @@ export class Code {
                 if (!ts.isIdentifier(p.name)) throw this.refuse("PTS0002", p.name, "spawn's object names each field");
                 const name = p.name.text;
                 const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
-                if (name === "position") position = this.typed(value, VEC3);
-                else if (name === "rotation") rotation = this.typed(value, QUAT);
-                else if (name === "owner") owner = this.typed(value, PLAYER);
+                if (name === "position" || name === "rotation" || name === "parent" || localPose(name)) continue;
+                if (name === "owner") owner = this.typed(value, PLAYER);
                 else if (name === "inChunk") {
                     this.classes.usesChunks = true;
                     inChunk = this.typed(value, CHUNK);
@@ -3111,12 +3310,13 @@ export class Code {
             const list = fields.get(at);
             parts.push(list?.length ? `${at.name} { ${list.join(", ")} }` : at.name);
         }
-        const place = [position && `localPosition = ${position}`, rotation && `localRotation = ${rotation}`].filter(Boolean);
+        const place = [position && `localPosition = ${this.typed(position, VEC3)}`, rotation && `localRotation = ${this.typed(rotation, QUAT)}`,
+            scale && `localScale = ${this.typed(scale, VEC3)}`].filter(Boolean);
         parts.push(place.length ? `Transform { ${place.join(", ")} }` : "Transform");
         if (owner && owner !== "default") parts.push(`Owner { player = ${owner} }`);
         if (this.classes.behaviorAgentClasses.has(cls)) parts.push("BehaviorTrees.Agent");
         if (inChunk) parts.push(`Visibility { group = ${inChunk}.group }`);
-        return { code: `Spawn(${parts.join(", ")})`, type: { k: "entity", of: cls } };
+        return this.parentSpawn({ code: `Spawn(${parts.join(", ")})`, type: { k: "entity", of: cls } }, parent, world);
     }
 
     // ----------------------------------------------------------------------------------------- defineEntity & physics
@@ -3125,8 +3325,7 @@ export class Code {
     private spawnEntity(ent: SimEntity, node: ts.CallExpression): Value {
         if (this.isInput) throw this.refuse("PTS0002", node, "an input's sample reads the devices alone");
         const [given] = this.args(node, [0, 1]);
-        let positionExpr: ts.Expression | null = null;
-        let rotationExpr: ts.Expression | null = null;
+        const { parent, world, position: positionExpr, rotation: rotationExpr, scale } = this.spawnPose(given, ent.hasBody);
         let angleExpr: ts.Expression | null = null;
         let ownerExpr: ts.Expression | null = null;
         let inChunkExpr: ts.Expression | null = null;
@@ -3141,9 +3340,8 @@ export class Code {
                 }
                 const key = p.name.text;
                 const val = ts.isPropertyAssignment(p) ? p.initializer : p.name;
-                if (key === "position") positionExpr = val;
-                else if (key === "rotation") rotationExpr = val;
-                else if (key === "angle") angleExpr = val;
+                if (key === "position" || key === "rotation" || key === "parent" || localPose(key)) continue;
+                if (key === "angle") angleExpr = val;
                 else if (key === "owner") ownerExpr = val;
                 else if (key === "inChunk") inChunkExpr = val;
                 else {
@@ -3263,6 +3461,7 @@ export class Code {
             const place = [
                 positionExpr && `localPosition = ${this.typed(positionExpr, VEC3)}`,
                 rotationExpr && `localRotation = ${this.typed(rotationExpr, QUAT)}`,
+                scale && `localScale = ${this.typed(scale, VEC3)}`,
             ].filter(Boolean);
             parts.push(place.length ? `Transform { ${place.join(", ")} }` : "Transform");
         }
@@ -3328,12 +3527,12 @@ export class Code {
             this.classes.usesChunks = true;
             parts.push(`Visibility { group = ${this.typed(inChunkExpr, CHUNK)}.group }`);
         }
-        const spawned = `Spawn(${parts.join(", ")})`;
+        let spawned = `Spawn(${parts.join(", ")})`;
         if (hasExtraParts) {
             this.needs.attachParts.add(ent);
-            return { code: `purrAttachParts_${ent.name}(${spawned})`, type: { k: "defined", of: ent } };
+            spawned = `purrAttachParts_${ent.name}(${spawned})`;
         }
-        return { code: spawned, type: { k: "defined", of: ent } };
+        return this.parentSpawn({ code: spawned, type: { k: "defined", of: ent } }, parent, world);
     }
 
     /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
@@ -4534,7 +4733,7 @@ export class Code {
                          type: BOOL };
             }
             const isEntLike = (t: PType) => t.k === "entity" || t.k === "defined";
-            const same = leftValue.type.k === rightValue.type.k
+            const same = (leftValue.type.k === "enum" ? sameType(leftValue.type, rightValue.type) : leftValue.type.k === rightValue.type.k)
                 || (isEntLike(leftValue.type) && (isEntLike(rightValue.type) || rightValue.code === "default"))
                 || (isEntLike(rightValue.type) && (isEntLike(leftValue.type) || leftValue.code === "default"));
             if (!same) {
@@ -4545,6 +4744,9 @@ export class Code {
         }
         const comparison = op === ts.SyntaxKind.LessThanToken || op === ts.SyntaxKind.LessThanEqualsToken
             || op === ts.SyntaxKind.GreaterThanToken || op === ts.SyntaxKind.GreaterThanEqualsToken;
+        if (comparison && leftValue.type.k === "enum" && sameType(leftValue.type, rightValue.type)) {
+            return { code: `${leftValue.code} ${text} ${rightValue.code}`, type: BOOL };
+        }
         if (!isNumber(leftValue.type) || !isNumber(rightValue.type)) {
             const vectors = isVector(leftValue.type) || isVector(rightValue.type);
             throw this.refuse("PTS0002", node, vectors ? `${text} isn't a Vec's: write a.${opMethod(op)}(b)`
@@ -4625,7 +4827,7 @@ export class Code {
         if (isNumber(a.type) && isNumber(b.type)) return this.arith(a, b);
         if (a.type.k === "entity" && b.code === "default") return a.type;
         if (b.type.k === "entity" && a.code === "default") return b.type;
-        if (a.type.k !== b.type.k) {
+        if (a.type.k !== b.type.k || (a.type.k === "enum" && !sameType(a.type, b.type))) {
             throw this.refuse("PTS0002", node, `the two sides are ${spoken(a.type)} and ${spoken(b.type)}: give both one type`);
         }
         return a.type;
@@ -4680,7 +4882,7 @@ export class Code {
             if (!value.type.of) return `Entity<${type.of.name}>(${value.code})`;
             throw this.refuse("PTS0001", node, `this is ${spoken(value.type)}, where ${spoken(type)} is`);
         }
-        if ((type.k === "list" || type.k === "map" || type.k === "set") && value.type.k === type.k && !sameType(type, value.type)) {
+        if ((type.k === "list" || type.k === "map" || type.k === "set" || type.k === "enum") && value.type.k === type.k && !sameType(type, value.type)) {
             throw this.refuse("PTS0001", node, `this is ${spoken(value.type)}, where ${spoken(type)} is`);
         }
         if (type.k === value.type.k) return value.code;

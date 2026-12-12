@@ -1,3 +1,4 @@
+import type { Shared } from "../shared.js";
 import ts from "@typescript/typescript6";
 import { type SimAnimatorController } from "./animator.js";
 import { type PType, type Problem, type SimClass, type SimEntity } from "./model.js";
@@ -7,7 +8,10 @@ export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | und
 export declare const EVENTS: readonly ["Started", "EarlySpawned", "Spawned", "Destroyed", "PlayerJoined", "PlayerLeft"];
 export declare class Classes {
     private readonly checker;
+    readonly shared: Shared;
     readonly all: SimClass[];
+    /** Only enums referenced by the match, including imports from files with no simulated class. */
+    readonly enums: Set<ts.EnumDeclaration>;
     readonly byNode: Map<ts.ClassDeclaration, SimClass>;
     readonly entities: SimEntity[];
     readonly byEntityNode: Map<ts.VariableDeclaration, SimEntity>;
@@ -26,6 +30,7 @@ export declare class Classes {
     usesGeometry: boolean;
     usesNavigation: boolean;
     usesChunks: boolean;
+    parenting: boolean;
     usesBehaviorTrees: boolean;
     usesAnimator: boolean;
     /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
@@ -37,9 +42,15 @@ export declare class Classes {
     private readonly replaces;
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above;
-    constructor(checker: ts.TypeChecker, files: readonly ts.SourceFile[]);
+    constructor(checker: ts.TypeChecker, files: readonly ts.SourceFile[], shared: Shared);
     /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */
     usePhysics(dim: PhysicsDim, at: ts.Node): void;
+    private enumOf;
+    /** Resolve through the member symbol so imports and namespace aliases keep the declaration's name. */
+    enumMember(node: ts.Expression): {
+        code: string;
+        type: PType;
+    } | undefined;
     /** The defined entity of a variable symbol's declaration. */
     entityOf(symbol: ts.Symbol | undefined): SimEntity | undefined;
     /** The defined AnimatorController of a variable symbol's declaration. */
@@ -48,8 +59,8 @@ export declare class Classes {
     /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
     bodyDimFor(cls: SimClass): PhysicsDim | null;
     private scanPhysics;
-    /** Detects whether any simulated method writes `Match.timeScale`. */
-    private scanTimeScale;
+    /** Keep the direct local pose fast path when no simulated method can parent an entity. */
+    private scanMatchFeatures;
     private findEntity;
     private findNestedEntity;
     /**
@@ -89,9 +100,9 @@ export declare class Classes {
     private typeOfType;
     /** A list of `element`: of a value, not of another list. */
     private listOf;
-    /** A Map<K, V>: K is an i32, string, PlayerID or entity; V is a value or list. */
+    /** A Map<K, V>: K is an i32, enum, string, PlayerID or entity. V is a value or list. */
     mapOf(key: PType | null, value: PType | null, node: ts.Node): PType | null;
-    /** A Set<K>: K is an i32, string, PlayerID or entity. */
+    /** A Set<K>: K is an i32, enum, string, PlayerID or entity. */
     setOf(key: PType | null, node: ts.Node): PType | null;
     private refuseType;
     private method;

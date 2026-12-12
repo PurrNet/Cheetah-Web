@@ -13,6 +13,17 @@ export default defineConfig({
 });
 ```
 
+## Shared simulation libraries
+
+Keep a library in the project as `.purr` files, or list a package such as `../combat` in the
+project's `purr.packages`. The library's namespace is available in simulated TypeScript.
+For example, `Combat.CalculateDamage` appears as `Combat.calculateDamage`, and `Combat.Stats`
+keeps its name. No import is needed.
+
+Vite and `purr-server build` write `src/purr.generated.d.ts`. Start Vite before type checking a
+fresh checkout. The development server watches the project and resolved packages for edits.
+Keep the generated file out of source control. The shared code runs in the simulation.
+
 ## Workflow notes
 
 - **`npm run dev`**: builds the simulation on startup, serves with `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers for threaded WebAssembly, rebuilds on save, and reports lowering/compiler diagnostics in Vite's error overlay at the TypeScript file and line.

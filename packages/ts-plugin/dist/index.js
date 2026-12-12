@@ -2,7 +2,7 @@
 // Wraps getSemanticDiagnostics to surface the lowering's PTSxxxx diagnostics live in editors.
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { Frontend } from "../../vite/dist/lower/index.js";
+import { Frontend } from "@purrnet/vite/lower";
 const SIMULATED_MARKER = /\b(Simulated|Input|MatchEvent|defineEntity)\b/;
 const NODE_MODULES_RE = /[\\/]node_modules[\\/]/;
 const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/i;
@@ -44,7 +44,8 @@ function computeVersionStamp(host, currentFile) {
     const seen = new Set();
     const entries = [];
     for (const file of files) {
-        if (isSkippableFile(file))
+        // Shared signatures can change without a single .ts file being saved.
+        if (isSkippableFile(file) && !/[\\/]purr\.generated\.d\.ts$/i.test(file))
             continue;
         seen.add(file);
         entries.push(`${file}\0${host.getScriptVersion(file)}`);

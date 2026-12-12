@@ -255,7 +255,13 @@ export class Simulation extends Core {
                     this.shown.set(parent, up);
                 }
                 up.seen = frame;
-                if (child.object.parent !== up.object) up.object.add(child.object);
+                if (child.object.parent !== up.object) {
+                    // A hierarchy reversal can put the new parent below us in the previous frame.
+                    for (let at: Object3D | null = up.object.parent; at; at = at.parent) {
+                        if (at === child.object) { up.object.removeFromParent(); break; }
+                    }
+                    up.object.add(child.object);
+                }
                 child = up;
             }
             if (child.object.parent !== this.scene) this.scene.add(child.object);
@@ -284,6 +290,7 @@ export class Simulation extends Core {
         const o = shown.object;
         const at = this.transformType >= 0 ? packet.valueOf(this.transformType, shown.entity) : -1;
         if (at >= 0) {
+            // Packet Transform stores local TRS, even on the frame the parent changes.
             o.position.set(v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true));
             o.quaternion.set(v.getFloat32(at + 12, true), v.getFloat32(at + 16, true), v.getFloat32(at + 20, true),
                              v.getFloat32(at + 24, true));

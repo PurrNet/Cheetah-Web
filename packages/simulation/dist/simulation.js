@@ -1,6 +1,6 @@
 // A game on the page: purr.js runs its program (built by purr web), whose frames the page runs from its own loop
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
-import { boundClasses, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventObject, hostStarted, hostStopped, refreshSimulatedBindings, simulatedInfo, simulatedObject, } from "./authoring.js";
+import { boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventObject, hostStarted, hostStopped, refreshSimulatedBindings, simulatedInfo, simulatedObject, } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { described as failure, Output, reportFailure } from "./failure.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
@@ -32,11 +32,12 @@ export class Simulation {
     desyncCheckOn = false;
     timeTravelKeepSeconds = 0;
     devices;
-    packet = new FramePacket();
+    packet = new FramePacket(this);
     typeOf = new Map();
     schema;
-    /** The simulated class each entity is of, found as it first shows (a class's entities have its component). */
+    /** Deepest class first. Keep sibling types too for events heard on the frame an entity disappears. */
     classOfEntity = new WeakMap();
+    bundled = new Set();
     /** The page's methods that hear each event, by its type; made again when more classes are bound. */
     hearers = new Map();
     /** Those that hear it once the server confirmed its tick (@verified). */
@@ -45,6 +46,8 @@ export class Simulation {
     /** The bound classes of this game, with their component's type. */
     classes = [];
     values;
+    /** Simulated TypeScript sees numeric enums. Raw game.js descriptors expose their string unions. */
+    boundValues;
     listeners = [];
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     wanted = new Uint32Array(0);
@@ -403,8 +406,25 @@ export class Simulation {
         this.page.frame();
         if (this.failure)
             throw this.failure;
+        this.syncPacket();
+    }
+    /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
+    backgroundFrame() {
+        if (this.closed || this.failure)
+            return;
+        if (this.hearersOf !== boundClasses.length)
+            this.bindHearers();
+        if (this.wantedDirty && this.viewWantEnabled)
+            this.sendWant();
+        this.syncPacket();
+    }
+    syncPacket() {
+        const exports = this.page.exports();
+        const memory = this.page.memory();
+        if (!exports || !memory || this.closed)
+            return;
         // The program's memory may have grown in the frame: read it as it is now
-        const buffer = this.page.memory().buffer;
+        const buffer = memory.buffer;
         const problem = this.packet.parse(buffer, exports.purr_page_view(), exports.purr_page_view_size());
         if (problem)
             throw this.fail(new PurrError("PWB0007", problem));
@@ -422,6 +442,27 @@ export class Simulation {
         for (const listener of this.listeners)
             listener(this.packet);
     }
+    /** Re-parses if a background frame rewrote the packet buffer in WASM memory before the page's next `frame()`. */
+    ensureFreshPacket() {
+        const cur = this.packet.view;
+        if (!cur)
+            return;
+        const exports = this.page.exports();
+        const memory = this.page.memory();
+        if (!exports || !memory)
+            return;
+        const at = exports.purr_page_view();
+        const size = exports.purr_page_view_size();
+        if (cur.buffer === memory.buffer && cur.byteOffset === at && cur.byteLength === size) {
+            const header = this.packet.header;
+            if (!header || (cur.getUint32(24, true) === header.tick
+                && cur.getFloat32(32, true) === header.alpha
+                && cur.getUint32(36, true) === this.packet.entities.length)) {
+                return;
+            }
+        }
+        this.syncPacket();
+    }
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
     hear() {
         if (this.hearersOf !== boundClasses.length) {
@@ -437,7 +478,7 @@ export class Simulation {
             const hearers = (event.verified ? this.verifiedHearers : this.hearers).get(event.type);
             if (!hearers)
                 continue;
-            const values = this.values.read(this.packet, event.type, event.value);
+            const values = this.boundValues.read(this.packet, event.type, event.value);
             for (const hearer of hearers)
                 hearer(event, values);
         }
@@ -447,24 +488,43 @@ export class Simulation {
      * which extends Unit, has both components, and is a Harvester).
      */
     classify(entity) {
+        let found;
         for (const c of this.classes) {
-            if (this.packet.valueOf(c.component, entity) >= 0) {
-                this.classOfEntity.set(entity, c.type);
-                return c.type;
+            if (this.packet.valueOf(c.component, entity) < 0)
+                continue;
+            if (!found) {
+                found = c.type;
+                if (!this.bundled.has(c.type))
+                    break;
             }
+            else if (Array.isArray(found))
+                found.push(c.type);
+            else if (!(found.prototype instanceof c.type))
+                found = [found, c.type];
         }
-        return undefined;
+        if (found)
+            this.classOfEntity.set(entity, found);
+        return found;
     }
     /** The entity's class, found now where it wasn't yet (a reference read before the entity's first frame here). */
-    classOf(entity) {
-        const known = this.classOfEntity.get(entity);
-        if (known || !entity.alive)
-            return known;
-        if (this.hearersOf !== boundClasses.length) {
-            this.bindHearers();
-            this.syncWantAfterBind();
+    classOf(entity, asked) {
+        let known = this.classOfEntity.get(entity);
+        if (!known && entity.alive) {
+            if (this.hearersOf !== boundClasses.length) {
+                this.bindHearers();
+                this.syncWantAfterBind();
+            }
+            known = this.classify(entity);
         }
-        return this.classify(entity);
+        if (Array.isArray(known)) {
+            if (!asked)
+                return known[0];
+            for (const type of known)
+                if (type === asked || type.prototype instanceof asked)
+                    return type;
+            return undefined;
+        }
+        return !asked || known === asked || known?.prototype instanceof asked ? known : undefined;
     }
     bindHearers() {
         this.hearersOf = boundClasses.length;
@@ -472,6 +532,15 @@ export class Simulation {
         this.verifiedHearers = new Map();
         this.classes = [];
         const ours = (game) => this.isOurGame(game);
+        this.bundled.clear();
+        for (const { info } of boundEntities) {
+            if (!ours(info.game))
+                continue;
+            const slots = info.slots.filter(s => s.simulated);
+            if (slots.length > 1)
+                for (const slot of slots)
+                    this.bundled.add(slot.simulated);
+        }
         for (const { type, info } of boundClasses) {
             if (!ours(info.game))
                 continue;
@@ -499,7 +568,7 @@ export class Simulation {
             list.push(hearer);
             hearers.set(number, list);
         };
-        for (const { type, info } of this.classes) {
+        for (const { type, info, component } of this.classes) {
             const methods = type;
             for (const heard of info.heard) {
                 const bound = boundEvents.get(heard.event);
@@ -522,8 +591,7 @@ export class Simulation {
                     : (event, values) => {
                         // For an entity of the class or one under it; one that overrides the method hears it itself
                         const target = this.packet.heardEntity(...event.target);
-                        const own = target && this.classOf(target);
-                        if (!target || !own || (own !== type && !(own.prototype instanceof type)))
+                        if (!target || (target.alive ? this.packet.valueOf(component, target) < 0 : !this.classOf(target, type)))
                             return;
                         const object = this.objectOf(type, target);
                         if (object[heard.method] !== declared)
@@ -579,6 +647,7 @@ export class Simulation {
     /** The session as the last frame left it. */
     get status() {
         this.check();
+        this.ensureFreshPacket();
         if (this.lastStatus && this.statusFrame === this.packet.frame)
             return this.lastStatus;
         const exports = this.page.exports();
@@ -603,6 +672,7 @@ export class Simulation {
     entities(component) {
         const def = entityInfo(component, "entities");
         const type = this.typeNumber(component, "entities", "component");
+        this.ensureFreshPacket();
         this.wantType(type);
         const entities = this.packet.entitiesWith(type, []);
         if (def)
@@ -626,8 +696,7 @@ export class Simulation {
      * class where that's `type` or a class under it (sim.entities(Unit) gives a Harvester its Harvester object).
      */
     objectOf(asked, entity) {
-        const own = this.classOf(entity);
-        const type = own && (own === asked || own.prototype instanceof asked) ? own : asked;
+        const type = this.classOf(entity, asked) ?? asked;
         let objects = this.objects.get(type);
         if (!objects)
             this.objects.set(type, objects = new WeakMap());
@@ -645,13 +714,16 @@ export class Simulation {
         const def = entityInfo(component, "get");
         const label = def ? def.name : component.name;
         const packetEntity = this.entity(entity, `get(entity, ${label})`);
+        this.ensureFreshPacket();
         this.wantType(type);
         const at = this.packet.valueOf(type, packetEntity);
-        return at < 0 ? undefined : this.values.read(this.packet, type, at);
+        const reader = typeof component === "function" ? this.boundValues : this.values;
+        return at < 0 ? undefined : reader.read(this.packet, type, at);
     }
     /** The match's `singleton` as the last frame showed it, or undefined before the first frame of a match. */
     single(singleton) {
         const type = this.typeNumber(singleton, "single", "singleton");
+        this.ensureFreshPacket();
         this.wantType(type);
         const section = this.packet.sections.get(type);
         return section ? this.values.read(this.packet, type, section.values) : undefined;
@@ -662,6 +734,9 @@ export class Simulation {
      * the game's own code does. Throws what's wrong with the values or the target; outside a match it's refused.
      */
     send(command, ...[values, target]) {
+        this.sendValues(command, values, target, this.values);
+    }
+    sendValues(command, values, target, writer) {
         const type = this.typeNumber(command, "send", "command");
         const asking = `send(${command.name}, ...)`;
         if (values !== undefined && (values === null || typeof values !== "object")) {
@@ -685,7 +760,7 @@ export class Simulation {
             throw new PurrError("PWB0013", `${command.name}'s code takes no entity's components, so it's for the match ` +
                 `as a whole: leave the entity out, sim.send(${command.name}, { ... })`);
         }
-        const bytes = this.values.write(type, command.name, (values ?? {}), command.texts ?? {});
+        const bytes = writer.write(type, command.name, (values ?? {}), command.texts ?? {});
         const exports = this.page.exports();
         const at = exports.purr_page_buffer(bytes.length);
         if (!at) {
@@ -798,15 +873,49 @@ export class Simulation {
     }
     /** @internal SimulatedHost's. */
     singleValues(singleton) {
-        return this.single(singleton);
+        const type = this.typeNumber(singleton, "single", "singleton");
+        return this.boundSingleton(type);
+    }
+    /** @internal Resolve the link on demand, preserving the page object's identity. */
+    parentOf(entity) {
+        this.check();
+        this.ensureFreshPacket();
+        const child = entity;
+        const parent = child.alive && child.parent;
+        if (!parent)
+            return null;
+        for (const { info } of boundEntities) {
+            if (!this.isOurGame(info.game))
+                continue;
+            const type = this.typeOf.get(info.component.name);
+            if (type === undefined)
+                continue;
+            this.wantType(type);
+            if (this.packet.valueOf(type, parent) >= 0)
+                return this.definedObjectOf(info, parent);
+        }
+        return this.pageValue(parent);
+    }
+    /** @internal Packet transforms are relative to the parent. */
+    localPlaceOf(entity) {
+        if (this.transformNumber < 0)
+            return undefined;
+        return this.cached(entity, this.transformNumber);
     }
     /** @internal SimulatedHost's: an entity's Transform, or its Box3D.Body / Box2D.Body pose, blended between ticks. */
     placeOf(entity) {
         const packetEntity = entity;
-        if (this.transformNumber >= 0) {
-            const transform = this.cached(packetEntity, this.transformNumber);
-            if (transform)
-                return { position: transform.localPosition, rotation: transform.localRotation };
+        const transform = this.localPlaceOf(packetEntity);
+        if (transform) {
+            let position = transform.localPosition, rotation = transform.localRotation;
+            for (let up = packetEntity.parent; up; up = up.parent) {
+                const pose = this.localPlaceOf(up);
+                if (!pose)
+                    continue;
+                position = pose.localPosition.add(pose.localRotation.rotate(pose.localScale.mul(position)));
+                rotation = pose.localRotation.mul(rotation);
+            }
+            return { position, rotation };
         }
         if (this.body3dNumber >= 0) {
             const body = this.cached(packetEntity, this.body3dNumber);
@@ -858,7 +967,7 @@ export class Simulation {
     isAlive(entity) { return entity.alive; }
     /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects. */
     sendCommand(command, values, entity) {
-        this.send(command, values, entity);
+        this.sendValues(command, values, entity, this.boundValues);
     }
     /** @internal A binding's: asks the program to include `type` in the view packet, rewriting this frame if needed. */
     wantType(type) {
@@ -985,11 +1094,13 @@ export class Simulation {
     singleValuesByName(singletonName) {
         this.check();
         const type = this.typeOf.get(singletonName);
-        if (type === undefined)
-            return undefined;
+        return type === undefined ? undefined : this.boundSingleton(type);
+    }
+    boundSingleton(type) {
+        this.ensureFreshPacket();
         this.wantType(type);
         const section = this.packet.sections.get(type);
-        return section ? this.values.read(this.packet, type, section.values) : undefined;
+        return section ? this.boundValues.read(this.packet, type, section.values) : undefined;
     }
     isOurGame(game) {
         if (!game)
@@ -1006,6 +1117,8 @@ export class Simulation {
                 this.typeOf.set(type.name, i);
         });
         this.values = new Values(next.types, next.enums ?? [], this._game.flags ?? []);
+        this.boundValues = next.enums?.length
+            ? new Values(next.types, next.enums, this._game.flags ?? [], true) : this.values;
         this.transformNumber = this.typeOf.get("Transform") ?? -1;
         this.body3dNumber = this.typeOf.get("Box3D.Body") ?? -1;
         this.body2dNumber = this.typeOf.get("Box2D.Body") ?? -1;
@@ -1050,6 +1163,7 @@ export class Simulation {
     onLayoutReload(_schema) { }
     cached(entity, type) {
         this.check();
+        this.ensureFreshPacket();
         this.wantType(type);
         if (this.readFrame !== this.packet.frame) {
             this.readFrame = this.packet.frame;
@@ -1062,7 +1176,7 @@ export class Simulation {
         if (byType.has(type))
             return byType.get(type);
         const at = entity.alive ? this.packet.valueOf(type, entity) : -1;
-        const values = at < 0 ? undefined : this.values.read(this.packet, type, at);
+        const values = at < 0 ? undefined : this.boundValues.read(this.packet, type, at);
         byType.set(type, values);
         return values;
     }
@@ -1218,6 +1332,11 @@ async function boot(game, options, attach) {
         wait: true, // It starts when this says (Purr.start), its frames the page's (pageFrames)
         pageFrames: true,
         arguments: words,
+        onBackgroundFrame: () => {
+            const target = attach?.() ?? null;
+            if (target)
+                target.backgroundFrame();
+        },
         print: (line) => { output.heard(line); print(line); },
         printErr: (line) => { output.heard(line); printErr(line); },
         onAbort: (error) => {

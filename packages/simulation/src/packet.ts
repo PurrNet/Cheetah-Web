@@ -1,6 +1,9 @@
 // The frame's view packet (engine/include/purr/embed_game.h says its bytes): the entities, then a section a type,
 // read where the program wrote it, in its memory, until the next frame. Its values are blended between ticks already.
 
+import { PurrError } from "./errors.js";
+import type { SimulatedHost } from "./authoring.js";
+import { Quat, Vec3 } from "./math.js";
 import type { Entity } from "./types.js";
 
 const MAGIC = 0x56444954; // "TIDV"
@@ -35,12 +38,19 @@ export class PacketEntity implements Entity {
     /** Its parent this frame, or null for a root. */
     parent: PacketEntity | null = null;
 
+    readonly #host: SimulatedHost | undefined;
+    get localPosition(): Vec3 { return this.#host?.localPlaceOf(this)?.localPosition ?? Vec3.zero; }
+    get localRotation(): Quat { return this.#host?.localPlaceOf(this)?.localRotation ?? Quat.identity; }
+    get localScale(): Vec3 { return this.#host?.localPlaceOf(this)?.localScale ?? Vec3.one; }
+    setParent(): never { throw new PurrError("PWB0015", "Call setParent in simulated code. Send a command from the page to change the match"); }
+
     constructor(
         readonly key: string,
         readonly local: boolean,
         /** Its identity's words: birth low and high, lineage low and high, as the program says them. */
         readonly words: readonly [number, number, number, number],
-    ) {}
+        host?: SimulatedHost,
+    ) { this.#host = host; }
 }
 
 /** An entity's key in `byKey`, from its identity's words. */
@@ -92,6 +102,7 @@ export interface PacketHeader {
  * their objects from frame to frame.
  */
 export class FramePacket {
+    constructor(private readonly host?: SimulatedHost) {}
     frame = 0;
     view: DataView | null = null;
     header: PacketHeader | null = null;
@@ -257,7 +268,7 @@ export class FramePacket {
                 const key = keyOf(local === 1, b0, b1, l0, l1);
                 entity = this.byKey.get(key);
                 if (!entity) {
-                    entity = new PacketEntity(key, local === 1, [b0, b1, l0, l1]);
+                    entity = new PacketEntity(key, local === 1, [b0, b1, l0, l1], this.host);
                     this.byKey.set(key, entity);
                     this.fresh.push(entity);
                 }
@@ -265,8 +276,9 @@ export class FramePacket {
             const born = view.getUint32(at + 28, true);
             if (entity.born && born && entity.born !== born) { // Another entity at the identity of one destroyed
                 entity.alive = false;
+                entity.parent = null;
                 this.gone.push(entity);
-                entity = new PacketEntity(entity.key, local === 1, entity.words);
+                entity = new PacketEntity(entity.key, local === 1, entity.words, this.host);
                 this.byKey.set(entity.key, entity);
                 this.fresh.push(entity);
             }
@@ -291,6 +303,7 @@ export class FramePacket {
         for (const entity of this.byKey.values()) {
             if (entity.seen !== frame) {
                 entity.alive = false;
+                entity.parent = null;
                 gone.push(entity);
                 this.byKey.delete(entity.key);
             }
@@ -312,7 +325,7 @@ export class FramePacket {
         const key = keyOf(false, b0, b1, l0, l1);
         let entity = this.byKey.get(key) ?? this.gone.find(e => e.key === key) ?? this.unseen.get(key);
         if (!entity) {
-            entity = new PacketEntity(key, false, [b0, b1, l0, l1]);
+            entity = new PacketEntity(key, false, [b0, b1, l0, l1], this.host);
             entity.alive = false;
             this.unseen.set(key, entity);
         }

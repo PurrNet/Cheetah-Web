@@ -41,7 +41,9 @@ export function purrType(type) {
         case "int3": return "int3";
         case "quat": return "quaternion";
         case "player": return "PlayerID";
+        case "enum": return purrWord(type.of.name.text);
         case "void": return "void";
+        case "shared": return type.name;
         case "geoMesh": return "Geometry.Mesh";
         case "geoBounds": return "Geometry.Bounds";
         case "navMesh": return "Navigation.NavMesh";
@@ -81,7 +83,9 @@ export function spoken(type) {
         case "int3": return "an Int3";
         case "quat": return "a Quat";
         case "player": return "a PlayerID";
+        case "enum": return `a ${type.of.name.text} value`;
         case "void": return "nothing";
+        case "shared": return type.name;
         case "geoMesh": return "a Geometry.Mesh";
         case "geoBounds": return "a Geometry.Bounds";
         case "navMesh": return "a Navigation.NavMesh";
@@ -113,6 +117,10 @@ export function spoken(type) {
 export function sameType(a, b) {
     if (a.k !== b.k)
         return false;
+    if (a.k === "shared" && b.k === "shared")
+        return a.name === b.name;
+    if (a.k === "enum" && b.k === "enum")
+        return a.of === b.of;
     if (a.k === "entity" && b.k === "entity")
         return a.of === b.of;
     if (a.k === "input" && b.k === "input")

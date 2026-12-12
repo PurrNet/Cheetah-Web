@@ -1,6 +1,9 @@
 import ts from "@typescript/typescript6";
 /** A type the match holds. */
 export type PType = {
+    readonly k: "shared";
+    readonly name: string;
+} | {
     readonly k: "float";
 } | {
     readonly k: "int";
@@ -16,6 +19,9 @@ export type PType = {
     readonly k: "quat";
 } | {
     readonly k: "player";
+} | {
+    readonly k: "enum";
+    readonly of: ts.EnumDeclaration;
 } | {
     readonly k: "void";
 } | {

@@ -149,6 +149,13 @@ export declare class Code {
     private assignment;
     /** What an assignment changes: a local, a field of this entity or of the statics, or another entity's. */
     private target;
+    private ownReceiver;
+    private requireTransform;
+    private parentArgument;
+    private hierarchyRead;
+    private checkLocalWrites;
+    private rotationChain;
+    private otherPose;
     /** Pose target (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
     private selfPoseTarget;
     /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
@@ -216,6 +223,8 @@ export declare class Code {
     private typed;
     private vectorMethod;
     private construct;
+    private spawnPose;
+    private parentSpawn;
     private spawn;
     /** `Crate.spawn({ position: ..., crate: { hp: 50 } })` -> `Spawn(...)` (wrapped in `purrAttachParts_Crate` if compound). */
     private spawnEntity;

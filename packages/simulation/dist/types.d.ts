@@ -74,6 +74,12 @@ export interface Rotation {
 }
 /** One of the match's entities (or this machine's own, `local`), for as long as it lives. */
 export interface Entity {
+    readonly parent: Entity | null;
+    localPosition: import("./math.js").Vec3;
+    localRotation: import("./math.js").Quat;
+    localScale: import("./math.js").Vec3;
+    /** Change parent at tick end. Pass false to keep the local transform. */
+    setParent(parent: Entity | null, worldPositionStays?: boolean): void;
     /** It's this machine's player's (its Owner is this machine's player). */
     readonly isOwner: boolean;
     /** It's this machine's alone: a local entity, never sent, rolled back or hashed. */

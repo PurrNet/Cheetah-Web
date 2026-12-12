@@ -40,7 +40,7 @@ export interface PurrFailure {
 }
 
 export class PurrError extends Error implements PurrFailure {
-    /** Which refusal this is: notes/three/README.md lists them. */
+    /** Stable code identifying the failure. */
     readonly code: PurrErrorCode;
     readonly at?: SourceAt;
     readonly trace?: readonly SourceAt[];

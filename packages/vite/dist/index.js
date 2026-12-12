@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import MagicString from "magic-string";
 import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
+import { prepareShared, projectPaths, sharedFile } from "./shared.js";
 import { findPurr } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
@@ -27,8 +28,10 @@ const FAILURES_CLIENT = `addEventListener("purr:failure", event => {
     import.meta.hot?.send("purr:failure", { message: String(error?.message ?? error), at: error?.at ?? null });
 });
 if (import.meta.hot) {
+    const clear = () => document.querySelectorAll("vite-error-overlay").forEach(el => el.remove());
+    import.meta.hot.on("purr:clear", clear);
     import.meta.hot.on("purr:reload", async data => {
-        document.querySelectorAll("vite-error-overlay").forEach(el => el.remove());
+        clear();
         const event = new CustomEvent("purr:reload", { detail: data, cancelable: true });
         dispatchEvent(event);
         if (event.defaultPrevented) return;
@@ -82,6 +85,9 @@ export default function purr(options = {}) {
     /** Where the Purr the TypeScript was lowered to is written, for purr web: node_modules/.purr/game. */
     let generated = "";
     let frontend;
+    let shared;
+    let sharedDirty = true;
+    let externalPackages = new Set();
     let logger;
     let server = null;
     /** The last build's error for the overlay, sent again to a page that connects (a reload) while it stands. */
@@ -98,6 +104,8 @@ export default function purr(options = {}) {
     let assetSources = new Set();
     let started = false;
     let reloadRevision = 0;
+    // Only the interactive purr-play launcher supplies this dev server plugin.
+    let play;
     async function build() {
         if (building) {
             again = true; // A change while it builds: built once more when it's done
@@ -121,8 +129,37 @@ export default function purr(options = {}) {
             building = null;
         }
     }
+    // Vite already watches the project. Follow local and transitive sibling packages too,
+    // releasing old watches when the manifest stops referencing them.
+    function watchPackages(dirs) {
+        if (!server)
+            return;
+        const next = new Set(dirs.filter(dir => !inside(dir, config.root)));
+        for (const dir of externalPackages)
+            if (!next.has(dir))
+                server.watcher.unwatch(dir);
+        for (const dir of next)
+            if (!externalPackages.has(dir))
+                server.watcher.add(dir);
+        externalPackages = next;
+    }
     async function buildOnce() {
-        lowered = frontend.lower(settings());
+        if (play && started && !play.host && builtPurr)
+            return { ok: true, rebuilt: false };
+        try {
+            if (sharedDirty || !shared) {
+                sharedDirty = false;
+                shared = await prepareShared(config.root, generated, out, options.purr, shared, watchPackages);
+            }
+        }
+        catch (e) {
+            shared = undefined;
+            const text = e.message;
+            const messages = said(text, config.root);
+            fail(messages.some(m => m.kind === "error") ? messages : [{ kind: "error", text }]);
+            return { ok: false, rebuilt: false };
+        }
+        lowered = frontend.lower(settings(), shared);
         bindings = new Map([...lowered.files].map(([file, list]) => [pathKey(file), list]));
         texts = new Map([...lowered.texts].map(([file, text]) => [pathKey(file), text]));
         if (lowered.problems.length) {
@@ -164,12 +201,14 @@ export default function purr(options = {}) {
         const ignore = join(generated, ".gitignore");
         if (!existsSync(ignore))
             writeFileSync(ignore, "# Written by @purrnet/vite: the game the TypeScript was lowered to\n*\n");
-        const cacheKey = `${packagesText}\0${lowered.purr}`;
+        const cacheKey = shared.key + "\0" + `${packagesText}\0${lowered.purr}`;
         if (builtPurr === cacheKey && existsSync(join(out, "game.js"))) {
             clearFailure();
             return { ok: true, rebuilt: false };
         }
         const mode = options.mode ?? (config.command === "build" ? "distribution" : "debug");
+        if (play && mode !== "debug")
+            throw Error("Shared Play needs a debug Vite dev server.");
         let command;
         try {
             command = await findPurr(options.purr, config.root); // Waits for the package's own while it's fetched
@@ -179,11 +218,13 @@ export default function purr(options = {}) {
             fail([{ kind: "error", text: e instanceof Error ? e.message : String(e) }]);
             return { ok: false, rebuilt: false };
         }
-        const args = ["web", generated, "-o", out];
+        // Keep the module the app imported intact. Vite would navigate when the old hashed wasm disappears.
+        const destination = play && builtPurr ? join(generated, ".purr", "play-out") : out;
+        const args = ["web", generated, "-o", destination, ...shared.packageArgs];
         if (mode !== "debug")
             args.push(`--${mode}`);
         const result = await run(command, args, config.root);
-        const messages = said(result.output, config.root).map(m => inTypeScript(m, purrFile));
+        const messages = said(projectPaths(result.output, config.root, generated), config.root).map(m => inTypeScript(m, purrFile));
         if (result.code !== 0 && !messages.some(m => m.kind === "error")) {
             // It failed without an error of its own (a crash, a compiler that isn't there): everything it said
             const lines = result.output.trim();
@@ -199,7 +240,9 @@ export default function purr(options = {}) {
         builtPurr = cacheKey;
         ignoreOutput();
         clearFailure();
-        if (started && server)
+        if (play)
+            await play.built(command, generated, destination, shared.packageArgs);
+        else if (started && server)
             notifyReload();
         return { ok: true, rebuilt: true };
     }
@@ -270,8 +313,10 @@ export default function purr(options = {}) {
         return false;
     }
     function clearFailure() {
-        // A page whose overlay showed the last error gets the new game (game.js changed) or, where only a file's
-        // binding did, that file again, and Vite takes its overlay down with it
+        // Fixing a broken library can restore the exact previous game. No module changes
+        // in that case, so there is no HMR update to take the previous overlay down.
+        if (failure && server)
+            server.ws.send({ type: "custom", event: "purr:clear", data: {} });
         failure = null;
     }
     function showError(error) {
@@ -377,6 +422,10 @@ export default function purr(options = {}) {
     return {
         name: "@purrnet/vite",
         enforce: "pre",
+        config() {
+            // The import is injected after Vite's initial scan. Discovering it later reloads the page mid-fetch.
+            return { optimizeDeps: { include: ["@purrnet/simulation/binding"] } };
+        },
         configResolved(resolved) {
             config = resolved;
             logger = resolved.logger;
@@ -399,7 +448,7 @@ export default function purr(options = {}) {
         async transform(code, id) {
             if (id.startsWith("\0"))
                 return null;
-            if (config.command === "serve" && pathKey(id) === pathKey(join(out, "game.js"))) {
+            if (!play && config.command === "serve" && pathKey(id) === pathKey(join(out, "game.js"))) {
                 return `${code}\n${GAME_HMR_CLIENT}`;
             }
             if (!/\.(m|c)?tsx?(\?|$)/.test(id))
@@ -432,17 +481,20 @@ export default function purr(options = {}) {
             const isSimulated = assetSources.has(key) || bindings.has(key) || /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(await ctx.read());
             if (!isSimulated)
                 return;
+            if (play && !play.host)
+                return [];
             if (timer) {
                 clearTimeout(timer);
                 timer = null;
             }
             const { ok, rebuilt } = await build();
-            if (!ok || rebuilt)
+            if (!ok || rebuilt || play)
                 return [];
             return ctx.modules;
         },
         configureServer(dev) {
             server = dev;
+            play = dev.config.plugins.find(p => p.name === "@purrnet/shared-play")?.api;
             // Threaded WebAssembly (SharedArrayBuffer) requires cross-origin isolation on the dev server.
             dev.middlewares.use((_req, res, next) => {
                 if (!res.getHeader("Cross-Origin-Opener-Policy"))
@@ -455,12 +507,35 @@ export default function purr(options = {}) {
                 // The project's TypeScript and its tsconfig, not the module purr writes nor what's installed
                 if (inside(file, out) || inside(file, resolve(config.root, "node_modules")))
                     return;
+                if (pathKey(file) === pathKey(sharedFile(config.root))) {
+                    // Ignore our own writes, but restore declarations deleted while Vite is running.
+                    if (!shared?.file && !failure)
+                        return;
+                    if (shared && existsSync(file) && readFileSync(file, "utf8") === shared.text)
+                        return;
+                    sharedDirty = true;
+                    schedule();
+                    return;
+                }
+                if (file.endsWith(".purr") || /[\\/]purr\.packages$/.test(file)) {
+                    sharedDirty = true;
+                    schedule();
+                    return;
+                }
                 if (assetSources.has(pathKey(file)) || /\.(m|c)?tsx?$/.test(file) || /[\\/]tsconfig[^\\/]*\.json$/.test(file))
                     schedule();
             };
             dev.watcher.on("change", changed);
             dev.watcher.on("add", changed);
             dev.watcher.on("unlink", changed);
+            dev.httpServer?.once("close", () => {
+                if (timer)
+                    clearTimeout(timer);
+                externalPackages.clear();
+                dev.watcher.off("change", changed);
+                dev.watcher.off("add", changed);
+                dev.watcher.off("unlink", changed);
+            });
             dev.ws.on("connection", () => {
                 if (failure)
                     setTimeout(() => failure && showError(failure), 100);

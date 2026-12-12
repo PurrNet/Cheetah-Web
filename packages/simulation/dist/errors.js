@@ -1,7 +1,7 @@
 // What the packages refuse, each with a code a page can test (`error.code`) and a message that says what to do: a
 // person or an agent reading it fixes the page with it, without reading these sources.
 export class PurrError extends Error {
-    /** Which refusal this is: notes/three/README.md lists them. */
+    /** Stable code identifying the failure. */
     code;
     at;
     trace;

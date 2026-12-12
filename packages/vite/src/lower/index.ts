@@ -6,13 +6,14 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "@typescript/typescript6";
 import { collectAnimatorAssets, emitAnimatorControllers } from "./animator.js";
+import { Shared, editorShared } from "../shared.js";
 import { Classes, ownName } from "./classes.js";
 import {
     anyNeeds, Code, componentName, componentsOf, floatText, intText, mergeNeeds, Needs, purrText, sortedStatics, SUPPORT, textOf, zeroOf,
     type Compile, type Context,
 } from "./code.js";
 import {
-    problemAt, purrLocal, purrType,
+    problemAt, purrLocal, purrType, purrWord, sameType,
     type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimField, type SimMethod,
 } from "./model.js";
 import { Out, type Origin } from "./out.js";
@@ -101,7 +102,7 @@ export class Frontend {
         this.root = resolve(root).replace(/\\/g, "/");
     }
 
-    lower(settings: Settings): Lowered {
+    lower(settings: Settings, shared: Shared = editorShared(this.root)): Lowered {
         const configPath = ts.sys.fileExists(`${this.root}/tsconfig.json`) ? `${this.root}/tsconfig.json` : undefined;
         if (!configPath) {
             return failed(`${this.root}`, "PTS0010", "the project has no tsconfig.json, which says which files are " +
@@ -111,19 +112,21 @@ export class Frontend {
         if (read.error) return failed(configPath, "PTS0010", flatten(read.error.messageText));
         const config = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(configPath), undefined, configPath);
         const program = ts.createProgram({
-            rootNames: config.fileNames,
+            rootNames: shared.file ? [...new Set([...config.fileNames, shared.file])] : config.fileNames,
             options: { ...config.options, noEmit: true },
             ...(this.program ? { oldProgram: this.program } : {}),
         });
         this.program = program;
         const checker = program.getTypeChecker();
+        const conflict = shared.conflict(program);
+        if (conflict) return failed(conflict.file, "PTS0001", conflict.message, conflict.line, conflict.column);
         const files = program.getSourceFiles().filter(f => !f.isDeclarationFile
             && !/[\\/]node_modules[\\/]/.test(f.fileName) && /\b(Simulated|Input|MatchEvent|defineEntity)\b/.test(f.text));
-        const classes = new Classes(checker, files);
+        const classes = new Classes(checker, files, shared);
         const problems: Problem[] = [...classes.problems];
         // TypeScript's own errors in a file with simulated classes or defined entities: the lowering reads what TypeScript worked out
         const withClasses = new Set([...classes.all.map(c => c.file), ...classes.entities.map(e => e.file)]);
-        for (const file of withClasses) {
+        const addTypeScriptErrors = (file: ts.SourceFile) => {
             for (const d of [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]) {
                 if (d.category !== ts.DiagnosticCategory.Error || d.start === undefined || !d.file) continue;
                 const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
@@ -133,9 +136,17 @@ export class Frontend {
                 problems.push({ code: "PTS0010", file: d.file.fileName, line: line + 1, column: character + 1,
                                 message: `TypeScript says: ${flatten(d.messageText)}` });
             }
-        }
+        };
+        for (const file of withClasses) addTypeScriptErrors(file);
         const writer = new Writer(checker, classes, problems, settings);
         const out = writer.write();
+        for (const node of classes.enums) {
+            const file = node.getSourceFile();
+            if (!withClasses.has(file)) {
+                withClasses.add(file);
+                addTypeScriptErrors(file);
+            }
+        }
         const bindings = new Map<string, Binding[]>();
         const texts = new Map<string, string>();
         for (const cls of classes.all) {
@@ -149,6 +160,30 @@ export class Frontend {
             const list = bindings.get(ent.file.fileName) ?? [];
             list.push(entityBindingOf(ent));
             bindings.set(ent.file.fileName, list);
+        }
+        // The declarations have no JavaScript implementation. Only allow runtime references in source
+        // ranges the Vite transform removes, including the simulated part around an inline View.
+        if (shared.file) {
+            for (const file of program.getSourceFiles()) {
+                if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file)) continue;
+                const own = bindings.get(file.fileName) ?? [];
+                const blank = own.flatMap(b => b.blank);
+                const shown = own.flatMap(b => b.shown);
+                const visit = (node: ts.Node): void => {
+                    if (ts.isTypeNode(node)) return;
+                    if (ts.isIdentifier(node) && shared.namespaces.has(node.text)
+                        && shared.name(checker, checker.getSymbolAtLocation(node)) === node.text) {
+                        const at = node.getStart(file);
+                        const inside = (r: { start: number; end: number }) => r.start <= at && at < r.end;
+                        if (!blank.some(inside) && (!shown.some(s => inside(s.in)) || shown.some(s => inside(s.arrow)))) {
+                            problems.push(problemAt("PTS0007", node, node.text + " is a shared simulation library. " +
+                                "Call it in simulated code and read the result from a field on the page."));
+                        }
+                    }
+                    ts.forEachChild(node, visit);
+                };
+                visit(file);
+            }
         }
         const packages: string[] = [];
         if (classes.physics === 3) packages.push("box3d");
@@ -165,8 +200,8 @@ export class Frontend {
     }
 }
 
-function failed(file: string, code: string, message: string): Lowered {
-    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line: 1, column: 1, message }], files: new Map(),
+function failed(file: string, code: string, message: string, line = 1, column = 1): Lowered {
+    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], files: new Map(),
              texts: new Map(), empty: true };
 }
 
@@ -300,6 +335,41 @@ class Writer {
         for (const name of [...this.customSupport.keys()].sort()) {
             out.blank();
             for (const line of this.customSupport.get(name)!) out.line(0, line, null);
+        }
+        // A method body can be the only reference to an enum. Emit after all bodies have been visited.
+        if (this.classes.enums.size) {
+            const names = new Set([...this.classes.all, ...this.classes.entities].map(c => c.name));
+            for (const node of this.classes.enums) {
+                const name = purrWord(node.name.text);
+                if (names.has(name)) {
+                    this.problems.push(problemAt("PTS0008", node.name,
+                        `${name} already names a simulated type. Give each enum, class and entity a unique name`));
+                    continue;
+                }
+                names.add(name);
+                if (!node.members.length) {
+                    this.problems.push(problemAt("PTS0001", node.name, "a simulated enum needs at least one numeric member"));
+                    continue;
+                }
+                out.blank();
+                out.line(0, `enum ${name}`, node.name);
+                out.line(0, "{", node);
+                node.members.forEach((member, i) => {
+                    const value = this.checker.getConstantValue(member);
+                    if (typeof value !== "number" || !Number.isInteger(value) || value < -2147483648 || value > 2147483647) {
+                        this.problems.push(problemAt("PTS0001", member,
+                            "a simulated enum member needs a constant integer from -2147483648 to 2147483647"));
+                        return;
+                    }
+                    const key = this.checker.getSymbolAtLocation(member.name)?.name;
+                    if (!key) {
+                        this.problems.push(problemAt("PTS0001", member.name, "give this enum member a plain name"));
+                        return;
+                    }
+                    out.line(1, `${purrWord(key)} = ${intText(value)}${i + 1 < node.members.length ? "," : ""}`, member);
+                });
+                out.line(0, "}", node);
+            }
         }
         return out;
     }
@@ -543,6 +613,13 @@ class Writer {
             return null;
         };
         switch (type.k) {
+        case "enum": {
+            let expr = resolveConst(node) ?? node;
+            while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) expr = expr.expression;
+            const member = this.classes.enumMember(expr);
+            if (member && sameType(member.type, type)) return member.code;
+            return refuse(`a member of ${type.of.name.text}`);
+        }
         case "float": case "int": {
             const n = number(node);
             if (n === null) return refuse("a number written there");
@@ -637,6 +714,11 @@ class Writer {
             return refuse(`${type.k === "quat" ? "Quat.identity" : "Vec3.zero"}, or new ${type.k === "vec2" ? "Vec2"
                 : type.k === "vec3" ? "Vec3" : "Quat"}(...) of numbers written there`);
         }
+        case "shared":
+            if (ts.isNewExpression(node) && node.expression.getText() === type.name && !node.arguments?.length) return null;
+            if (ts.isPropertyAccessExpression(node) && this.classes.shared.enums.has(type.name)
+                && node.expression.getText() === type.name) return node.getText();
+            return refuse("a shared enum member or new " + type.name + "()");
         case "geoMesh":
             if (ts.isNewExpression(node) && node.getText().replace(/\s+/g, "") === "newGeometry.Mesh()") return null;
             return refuse("new Geometry.Mesh()");

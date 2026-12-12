@@ -1,3 +1,5 @@
+import type { SimulatedHost } from "./authoring.js";
+import { Quat, Vec3 } from "./math.js";
 import type { Entity } from "./types.js";
 export declare const SectionKind: {
     readonly Component: 1;
@@ -10,6 +12,7 @@ export declare const SectionKind: {
 export type SectionKind = (typeof SectionKind)[keyof typeof SectionKind];
 /** One of the match's entities, as the packets show it: the same object for as long as it lives. */
 export declare class PacketEntity implements Entity {
+    #private;
     readonly key: string;
     readonly local: boolean;
     /** Its identity's words: birth low and high, lineage low and high, as the program says them. */
@@ -24,9 +27,13 @@ export declare class PacketEntity implements Entity {
     born: number;
     /** Its parent this frame, or null for a root. */
     parent: PacketEntity | null;
+    get localPosition(): Vec3;
+    get localRotation(): Quat;
+    get localScale(): Vec3;
+    setParent(): never;
     constructor(key: string, local: boolean, 
     /** Its identity's words: birth low and high, lineage low and high, as the program says them. */
-    words: readonly [number, number, number, number]);
+    words: readonly [number, number, number, number], host?: SimulatedHost);
 }
 /** A section's place in the packet: its rows (entity row numbers) and values. */
 export interface Section {
@@ -67,6 +74,8 @@ export interface PacketHeader {
  * their objects from frame to frame.
  */
 export declare class FramePacket {
+    private readonly host?;
+    constructor(host?: SimulatedHost | undefined);
     frame: number;
     view: DataView | null;
     header: PacketHeader | null;

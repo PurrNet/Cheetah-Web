@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type ts from "@typescript/typescript6";
-import { Frontend, type Lowered, type Problem } from "../../vite/dist/lower/index.js";
+import { Frontend, type Lowered, type Problem } from "@purrnet/vite/lower";
 
 const SIMULATED_MARKER = /\b(Simulated|Input|MatchEvent|defineEntity)\b/;
 const NODE_MODULES_RE = /[\\/]node_modules[\\/]/;
@@ -56,7 +56,8 @@ function computeVersionStamp(host: ts.LanguageServiceHost, currentFile: string):
     const entries: string[] = [];
 
     for (const file of files) {
-        if (isSkippableFile(file)) continue;
+        // Shared signatures can change without a single .ts file being saved.
+        if (isSkippableFile(file) && !/[\\/]purr\.generated\.d\.ts$/i.test(file)) continue;
         seen.add(file);
         entries.push(`${file}\0${host.getScriptVersion(file)}`);
     }
