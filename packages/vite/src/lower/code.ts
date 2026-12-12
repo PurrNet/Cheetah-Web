@@ -307,7 +307,8 @@ export class Code {
     /** The body's statements, each a line or more of `out`. False once something in it was refused. */
     body(indent: number): boolean {
         const body = this.method.node.body!;
-        if (this.form === "entry" && this.method.changedField) {
+        if (this.form === "entry" && this.method.changedField
+            && !(this.method.changedField.isStatic && this.method.params.some(p => p.component))) {
             const valueParams = this.method.params.filter(p => !p.component);
             if (valueParams.length === 1) {
                 const p0 = valueParams[0]!;
@@ -915,9 +916,7 @@ export class Code {
                 const t = skipOuter(target);
                 if ((ts.isPropertyAccessExpression(t) && t.expression.kind === ts.SyntaxKind.ThisKeyword
                      && isMatchField(t.name.text)) || (ts.isIdentifier(t) && outerLocal(t))) {
-                    throw this.refuse("PTS0009", n, `a View shows: ${t.getText()} is the match's (or copied from it ` +
-                        "at this line), and simulated code changes it outside the View. A value of this machine's own " +
-                        "is a @local field");
+                    throw this.refuse("PTS0009", n, `Change ${t.getText()} before View(), or store the result in a @local field.`);
                 }
             }
             if (ts.isPropertyAccessExpression(n)) {
@@ -1214,8 +1213,7 @@ export class Code {
             }
             const base = skipOuter(node.expression);
             if (list.kind === "plain" && ts.isIdentifier(base) && this.find(base.text)?.given) {
-                throw this.refuse("PTS0002", node, `${base.text} was handed in, and TypeScript would change the caller's ` +
-                    `list where the match changes a copy: change the field itself, or copy it first (const mine = [...${base.text}])`);
+                throw this.refuse("PTS0002", node, `List parameters are copied. Edit the field directly or copy ${base.text} with [...${base.text}].`);
             }
             const index = `[${this.index(node.argumentExpression)}]`;
             return list.kind === "plain" ? { kind: "plain", code: list.code + index, type: list.type.of }
@@ -1224,9 +1222,7 @@ export class Code {
         if (ts.isIdentifier(node)) {
             const local = this.find(node.text);
             if (!local) {
-                throw this.refuse("PTS0003", node, `${node.text} is the page's, outside the match, and simulated code ` +
-                    "changes the match alone: keep it in a field (a static one for one value of the match), or put it in " +
-                    "View(() => ...), an @on(T) @local method, or a @view method");
+                throw this.refuse("PTS0003", node, `${node.text} belongs to the page. Store match state in a field or change it in View(() => ...).`);
             }
             if (local.row) throw this.refuse("PTS0002", node, "a loop's variable is the entity it's at");
             if (local.componentParam) {
@@ -1827,9 +1823,7 @@ export class Code {
             throw this.refuse("PTS0002", node.expression, "localeCompare depends on the machine's locale: compare " +
                 "strings ordinally with <, <=, >, >=, or sort string[] with names.sort()");
         }
-        throw this.refuse("PTS0002", node.expression, `a string's ${name} isn't built in simulated code: it has length, ` +
-            "includes, startsWith, endsWith, indexOf, slice, charAt, trim and replaceAll, compares with <, <=, >, >=, and " +
-            "joins with + and `${...}`");
+        throw this.refuse("PTS0002", node.expression, `Simulated strings do not support ${name}(). For display text, call it in @view.`);
     }
 
     /** A list's methods that read it: `items.includes(x)`, `indexOf(x)`, `slice()`. Changing it is a statement. */
@@ -1849,8 +1843,7 @@ export class Code {
             throw this.refuse("PTS0002", node, `${name} changes the list, so it's a statement of its own ` +
                 `(${node.getText()};)${name === "pop" || name === "shift" ? `, or a const's value (const item = items.${name}())` : ""}`);
         }
-        throw this.refuse("PTS0002", node.expression, `a list's ${name} isn't built in simulated code: it has length, ` +
-            "[i], push, pop, shift, splice(i, 1), splice(i, 0, x), sort((a, b) => ...), includes, indexOf, and for ... of");
+        throw this.refuse("PTS0002", node.expression, `Simulated lists do not support ${name}(). Use indexing or a for...of loop.`);
     }
 
     /** A statement that changes a list where it is: push, pop, splice, sort, `length = 0`. */
@@ -1862,9 +1855,7 @@ export class Code {
         if (target.kind === "plain") {
             const local = ts.isIdentifier(skipOuter(place)) ? this.find((skipOuter(place) as ts.Identifier).text) : undefined;
             if (local?.given) {
-                throw this.refuse("PTS0002", place, `${place.getText()} was handed in, and TypeScript would change the ` +
-                    "caller's list where the match changes a copy: change the field itself, or copy it first " +
-                    `(const mine = [...${place.getText()}])`);
+                throw this.refuse("PTS0002", place, `List parameters are copied. Edit the field directly or copy ${place.getText()} first.`);
             }
         }
         // What it's done to: the list itself, or its field in an Edit of another entity's component
@@ -1915,8 +1906,7 @@ export class Code {
             }
             if (args.length !== 1 || !by || !ts.isArrowFunction(by) || by.parameters.length !== 2
                 || !by.parameters.every(p => ts.isIdentifier(p.name))) {
-                throw this.refuse("PTS0002", node!, "sort says how two elements go, as a number under 0 where the first " +
-                    "goes first: items.sort((a, b) => a - b) (string[] also takes sort() with no arguments for ordinal order)");
+                throw this.refuse("PTS0002", node!, "Use a numeric comparison like items.sort((a, b) => a - b). Strings also support sort().");
             }
             const body = ts.isBlock(by.body) && by.body.statements.length === 1 && ts.isReturnStatement(by.body.statements[0]!)
                 ? by.body.statements[0].expression : ts.isBlock(by.body) ? undefined : by.body;
@@ -1970,8 +1960,7 @@ export class Code {
             }
             const local = ts.isIdentifier(skipOuter(place)) ? this.find((skipOuter(place) as ts.Identifier).text) : undefined;
             if (local?.given) {
-                throw this.refuse("PTS0002", place, `${place.getText()} was handed in, and TypeScript would change the ` +
-                    `caller's map where the match changes a copy: change the field itself, or copy it first (const mine = new Map(${place.getText()}))`);
+                throw this.refuse("PTS0002", place, `Map parameters are copied. Edit the field directly or copy ${place.getText()} first.`);
             }
             const [keyExpr] = this.args(node, 1);
             const key = this.coerce(this.expression(keyExpr!, type.key), type.key, keyExpr!);
@@ -1982,8 +1971,7 @@ export class Code {
         case "entries": case "keys": case "values":
             throw this.refuse("PTS0002", node, `iterate a Map's ${name}() with for ... of (for (const [k, v] of map))`);
         }
-        throw this.refuse("PTS0002", node.expression, `a Map's ${name} isn't built in simulated code: it has size, ` +
-            "get, set, has, delete, clear, and for ... of");
+        throw this.refuse("PTS0002", node.expression, `Map.${name} is unavailable. Use size, get, set, has, delete, clear or for...of.`);
     }
 
     /** A Set's methods read in expression position: `has(k)`, and `delete(k)` on a plain set. */
@@ -2002,8 +1990,7 @@ export class Code {
             }
             const local = ts.isIdentifier(skipOuter(place)) ? this.find((skipOuter(place) as ts.Identifier).text) : undefined;
             if (local?.given) {
-                throw this.refuse("PTS0002", place, `${place.getText()} was handed in, and TypeScript would change the ` +
-                    `caller's set where the match changes a copy: change the field itself, or copy it first (const mine = new Set(${place.getText()}))`);
+                throw this.refuse("PTS0002", place, `Set parameters are copied. Edit the field directly or copy ${place.getText()} first.`);
             }
             const [keyExpr] = this.args(node, 1);
             const key = this.coerce(this.expression(keyExpr!, type.of), type.of, keyExpr!);
@@ -2014,8 +2001,7 @@ export class Code {
         case "keys": case "values":
             throw this.refuse("PTS0002", node, `iterate a Set with for ... of (for (const k of set))`);
         }
-        throw this.refuse("PTS0002", node.expression, `a Set's ${name} isn't built in simulated code: it has size, ` +
-            "add, has, delete, clear, and for ... of");
+        throw this.refuse("PTS0002", node.expression, `Set.${name} is unavailable. Use size, add, has, delete, clear or for...of.`);
     }
 
     /** A statement that changes a Map in place: `set(k, v)`, `delete(k)`, `clear()`. */
@@ -2025,8 +2011,7 @@ export class Code {
         if (target.kind === "plain") {
             const local = ts.isIdentifier(skipOuter(place)) ? this.find((skipOuter(place) as ts.Identifier).text) : undefined;
             if (local?.given) {
-                throw this.refuse("PTS0002", place, `${place.getText()} was handed in, and TypeScript would change the ` +
-                    `caller's map where the match changes a copy: change the field itself, or copy it first (const mine = new Map(${place.getText()}))`);
+                throw this.refuse("PTS0002", place, `Map parameters are copied. Edit the field directly or copy ${place.getText()} first.`);
             }
         }
         const n = ++this.temps;
@@ -2064,8 +2049,7 @@ export class Code {
         if (target.kind === "plain") {
             const local = ts.isIdentifier(skipOuter(place)) ? this.find((skipOuter(place) as ts.Identifier).text) : undefined;
             if (local?.given) {
-                throw this.refuse("PTS0002", place, `${place.getText()} was handed in, and TypeScript would change the ` +
-                    `caller's set where the match changes a copy: change the field itself, or copy it first (const mine = new Set(${place.getText()}))`);
+                throw this.refuse("PTS0002", place, `Set parameters are copied. Edit the field directly or copy ${place.getText()} first.`);
             }
         }
         const n = ++this.temps;
@@ -2165,10 +2149,7 @@ export class Code {
             const inner = skipOuter(declared.initializer);
             return ts.isBinaryExpression(inner) ? { ...inlined, code: `(${inlined.code})` } : inlined;
         }
-        throw this.refuse("PTS0003", node, `${node.text} is the page's, outside the match: simulated code reaches its ` +
-            "own variables and fields, the match's entities and @purrnet/simulation. Put what only this machine reads " +
-            "or shows in View(() => ...), an @on(T) @local method, or a @view method; a constant literal " +
-            "(const SPEED = 5, local or imported) is fine");
+        throw this.refuse("PTS0003", node, `${node.text} belongs to the page. Access it in View(() => ...) or @view. Only literal constants can be shared.`);
     }
 
     private isConstant(node: ts.Expression): boolean {
@@ -2243,8 +2224,7 @@ export class Code {
             if (name === "unscaledDeltaTime") {
                 if (!this.classes.timeScaled) {
                     throw this.refuse("PTS0002", node,
-                        "Match.unscaledDeltaTime only differs from Match.deltaTime in a match that sets Match.timeScale: " +
-                        "write Match.deltaTime (the same every tick, on every machine)");
+                        "Use Match.deltaTime. Unscaled time requires setting Match.timeScale.");
                 }
                 this.needs.time = true;
                 return { code: "purrTime.dt", type: FLOAT };
@@ -2252,8 +2232,7 @@ export class Code {
             if (name === "unscaledTime") {
                 if (!this.classes.timeScaled) {
                     throw this.refuse("PTS0002", node,
-                        "Match.unscaledTime only differs from Match.time in a match that sets Match.timeScale: " +
-                        "write Match.time (the same every tick, on every machine)");
+                        "Use Match.time. Unscaled time requires setting Match.timeScale.");
                 }
                 this.needs.time = true;
                 return { code: "purrTime.t", type: FLOAT };
@@ -2640,10 +2619,7 @@ export class Code {
                     return { code: `${value.row.name}.purr${rowClass.name}.${field.purr}`, type: field.type };
                 }
                 if (this.tree.isUnder(rowClass, owner)) {
-                    throw this.refuse("PTS0002", node, `${name} is ${owner.name}'s, a class above ${rowClass.name}, and a ` +
-                        `loop over ${rowClass.name}.findAll() reads ${rowClass.name}'s own fields: loop over ` +
-                        `${owner.name}.findAll(), which goes through every ${rowClass.name} too (instanceof ` +
-                        `${rowClass.name} says which)`);
+                    throw this.refuse("PTS0002", node, `${name} belongs to ${owner.name}. Loop over ${owner.name}.findAll() and filter with instanceof ${rowClass.name}.`);
                 }
             }
             this.needs.world = Math.max(this.needs.world, 1) as Access;
@@ -2930,9 +2906,7 @@ export class Code {
         const declared = symbol?.declarations?.[0]?.getSourceFile().fileName ?? "";
         const where = /[\\/]node_modules[\\/]typescript|[\\/]lib\.[\w.]*d\.ts$/.test(declared) ? "the browser's or JavaScript's"
             : /[\\/]three[\\/]/.test(declared) ? "Three.js's" : "the page's";
-        throw this.refuse("PTS0003", node, `${callee.getText()} is ${where}, outside the match: simulated code calls ` +
-            "its class's methods, Math's, Vec2's, Vec3's and Quat's, spawn, findAll and destroy. Put what only this " +
-            "machine shows in View(() => ...), an @on(T) @local method, or a @view method");
+        throw this.refuse("PTS0003", node, `${callee.getText()} is ${where}. Move local calls to View(() => ...) or @view.`);
     }
 
     /** `target.giveOwnership(player)` -> `target.Add(Owner { player = p })`; `target.removeOwnership()` -> `target.Remove(Owner)`. */
@@ -3960,12 +3934,8 @@ export class Code {
         }
         if (method.isAbstract) {
             throw this.refuse("PTS0002", node, this.runsFor.isAbstract
-                ? `${method.name} is abstract in ${method.owner.name}, and nothing this code runs for gives it a body: ` +
-                  `${this.method.name} is one body for every class under ${this.runsFor.name}, so it can't pick each ` +
-                  `one's ${method.name}. Call ${method.name} from a @simulate or @on(...) method, which runs for each ` +
-                  "class under it with its own body"
-                : `${method.name} is abstract in ${method.owner.name}, and ${this.runsFor.name}, which this code runs ` +
-                  `for, doesn't override it: give ${method.name} a body in ${this.runsFor.name}`);
+                ? `${this.method.name} cannot resolve abstract ${method.name}. Call it from @simulate or @on(...) in each subclass.`
+                : `Implement ${method.owner.name}.${method.name} in ${this.runsFor.name}.`);
         }
         const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i]!.type));
         const needs = this.helperNeeds.get(variant.key) ?? new Needs();
@@ -4715,9 +4685,7 @@ export class Code {
             || left.type.k === "set" || right.type.k === "set") {
             const kind = left.type.k === "list" || right.type.k === "list" ? "lists"
                 : left.type.k === "map" || right.type.k === "map" ? "Maps" : "Sets";
-            throw this.refuse("PTS0002", node, `${text} on ${kind} isn't built in simulated code` +
-                (text.startsWith("=") || text.startsWith("!") ? `: TypeScript asks if they're the same object, which the ` +
-                    "match doesn't keep (each is a value); compare their sizes and entries" : ""));
+            throw this.refuse("PTS0002", node, `Cannot use ${text} on ${kind}. Compare their sizes and entries.`);
         }
         const leftValue = left.whole !== undefined && right.type.k === "int" ? this.expression(node.left, INT) : left;
         const rightValue = right.whole !== undefined && leftValue.type.k === "int" ? this.expression(node.right, INT) : right;

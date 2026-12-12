@@ -413,7 +413,7 @@ export default function purr(options = {}) {
                 `component: __purrGame[${JSON.stringify(c.name)}], ` +
                 `statics: ${Object.keys(c.staticFields).length ? `__purrGame[${JSON.stringify(`${c.name}Statics`)}]` : "null"}, ` +
                 `fields: ${JSON.stringify(c.fields)}, staticFields: ${JSON.stringify(c.staticFields)}, ` +
-                `commands: { ${commands.join(", ")} }, views: ${JSON.stringify(c.views)}, ` +
+                `commands: { ${commands.join(", ")} }, views: ${JSON.stringify(c.views)}, staticViews: ${JSON.stringify(c.staticViews)}, ` +
                 `heard: ${JSON.stringify(c.heard)}, shown: ${JSON.stringify(shown)} });`);
         }
         s.append(lines.join("\n") + "\n");

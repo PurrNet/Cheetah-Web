@@ -2,6 +2,7 @@
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
 
 import {
+    bodyView,
     boundClasses,
     boundEntities,
     boundEvents,
@@ -230,6 +231,7 @@ export class Simulation implements SimulatedHost {
     /** Those that hear it once the server confirmed its tick (@verified). */
     private verifiedHearers = new Map<number, Hearer[]>();
     private hearersOf = -1;
+    private readonly staticViews: (() => void)[] = [];
     /** The bound classes of this game, with their component's type. */
     private classes: { readonly type: Function; readonly info: SimulatedInfo; readonly component: number }[] = [];
     private values!: Values;
@@ -617,6 +619,7 @@ export class Simulation implements SimulatedHost {
             this.takeSent();
         }
         this.hear();
+        for (const show of this.staticViews) show();
         for (const listener of this.listeners) listener(this.packet);
     }
 
@@ -698,6 +701,7 @@ export class Simulation implements SimulatedHost {
         this.hearers = new Map();
         this.verifiedHearers = new Map();
         this.classes = [];
+        this.staticViews.length = 0;
         const ours = (game: Game) => this.isOurGame(game);
         this.bundled.clear();
         for (const { info } of boundEntities) {
@@ -731,6 +735,42 @@ export class Simulation implements SimulatedHost {
         };
         for (const { type, info, component } of this.classes) {
             const methods = type as unknown as Record<string, (...args: unknown[]) => void>;
+            // Resolve once per layout. Static handlers need no instance of the declaring class.
+            const bindRows = (method: string, names: readonly string[]) => {
+                const slots = names.map(name => {
+                    const index = this.typeOf.get(name) ?? -1;
+                    if (index >= 0) this.markWanted(index);
+                    const script = this.classes.find(c => c.component === index);
+                    const dim = name === "Box3D.Body" ? "3d" : name === "Box2D.Body" ? "2d" : undefined;
+                    if (dim) {
+                        const filter = this.typeOf.get(name.replace(".Body", ".CollisionFilter"));
+                        if (filter !== undefined) this.markWanted(filter);
+                    }
+                    return { index, script, name, dim } as const;
+                });
+                const rows: PacketEntity[] = [];
+                const args: unknown[] = [];
+                const call = (entity: PacketEntity, values: readonly unknown[]) => {
+                    for (const slot of slots) {
+                        if (entity.alive ? this.packet.valueOf(slot.index, entity) < 0
+                            : !slot.script || !this.classOf(entity, slot.script.type)) return;
+                    }
+                    args.length = 0;
+                    for (const value of values) args.push(value);
+                    for (const slot of slots) args.push(slot.script ? this.objectOf(slot.script.type, entity)
+                        : slot.dim ? bodyView(this, entity, slot.name, slot.dim) : this.cached(entity, slot.index));
+                    methods[method]!.apply(type, args);
+                };
+                return (values: readonly unknown[], target?: PacketEntity) => {
+                    if (target) call(target, values);
+                    else for (const row of this.packet.entitiesWith(slots[0]!.index, rows)) call(row, values);
+                };
+            };
+            for (const view of info.staticViews ?? []) {
+                const show = bindRows(view.method, view.components);
+                const empty: never[] = [];
+                this.staticViews.push(() => show(empty));
+            }
             for (const heard of info.heard) {
                 const bound = boundEvents.get(heard.event);
                 const argsFor = (values: Record<string, unknown>): unknown[] => {
@@ -744,6 +784,18 @@ export class Simulation implements SimulatedHost {
                             .map(([field, purr]) => [field, this.pageValue(values[purr])])))
                         : Object.freeze(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, this.pageValue(v)])))];
                 };
+                if (heard.components) {
+                    const dispatch = bindRows(heard.method, heard.components);
+                    add(heard.event, heard.verified, (event, values) => {
+                        const args = heard.eventParam || heard.changedParams !== undefined ? argsFor(values) : [];
+                        if (event.target.every(word => word === 0)) dispatch(args);
+                        else {
+                            const target = this.packet.heardEntity(...event.target);
+                            if (target) dispatch(args, target);
+                        }
+                    });
+                    continue;
+                }
                 const declared = (type.prototype as Record<string, unknown>)[heard.method];
                 add(heard.event, heard.verified, heard.isStatic
                     ? (_event, values) => methods[heard.method]!.apply(type, argsFor(values))

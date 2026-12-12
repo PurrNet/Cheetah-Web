@@ -48,9 +48,10 @@ export interface Binding {
     readonly staticFields: Readonly<Record<string, string>>;
     readonly commands: readonly { readonly name: string; readonly purr: string; readonly values: Readonly<Record<string, string>> }[];
     readonly views: readonly string[];
+    readonly staticViews: readonly { readonly method: string; readonly components: readonly string[] }[];
     /** Its `@on(...) @local` / `@onChanged(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
     readonly heard: readonly { readonly event: string; readonly method: string; readonly isStatic: boolean;
-                               readonly verified: boolean; readonly changedParams?: 0 | 1 | 2 }[];
+                               readonly components?: readonly string[]; readonly eventParam?: boolean; readonly verified: boolean; readonly changedParams?: 0 | 1 | 2 }[];
     /** Its `View(() => ...)`s: each the simulated method it's written in, its lambda, and what the lambda reads. */
     readonly shown: readonly {
         readonly event: string;
@@ -520,8 +521,10 @@ class Writer {
         out.line(0, `/// What the page hears for ${cls.name}.${method.name}`, method.node.name);
         out.line(0, "[Embed]", method.node.name);
         out.line(0, `local event(${method.verified ? "verified " : ""}${method.event} heard) ` +
-            `PurrHeard_${cls.name}_${method.name}(${method.isStatic ? ""
-            : `with ${cls.name}`}) { }`, method.node.name);
+            `PurrHeard_${cls.name}_${method.name}(${method.isStatic
+                ? method.event === "PlayerJoined" || method.event === "PlayerLeft" || method.changedField?.isStatic ? ""
+                : method.params.filter(p => p.component).map(p => `with ${p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type)}`).join(", ")
+                : `with ${cls.name}`}) { }`, method.node.name);
     }
 
     /** A class's component (or input) and its statics' singleton. */
@@ -608,8 +611,7 @@ class Writer {
             return null;
         };
         const refuse = (why: string) => {
-            this.problems.push(problemAt("PTS0002", node, `a field of the match starts as a constant (${why}); a value ` +
-                "worked out when it's made is set in an @on(Events.EarlySpawned) method, or by spawn"));
+            this.problems.push(problemAt("PTS0002", node, `Expected a constant (${why}). Set computed values in @on(Events.EarlySpawned) or spawn.`));
             return null;
         };
         switch (type.k) {
@@ -647,7 +649,7 @@ class Writer {
             const text = textOf(written);
             if (text === null) return refuse("a string written there");
             if (text === "") return null;
-            return purrText(text) ?? refuse("text of characters the match writes: no control character but a line end or a tab");
+            return purrText(text) ?? refuse("text without control characters except tabs or line breaks");
         }
         case "list": {
             if (!ts.isArrayLiteralExpression(node)) return refuse("a list written there, [] or [1, 2]");
@@ -986,6 +988,7 @@ class Writer {
         }
         if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
         if (needs.capsule) params.push(`${needs.capsule === 2 ? "mut " : ""}Capsule purrCapsule`);
+        const rowStart = params.length;
         // Sibling / ECS component parameters (`body: Physics3D.Body`, `crate: CrateState`, etc.)
         for (const p of method.params) {
             if (!p.component) continue;
@@ -995,6 +998,7 @@ class Writer {
             else if (access === 1) params.push(`${compType} ${name(p.name)}`);
             else params.push(`with ${compType}`);
         }
+        const rowEnd = params.length;
         if (needs.time) params.push("Time purrTime");
         if (needs.viewTime) params.push("ViewTime purrViewTime");
         if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
@@ -1036,6 +1040,58 @@ class Writer {
         }
         const order = [...after.length ? [`After(${after.join(", ")})`] : [],
                        ...before.length ? [`Before(${before.join(", ")})`] : []];
+        if (method.isStatic && rowEnd > rowStart && (method.event === "PlayerJoined" ||
+            method.event === "PlayerLeft" || method.changedField?.isStatic)) {
+            // A match-wide event has no target. Call the body once per row so a return exits just that call.
+            if (method.isAsync) {
+                this.problems.push(problemAt("PTS0004", method.node.name,
+                    "A match event cannot await between entities. Send each entity its own event."));
+                return;
+            }
+            const rows: string[] = [], edits: string[] = [], args: string[] = [], taken: string[] = [];
+            const values = method.params.filter(p => !p.component);
+            const eventName = method.changedField ? "purrChange" : values.length ? name(values[0]!.name) : "";
+            for (const [i, p] of values.entries()) {
+                taken.push(`${purrType(p.type)} ${name(p.name)}`);
+                args.push(method.changedField ? i === 0 && values.length === 2 ? "purrChange.old" : "purrChange.value" : eventName);
+            }
+            for (const p of method.params) {
+                if (!p.component) continue;
+                const type = p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type);
+                const access = needs.paramAccess.get(p.name) ?? 0;
+                const id = name(p.name);
+                rows.push(access === 1 ? `${type} ${id}` : `with ${type}`);
+                if (!access) continue;
+                taken.push(`${access === 2 ? "mut " : ""}${type} ${id}`);
+                if (access === 2) edits.push(`purrWorld.Edit<${type}>(purrRow.entity, ${id})`);
+                args.push(access === 1 ? `purrRow.${id}` : id);
+            }
+            params.splice(rowStart, rowEnd - rowStart);
+            for (const param of params) {
+                taken.push(param);
+                args.push(param.slice(param.lastIndexOf(" ") + 1));
+            }
+            if (edits.length) {
+                if (!needs.world) params.push("mut World purrWorld");
+                else if (needs.world === 1) params[params.indexOf("World purrWorld")] = "mut World purrWorld";
+            }
+            const helper = `${purr}_Each`;
+            out.line(0, `void ${helper}(${taken.join(", ")})`, method.node.name);
+            out.line(0, "{", null);
+            out.append(body);
+            out.line(0, "}", null);
+            out.blank();
+            if (order.length) out.line(0, `[${order.join(", ")}]`, method.node.name);
+            params.unshift(`query (${rows.join(", ")}) purrMatches`);
+            out.line(0, `event(${method.event}${eventName ? " " + eventName : ""}) ${purr}(${params.join(", ")})`, method.node.name);
+            out.line(0, "{", null);
+            out.line(1, "foreach (var purrRow in purrMatches)", null);
+            edits.forEach((edit, i) => { out.line(2 + i, edit, null); out.line(2 + i, "{", null); });
+            out.line(2 + edits.length, `${helper}(${args.join(", ")});`, null);
+            for (let i = edits.length - 1; i >= 0; i--) out.line(2 + i, "}", null);
+            out.line(0, "}", null);
+            return;
+        }
         if (order.length) out.line(0, `[${order.join(", ")}]`, method.node.name);
         if (method.kind === "simulate") {
             out.line(0, `system ${purr}(${params.join(", ")})`, method.node.name);
@@ -1066,10 +1122,7 @@ class Writer {
         for (const cls of this.tree.subtree(method.owner)) {
             for (const [called, body] of this.tree.reach(method, cls)) {
                 if (own.get(called) === body) continue;
-                this.problems.push(problemAt("PTS0004", method.node.name, `${method.name} is a command, one for every ` +
-                    `class under ${method.owner.name}, and it calls ${called}, which ${body.owner.name} overrides: send ` +
-                    `an event in the command (this.send(Upgrade, { ... })) and hear it in an @on(Upgrade) method ` +
-                    `${body.owner.name} overrides`));
+                this.problems.push(problemAt("PTS0004", method.node.name, `Command ${method.name} calls ${called}, which ${body.owner.name} overrides. Send an event and override its @on method.`));
                 return true;
             }
         }
@@ -1164,27 +1217,30 @@ class Writer {
     /** A view, or a method that hears an event here, is the page's: it reads the match, and doesn't set it. */
     private checkView(method: SimMethod): void {
         const cls = method.owner;
-        const what = method.kind === "view" ? "a @view" : "an @on(...) @local method";
         const visit = (node: ts.Node): void => {
-            if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
-                && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isPropertyAccessExpression(node.left)
-                && node.left.expression.kind === ts.SyntaxKind.ThisKeyword) {
-                const field = node.left.name.text;
-                if (this.tree.field(field, cls) || field === "position" || field === "rotation") {
-                    this.problems.push(problemAt("PTS0009", node, `${method.name} is ${what}, this machine's, and ` +
-                        `${field} is the match's: a view shows it (on its model) and simulated code changes it. A value ` +
-                        `of this machine's own is a @local field`));
+            const write = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+                && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? node.left
+                : (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+                    && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+                    ? node.operand : undefined;
+            const expr = write ?? (ts.isCallExpression(node) ? node.expression : undefined);
+            if (expr && ts.isPropertyAccessExpression(expr)) {
+                let access = expr;
+                while (ts.isPropertyAccessExpression(access.expression)) access = access.expression;
+                const base = access.expression;
+                const param = method.params.find(p => p.component && ts.isIdentifier(base) && p.name === base.text);
+                const owner = base.kind === ts.SyntaxKind.ThisKeyword ? cls : param?.type.k === "entity" ? param.type.of : null;
+                const field = access.name.text;
+                if (write && (owner ? this.tree.field(field, owner) || ["position", "rotation", "localPosition", "localRotation", "localScale"].includes(field) : param)) {
+                    this.problems.push(problemAt("PTS0009", node,
+                        `${field} is read-only here. Change it in @simulate or store a @local value.`));
                 }
-            }
-            if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-                && node.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
-                const calledName = (node.expression as ts.PropertyAccessExpression).name.text;
-                const called = this.tree.method(calledName, cls);
-                if ((called && called.kind !== "view" && called.kind !== "local" && called.kind !== "command")
-                    || calledName === "giveOwnership" || calledName === "removeOwnership" || calledName === "snap") {
-                    this.problems.push(problemAt("PTS0007", node, `${method.name} is ${what}, this machine's, and ` +
-                        `${calledName} is the match's code, which the page doesn't have: compute what the view needs ` +
-                        "in the view, or keep it in a field the view reads"));
+                if (!write && owner) {
+                    const called = this.tree.method(field, owner);
+                    if ((called && !["view", "local", "command"].includes(called.kind))
+                        || ["giveOwnership", "removeOwnership", "snap"].includes(field)) {
+                        this.problems.push(problemAt("PTS0007", node, `Call ${field} in @simulate. Read its result in ${method.name}.`));
+                    }
                 }
             }
             node.forEachChild(visit);
@@ -1198,6 +1254,8 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
     const file = cls.file;
     const blank: { start: number; end: number }[] = [];
     const whole = (node: ts.Node) => blank.push({ start: node.getStart(file), end: node.end });
+    const components = (m: SimMethod) => m.params.filter(p => p.component).map(({ type }) =>
+        type.k === "entity" && type.of ? type.of.name : type.k === "physicsComp" ? `Box${type.dim}D.${type.purr}` : purrType(type));
     const withViews = new Set(shown.map(s => s.in.node));
     for (const member of cls.node.members) {
         const decorators = ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : [];
@@ -1224,9 +1282,13 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
             values: Object.fromEntries(m.params.filter(p => !p.component).map(p => [p.name, purrLocal(p.name, all)])),
         })),
         // Its own views and those above it: an object of the class runs each, an override in its place
-        views: [...new Set([cls, ...ancestors(cls)].flatMap(c => c.methods.filter(m => m.kind === "view").map(m => m.name)))],
+        views: [...new Set([cls, ...ancestors(cls)].flatMap(c => c.methods.filter(m => m.kind === "view" && !m.isStatic).map(m => m.name)))],
+        staticViews: cls.methods.filter(m => m.kind === "view" && m.isStatic).map(m => ({
+            method: m.name, components: components(m),
+        })),
         heard: cls.methods.filter(m => m.kind === "local").map(m => ({
             event: m.event!, method: m.name, isStatic: m.isStatic, verified: m.verified,
+            ...(m.params.some(p => p.component) ? { components: components(m), eventParam: m.params.some(p => p.type.k === "event") } : {}),
             ...(m.changedField ? { changedParams: m.changedField.paramCount } : {}),
         })),
         shown: shown.map(s => ({
@@ -1251,7 +1313,7 @@ function entityBindingOf(ent: SimEntity): Binding {
         .filter((s): s is Extract<typeof s, { kind: "simulated" }> => s.kind === "simulated")
         .map(s => ({
             simulated: s.cls.name,
-            names: [...new Set([s.cls, ...ancestors(s.cls)].flatMap(c => c.methods.filter(m => m.kind === "view").map(m => m.name)))],
+            names: [...new Set([s.cls, ...ancestors(s.cls)].flatMap(c => c.methods.filter(m => m.kind === "view" && !m.isStatic).map(m => m.name)))],
         }))
         .filter(v => v.names.length > 0);
     return {
@@ -1262,7 +1324,7 @@ function entityBindingOf(ent: SimEntity): Binding {
         fields: {},
         staticFields: {},
         commands: [],
-        views: [],
+        views: [], staticViews: [],
         heard: [],
         shown: [],
         slots,

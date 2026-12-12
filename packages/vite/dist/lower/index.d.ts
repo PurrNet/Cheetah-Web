@@ -35,11 +35,17 @@ export interface Binding {
         readonly values: Readonly<Record<string, string>>;
     }[];
     readonly views: readonly string[];
+    readonly staticViews: readonly {
+        readonly method: string;
+        readonly components: readonly string[];
+    }[];
     /** Its `@on(...) @local` / `@onChanged(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
     readonly heard: readonly {
         readonly event: string;
         readonly method: string;
         readonly isStatic: boolean;
+        readonly components?: readonly string[];
+        readonly eventParam?: boolean;
         readonly verified: boolean;
         readonly changedParams?: 0 | 1 | 2;
     }[];

@@ -122,6 +122,15 @@ In the match's code, a line that reaches the page's objects (a Three.js model, a
 }                      // an @on(Damage) @local method or a @view
 ```
 
+## Static views
+
+A static view runs once per matching entity each frame. All its component parameters come from the same
+entity. If one is missing, the view skips that entity. The class containing the method adds no filter.
+Keep simulation changes in ticks, commands or simulated events.
+
+`@view static show(knight: Knight, body: Physics3D.Body)` reads every matching entity, even without
+a model. Use an instance `@view` to receive the Three.js model.
+
 ## What a View is handed
 
 What the lambda reads of the match is handed to it: numbers, bools, enums, vectors, rotations and colors, and an

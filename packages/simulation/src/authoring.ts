@@ -177,12 +177,15 @@ export abstract class Input {
     abstract sample(devices: Devices): void;
 }
 
-/** A method that runs in each tick of the match, on every machine, for each entity of its class (or once, if static). */
+/** A method that runs in each tick of the match, on every machine, for each matching entity, or once for a static method without components. */
 export function simulate(_method: Function, _context: ClassMethodDecoratorContext): void {}
 
-/** A method that runs when the match hears `event`: for each entity of its class, or once if the method is static. */
+/** A method that runs when the match hears `event`: static methods can select entities by component. */
 export function on<E>(_event: abstract new (...args: never[]) => E):
-    (method: (this: never, event: E, ...components: never[]) => void, context: ClassMethodDecoratorContext) => void {
+    <First extends E | Simulated | PhysicsComponent>(
+        method: (this: never, first: First, ...components: never[]) => void,
+        context: ClassMethodDecoratorContext,
+    ) => void {
     return () => {};
 }
 
@@ -205,7 +208,7 @@ export function command(_method: Function, _context: ClassMethodDecoratorContext
 /** With `@command`: only the player who owns the entity may send this command. */
 export function withOwnership(_method: Function, _context: ClassMethodDecoratorContext): void {}
 
-/** This machine's code, each frame, for each entity of its class the page shows: handed its model. */
+/** Instance views receive the model. Static views receive matching components once per entity each frame. */
 export function view(_method: Function, _context: ClassMethodDecoratorContext): void {}
 
 /**
@@ -325,6 +328,7 @@ export interface SimulatedInfo {
     readonly staticFields: Readonly<Record<string, string>>;
     readonly commands: Readonly<Record<string, { readonly command: Command; readonly values: Readonly<Record<string, string>> }>>;
     readonly views: readonly string[];
+    readonly staticViews?: readonly { readonly method: string; readonly components: readonly string[] }[];
     /** Its `@on(...) @local` methods: the event's name in the game, and whether the method is static. */
     readonly heard: readonly HeardInfo[];
     /** Its `View(() => ...)`s: each one's event in the game, and the method the build made of it. */
@@ -333,6 +337,8 @@ export interface SimulatedInfo {
 
 /** @internal One method of the page's that hears an event of the game's. */
 export interface HeardInfo {
+    readonly components?: readonly string[];
+    readonly eventParam?: boolean;
     readonly event: string;
     readonly method: string;
     readonly isStatic: boolean;
@@ -661,7 +667,7 @@ export function entityInfo(value: unknown, asking: string): DefinedEntityInfo | 
 }
 
 /** @internal Live page view of a physics Body component, normalizing `BodyType` and reading `CollisionFilter` if present. */
-function bodyView(host: SimulatedHost, entity: object, componentName: string, dim: "3d" | "2d"): Record<string, unknown> {
+export function bodyView(host: SimulatedHost, entity: object, componentName: string, dim: "3d" | "2d"): Record<string, unknown> {
     const raw = host.valuesByName(entity, componentName);
     const out: Record<string, unknown> = raw ? { ...raw } : {};
     if (typeof out.type === "string") out.type = out.type.toLowerCase();

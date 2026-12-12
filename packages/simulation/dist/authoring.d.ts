@@ -244,10 +244,10 @@ export declare abstract class Input {
     /** Reads this tick's devices into the fields. Runs on the player's own machine. */
     abstract sample(devices: Devices): void;
 }
-/** A method that runs in each tick of the match, on every machine, for each entity of its class (or once, if static). */
+/** A method that runs in each tick of the match, on every machine, for each matching entity, or once for a static method without components. */
 export declare function simulate(_method: Function, _context: ClassMethodDecoratorContext): void;
-/** A method that runs when the match hears `event`: for each entity of its class, or once if the method is static. */
-export declare function on<E>(_event: abstract new (...args: never[]) => E): (method: (this: never, event: E, ...components: never[]) => void, context: ClassMethodDecoratorContext) => void;
+/** A method that runs when the match hears `event`: static methods can select entities by component. */
+export declare function on<E>(_event: abstract new (...args: never[]) => E): <First extends E | Simulated | PhysicsComponent>(method: (this: never, first: First, ...components: never[]) => void, context: ClassMethodDecoratorContext) => void;
 /**
  * A method that runs when `field` on this simulated class changes value.
  * Takes `()`, `(newValue)`, or `(oldValue, newValue)`.
@@ -261,7 +261,7 @@ export declare function onChanged(_field: string): (method: Function, context: C
 export declare function command(_method: Function, _context: ClassMethodDecoratorContext): void;
 /** With `@command`: only the player who owns the entity may send this command. */
 export declare function withOwnership(_method: Function, _context: ClassMethodDecoratorContext): void;
-/** This machine's code, each frame, for each entity of its class the page shows: handed its model. */
+/** Instance views receive the model. Static views receive matching components once per entity each frame. */
 export declare function view(_method: Function, _context: ClassMethodDecoratorContext): void;
 /**
  * This machine's alone. On a field: never in the match, sent, rolled back or hashed; a view may write it. On a method
@@ -358,6 +358,10 @@ export interface SimulatedInfo {
         readonly values: Readonly<Record<string, string>>;
     }>>;
     readonly views: readonly string[];
+    readonly staticViews?: readonly {
+        readonly method: string;
+        readonly components: readonly string[];
+    }[];
     /** Its `@on(...) @local` methods: the event's name in the game, and whether the method is static. */
     readonly heard: readonly HeardInfo[];
     /** Its `View(() => ...)`s: each one's event in the game, and the method the build made of it. */
@@ -365,6 +369,8 @@ export interface SimulatedInfo {
 }
 /** @internal One method of the page's that hears an event of the game's. */
 export interface HeardInfo {
+    readonly components?: readonly string[];
+    readonly eventParam?: boolean;
     readonly event: string;
     readonly method: string;
     readonly isStatic: boolean;
@@ -565,6 +571,8 @@ export declare const boundEntities: {
 export declare function bindEntity(def: DefinedEntity, info: DefinedEntityInfo): void;
 /** @internal The defined entity's info, or a refusal if it wasn't bound by `@purrnet/vite`. */
 export declare function entityInfo(value: unknown, asking: string): DefinedEntityInfo | null;
+/** @internal Live page view of a physics Body component, normalizing `BodyType` and reading `CollisionFilter` if present. */
+export declare function bodyView(host: SimulatedHost, entity: object, componentName: string, dim: "3d" | "2d"): Record<string, unknown>;
 /** @internal The live object of a `defineEntity` bundle that stands for `entity` on `host`'s page. */
 export declare function definedEntityObject<D extends EntityDefinition>(info: DefinedEntityInfo, entity: object, host: SimulatedHost): EntityInstance<D>;
 /** @internal The classes bound so far, which the page's simulation hears events for. */

@@ -69,9 +69,9 @@ export var Events;
  */
 export class Input {
 }
-/** A method that runs in each tick of the match, on every machine, for each entity of its class (or once, if static). */
+/** A method that runs in each tick of the match, on every machine, for each matching entity, or once for a static method without components. */
 export function simulate(_method, _context) { }
-/** A method that runs when the match hears `event`: for each entity of its class, or once if the method is static. */
+/** A method that runs when the match hears `event`: static methods can select entities by component. */
 export function on(_event) {
     return () => { };
 }
@@ -90,7 +90,7 @@ export function onChanged(_field) {
 export function command(_method, _context) { }
 /** With `@command`: only the player who owns the entity may send this command. */
 export function withOwnership(_method, _context) { }
-/** This machine's code, each frame, for each entity of its class the page shows: handed its model. */
+/** Instance views receive the model. Static views receive matching components once per entity each frame. */
 export function view(_method, _context) { }
 /**
  * This machine's alone. On a field: never in the match, sent, rolled back or hashed; a view may write it. On a method
@@ -316,7 +316,7 @@ export function entityInfo(value, asking) {
     return info;
 }
 /** @internal Live page view of a physics Body component, normalizing `BodyType` and reading `CollisionFilter` if present. */
-function bodyView(host, entity, componentName, dim) {
+export function bodyView(host, entity, componentName, dim) {
     const raw = host.valuesByName(entity, componentName);
     const out = raw ? { ...raw } : {};
     if (typeof out.type === "string")

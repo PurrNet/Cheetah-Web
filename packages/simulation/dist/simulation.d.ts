@@ -182,6 +182,7 @@ export declare class Simulation implements SimulatedHost {
     /** Those that hear it once the server confirmed its tick (@verified). */
     private verifiedHearers;
     private hearersOf;
+    private readonly staticViews;
     /** The bound classes of this game, with their component's type. */
     private classes;
     private values;

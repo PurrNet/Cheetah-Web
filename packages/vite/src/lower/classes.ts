@@ -500,10 +500,7 @@ export class Classes {
                     const stage = this.stageOf(arg);
                     if (stage) {
                         if (method.kind !== "simulate") {
-                            this.problems.push(problemAt("PTS0004", arg, `${written}(Stages.${stage}) orders a @simulate ` +
-                                `method against the others, and ${method.name} is an @on(...) method: order it against ` +
-                                `another class's @on(${method.eventOf ? method.event : `Events.${method.event}`}) method ` +
-                                `(${written}(Other.prototype.method))`));
+                            this.problems.push(problemAt("PTS0004", arg, `Order ${method.name} against another handler for the same event, e.g. ${written}(Other.prototype.method).`));
                             continue;
                         }
                         if (stage === "Physics") {
@@ -525,9 +522,7 @@ export class Classes {
                         if (target.kind !== "simulated" || method.kind !== "simulate") {
                             this.problems.push(problemAt("PTS0004", arg, target.kind !== "simulated"
                                 ? `${target.name} isn't a simulated class: ${written} names one, a method, or Stages.Tick`
-                                : `${written}(${target.name}) orders a @simulate method against a class's, and ` +
-                                  `${method.name} is an @on(...) method: name the method of ${target.name} it goes ` +
-                                  `${mark.name} (${written}(${target.name}.prototype.other))`));
+                                : `Order ${method.name} against a handler, e.g. ${written}(${target.name}.prototype.other).`));
                             continue;
                         }
                         if (target === method.owner) {
@@ -570,9 +565,7 @@ export class Classes {
                         }
                         continue;
                     }
-                    this.problems.push(problemAt("PTS0004", arg, `${written} names a method of a simulated class ` +
-                        `(${written}(Wolf.prototype.move), or Wolf.move for a static one), a simulated class ` +
-                        `(${written}(Sheep)) or Stages.Tick, and ${arg.getText()} is none of them`));
+                    this.problems.push(problemAt("PTS0004", arg, `${written} cannot target ${arg.getText()}. Use a simulated method, class or stage.`));
                 }
             }
         }
@@ -706,9 +699,7 @@ export class Classes {
         if (!root) return undefined;
         if (root !== "Simulated") {
             const what = root === "Input" ? "an input" : "an event";
-            this.problems.push(problemAt("PTS0008", heritage, `${node.name?.text ?? "This class"} extends ${written}, ` +
-                `${what}, and ${what} under another isn't built: extend ${root} and write its fields in it ` +
-                `(the classes under classes are simulated ones: class Harvester extends Unit)`));
+            this.problems.push(problemAt("PTS0008", heritage, `${written} is ${what}. Extend ${root} directly and declare its fields here.`));
             return undefined;
         }
         const aliased = symbol && symbol.flags & ts.SymbolFlags.Alias ? this.checker.getAliasedSymbol(symbol) : symbol;
@@ -734,9 +725,7 @@ export class Classes {
             if (ts.isPropertyDeclaration(member)) continue;
             if (ts.isMethodDeclaration(member)) this.method(cls, member);
             else if (ts.isConstructorDeclaration(member)) {
-                this.problems.push(problemAt("PTS0008", member, `${cls.name} has a constructor, and a simulated class ` +
-                    "has none: the match makes its objects. Its fields start where their initializers say, and " +
-                    `${cls.name}.spawn({ ... }) sets them`));
+                this.problems.push(problemAt("PTS0008", member, `Remove the constructor. Initialize fields directly or use ${cls.name}.spawn({ ... }).`));
             } else if (ts.isGetAccessor(member) || ts.isSetAccessor(member)) {
                 this.problems.push(problemAt("PTS0002", member, `a getter or setter of a simulated class isn't built ` +
                     "yet: write a method"));
@@ -1080,9 +1069,7 @@ export class Classes {
         if (!element) return null;
         if (element.k === "list" || element.k === "map" || element.k === "set" || element.k === "event" || element.k === "input" || element.k === "devices"
             || element.k === "void" || element.k === "physicsComp") {
-            this.problems.push(problemAt("PTS0001", node, `a list of ${element.k === "list" ? "lists" : spoken(element)} ` +
-                `isn't one the match holds: a list holds numbers, booleans, strings, Vec2s, Vec3s, Quats, players or ` +
-                `references to entities${element.k === "list" ? " (keep the inner lists in a field of each entity)" : ""}`));
+            this.problems.push(problemAt("PTS0001", node, element.k === "list" ? "Nested lists are unsupported. Store one list per entity." : `Lists cannot hold ${spoken(element)}. Store values or entity references.`));
             return null;
         }
         void at;
@@ -1174,8 +1161,7 @@ export class Classes {
         const ownedCommand = marks.length === 2 && marks.some(m => m.name === "command") && withOwnership;
         if (verifiedMark && !heardHere) {
             const heard = marks.find(m => m.name === "on")?.args[0]?.getText() ?? "Hit";
-            this.problems.push(problemAt("PTS0004", verifiedMark.node, `@verified marks a method of this machine's that ` +
-                `hears an event once the server confirmed its tick: @on(${heard}) @local @verified ${name}(...) or @onChanged("field") @local @verified ${name}(...)`));
+            this.problems.push(problemAt("PTS0004", verifiedMark.node, `Use @verified with @local and @on(${heard}) or @onChanged("field").`));
             return;
         }
         if (ownershipMark && !ownedCommand) {
@@ -1184,8 +1170,7 @@ export class Classes {
             return;
         }
         if (marks.length > 1 && !heardHere && !ownedCommand) {
-            this.problems.push(problemAt("PTS0004", marks[1]!.node, `${name} has two marks: a method is one of ` +
-                "@simulate, @on(...), @onChanged(...), @command (with optional @withOwnership) and @view, or @on(...)/@onChanged(...) @local (and @verified)"));
+            this.problems.push(problemAt("PTS0004", marks[1]!.node, `${name} has two roles. Keep either @${marks[0]!.name} or @${marks[1]!.name}.`));
             return;
         }
         const mark = heardHere ? eventMark
@@ -1213,7 +1198,8 @@ export class Classes {
                 if (isStatic) {
                     foundField = cls.statics.find(f => f.name === fieldName);
                     fieldOwner = foundField ? cls : undefined;
-                } else {
+                }
+                if (!foundField) {
                     for (let at: SimClass | null = cls; at; at = at.base) {
                         const hit = at.fields.find(f => f.name === fieldName);
                         if (hit) { foundField = hit; fieldOwner = at; break; }
@@ -1240,8 +1226,9 @@ export class Classes {
                         `@onChanged("${fieldName}") can't watch ${spoken(foundField.type)}: Changed watches numbers, booleans, Vec2, Vec3, Int3, Quat, PlayerID, enums, and entity references`));
                     return;
                 }
-                event = `Changed<${isStatic ? `${fieldOwner.staticsName}.${foundField.purr}` : `${fieldOwner.name}.${foundField.purr}`}>`;
-                changedField = { owner: fieldOwner, field: foundField, isStatic, paramCount: 0 };
+                const staticField = fieldOwner.statics.includes(foundField);
+                event = `Changed<${staticField ? `${fieldOwner.staticsName}.${foundField.purr}` : `${fieldOwner.name}.${foundField.purr}`}>`;
+                changedField = { owner: fieldOwner, field: foundField, isStatic: staticField, paramCount: 0 };
                 break;
             }
             case "on": {
@@ -1279,19 +1266,8 @@ export class Classes {
                         `@on(Events.${event}) @local ${name}()`));
                     return;
                 }
-                if (isStatic && !eventPhysics && SHOWN.includes(event!)) {
-                    this.problems.push(problemAt("PTS0004", node.name, `Events.${event} is heard by the entity this ` +
-                        `machine ${event === "Shown" ? "starts" : "stops"} showing: ${name} is a method of the object, not static`));
-                    return;
-                }
                 if (kind === "local" && !eventOf && !eventPhysics && !HEARD.includes(event!)) {
-                    this.problems.push(problemAt("PTS0004", mark.node, `Events.${event} is the match's alone: this ` +
-                        `machine hears ${HEARD.map(e => `Events.${e}`).join(", ")} and the game's own events`));
-                    return;
-                }
-                if (kind === "local" && isStatic && (event === "Spawned" || event === "Destroyed" || eventPhysics)) {
-                    this.problems.push(problemAt("PTS0004", node.name, `${eventPhysics ? `Physics${eventPhysics}D` : "Events"}.${event} is heard by the entity it ` +
-                        `happens to: ${name} is a method of the object, not static`));
+                    this.problems.push(problemAt("PTS0004", mark.node, `Events.${event} runs only in the match. Remove @local.`));
                     return;
                 }
                 if (kind === "local" && !isStatic && (event === "PlayerJoined" || event === "PlayerLeft")) {
@@ -1337,9 +1313,7 @@ export class Classes {
                 return;
             }
             if (replaced.kind === "command") {
-                this.problems.push(problemAt("PTS0004", node.name, `${theirs} is a command, which is one for every ` +
-                    `class under ${replaced.owner.name}, and ${cls.name} overrides it: send an event in the command ` +
-                    `(this.send(Upgrade, { ... })) and hear it in an @on(Upgrade) method each class overrides`));
+                this.problems.push(problemAt("PTS0004", node.name, `${cls.name} cannot override command ${theirs}. Send an event and override its @on method.`));
                 return;
             }
             const same = kind === replaced.kind && event === replaced.event && eventPhysics === replaced.eventPhysics
@@ -1381,12 +1355,7 @@ export class Classes {
                 (kind === "helper" ? `; ${name} runs where it's called` : "")));
             return;
         }
-        if (kind === "view" && isStatic) {
-            this.problems.push(problemAt("PTS0004", node.name, `a @view runs for each entity the page shows: ${name} ` +
-                "isn't static"));
-            return;
-        }
-        if (kind === "view") {
+        if (kind === "view" && !isStatic) {
             // A view is the page's code: what it's given is the binding's (a model), never lowered
             cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, withOwnership: false, isAsync,
                                params: [], sender: null,
@@ -1394,7 +1363,7 @@ export class Classes {
                                isAbstract: false });
             return;
         }
-        if (kind === "local") {
+        if (kind === "local" && !isStatic) {
             if (changedField) {
                 if (node.parameters.length > 2) {
                     this.problems.push(problemAt("PTS0004", node.parameters[2]!,
@@ -1439,6 +1408,8 @@ export class Classes {
                                isAbstract: false });
             return;
         }
+        const page = kind === "view" || kind === "local";
+        const beforeParams = this.problems.length;
         const params: SimParam[] = [];
         let sender: SimParam | null = null;
         const seenComps = new Set<string>();
@@ -1459,6 +1430,10 @@ export class Classes {
                 && ownName(this.checker, this.checker.getSymbolAtLocation(p.type.typeName)) === "Sender";
             const type = this.typeOfNode(p.type, p.name);
             if (!type) return;
+            if (page && changedField && params.some(x => x.component) && sameType(type, changedField.field.type)) {
+                this.problems.push(problemAt("PTS0004", p, "Put the changed values before the component parameters."));
+                return;
+            }
             if (isSender) {
                 if (kind !== "command") {
                     this.problems.push(problemAt("PTS0004", p, `${p.name.text}: Sender is who sent a command: mark ` +
@@ -1473,7 +1448,7 @@ export class Classes {
                 sender = { name: p.name.text, node: p, type };
                 return;
             }
-            if (type.k === "animator" && (kind === "simulate" || kind === "on" || kind === "command")) {
+            if (type.k === "animator" && (page || kind === "simulate" || kind === "on" || kind === "command")) {
                 if (kind !== "command" && (p.questionToken || p.initializer)) {
                     this.problems.push(problemAt("PTS0002", p, "an optional parameter isn't built (but a command's last, sender?: Sender)"));
                     return;
@@ -1487,7 +1462,7 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type, component: "animator" });
                 return;
             }
-            if (type.k === "physicsComp" && (kind === "simulate" || kind === "on" || kind === "command")) {
+            if (type.k === "physicsComp" && (page || kind === "simulate" || kind === "on" || kind === "command")) {
                 if (type.name === "TilemapCollider") {
                     this.problems.push(problemAt("PTS0004", p,
                         "TilemapCollider compiles into merged Box colliders at spawn time and cannot be taken as a system parameter"));
@@ -1516,9 +1491,9 @@ export class Classes {
                 return;
             }
             if (type.k === "event") {
-                if (kind !== "on" || i !== 0 || type.name !== event || type.physics !== eventPhysics) {
+                if ((kind !== "on" && kind !== "local") || i !== 0 || type.name !== event || type.physics !== eventPhysics) {
                     const written = type.of ? type.name : type.physics ? `Physics${type.physics}D.${type.name}` : `Events.${type.name}`;
-                    this.problems.push(problemAt("PTS0004", p, `${written} is what an @on(${written}) method is handed, first`));
+                    this.problems.push(problemAt("PTS0004", p, `Use ${written} as the first parameter of @on(${written}).`));
                     return;
                 }
                 params.push({ name: p.name.text, node: p, type });
@@ -1526,8 +1501,7 @@ export class Classes {
             }
             if (type.k === "input") {
                 if (kind !== "simulate") {
-                    this.problems.push(problemAt("PTS0004", p, `${spoken(type)} is a player's input, which a ` +
-                        `@simulate method of an entity takes: the input of the player who owns it`));
+                    this.problems.push(problemAt("PTS0004", p, `Only @simulate can read owner input (${spoken(type)}).`));
                     return;
                 }
                 params.push({ name: p.name.text, node: p, type });
@@ -1541,7 +1515,7 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type });
                 return;
             }
-            if (type.k === "entity" && type.of && (kind === "simulate" || kind === "on")) {
+            if (type.k === "entity" && type.of && (page || kind === "simulate" || kind === "on")) {
                 if (!isStatic && type.of === cls) {
                     this.problems.push(problemAt("PTS0004", p,
                         `${name} is already a method on ${cls.name}: access its fields via \`this\` instead of a parameter`));
@@ -1555,7 +1529,7 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type, component: "simulated" });
                 return;
             }
-            if (kind === "on" && changedField) {
+            if ((kind === "on" || kind === "local") && changedField) {
                 const valueParamsCount = params.filter(x => !x.component).length;
                 if (valueParamsCount >= 2) {
                     this.problems.push(problemAt("PTS0004", p,
@@ -1570,11 +1544,16 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type });
                 return;
             }
+            if (page) {
+                this.problems.push(problemAt("PTS0004", p,
+                    `Use a simulated component for ${p.name.text} in static ${name}.`));
+                return;
+            }
             if (kind === "simulate" || kind === "on" || kind === "sample") {
                 const evtLabel = eventOf ? event : eventPhysics ? `Physics${eventPhysics}D.${event}` : `Events.${event}`;
                 this.problems.push(problemAt("PTS0004", p, kind === "simulate"
-                    ? `a @simulate method takes component parameters (body: Physics3D.Body, state: CrateState), a player's input (controls: Controls), or nothing`
-                    : kind === "on" ? `an @on method takes its event (e: ${evtLabel}) and optional component parameters`
+                    ? `@simulate cannot take ${p.name.text}: ${spoken(type)}. Use a component or player input, or remove the parameter.`
+                    : kind === "on" ? `@on cannot take ${p.name.text}: ${spoken(type)}. Use e: ${evtLabel} first or pass a component.`
                     : "sample takes the devices (devices: Devices)"));
                 return;
             }
@@ -1590,24 +1569,27 @@ export class Classes {
             }
             params.push({ name: p.name.text, node: p, type });
         });
+        if (this.problems.length !== beforeParams) return;
         const hasCompParams = params.some(p => p.component !== undefined);
         if (kind === "simulate" && isStatic && params.some(p => p.type.k === "input") && !hasCompParams) {
             this.problems.push(problemAt("PTS0004", node.name,
-                `a static @simulate method taking an Input also needs at least one component parameter (e.g. body: Physics3D.Body) to match entities`));
+                `Add a component like body: Physics3D.Body to select the entity whose input to read.`));
             return;
         }
-        if (kind === "on" && isStatic && !hasCompParams
-            && (eventPhysics !== undefined || ["EarlySpawned", "Spawned", "Destroyed"].includes(event!))) {
-            const evtLabel = eventPhysics ? `Physics${eventPhysics}D.${event}` : `Events.${event}`;
-            this.problems.push(problemAt("PTS0004", node.name, `${evtLabel} is heard by the entity it ` +
-                `happens to: ${name} is a method of the object, or a static ECS handler with component parameters (e: ${evtLabel}, state: MyState)`));
+        if (isStatic && !hasCompParams && (kind === "view" || changedField?.isStatic === false || eventPhysics !== undefined ||
+            ["EarlySpawned", "Spawned", "Destroyed", ...SHOWN].includes(event!))) {
+            this.problems.push(problemAt("PTS0004", node.name,
+                `Static ${name} needs a component to select entities. Add a parameter like state: ${cls.name}.`));
+            return;
+        }
+        if (kind === "on" && event === "Started" && hasCompParams) {
+            this.problems.push(problemAt("PTS0004", node.name, "Started runs before entities exist. Use @on(Events.Spawned) for components."));
             return;
         }
         if (kind === "command" && !sender && !withOwnership) {
             this.problems.push(problemAt("PTS0004", node.name, isStatic
                 ? `${name} is a static @command, which takes sender: Sender (or sender?: Sender) so it knows who sent it`
-                : `${name} is a @command with neither a sender parameter nor @withOwnership: add sender: Sender ` +
-                  `(or sender?: Sender), or mark it @command @withOwnership if only its owner may send it`));
+                : `Add sender?: Sender to ${name} or use @withOwnership for owner-only commands.`));
             return;
         }
         let returns: PType = VOID;
