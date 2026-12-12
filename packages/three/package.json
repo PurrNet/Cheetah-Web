@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/three",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "description": "A PurrNet Framework game shown with Three.js: a model for each entity, placed where the match has it, every frame.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -17,7 +17,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@purrnet/simulation": "0.12.1"
+    "@purrnet/simulation": "0.13.0"
   },
   "peerDependencies": {
     "three": ">=0.170.0"
