@@ -309,6 +309,10 @@ export declare namespace Physics3D {
         readonly constraintDampingRatio?: f32;
         readonly enabled?: boolean;
         readonly collideConnected?: boolean;
+        /** Force threshold (N) above which the joint breaks and fires `@on(Physics3D.JointBroke)` (0 = unbreakable). */
+        readonly breakForce?: f32;
+        /** Torque threshold (N·m) above which the joint breaks and fires `@on(Physics3D.JointBroke)` (0 = unbreakable). */
+        readonly breakTorque?: f32;
     }
     interface DistanceJointOptions extends JointOptions {
         readonly length?: f32;

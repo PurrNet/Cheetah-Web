@@ -21,7 +21,15 @@ export declare class Simulation extends Core {
     private body2dType;
     private body2dPosOffset;
     private body2dAngleOffset;
+    private animatedType;
+    private animatedLocalType;
+    private animPoseOffset;
+    private animPoseElem;
+    private animBonesOffset;
+    private animBonesElem;
+    private readonly textDecoder;
     private readonly with;
+    private readonly previous;
     private frames;
     /** @internal Made by load(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: ThreeLoadOptions);
@@ -44,8 +52,13 @@ export declare class Simulation extends Core {
     modelOf(entity: Entity): Object3D | undefined;
     close(): void;
     private show;
+    private collectModels;
+    private attachParents;
+    private placeModels;
     /** Its Transform, Box3D.Body or Box2D.Body this frame, blended between ticks, zero allocations. */
     private place;
+    /** Applies deterministic `Animator.Animated` bone poses (`view Shown`) onto matching Three.js bones/nodes. */
+    private applyBones;
 }
 export { PurrError, Session } from "@purrnet/simulation";
 export type { Component, Entity, Game, LoadOptions, Status } from "@purrnet/simulation";

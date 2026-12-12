@@ -189,7 +189,7 @@ export interface Keyboard {
     readonly numpadPeriod: Button;
 }
 export interface Mouse {
-    /** Where it is on the game's element, in pixels from its top left. */
+    /** Where it is on the game's element, in pixels from its bottom left (`y` increases upward). */
     readonly position: import("./math.js").Vec2;
     readonly delta: import("./math.js").Vec2;
     readonly scroll: import("./math.js").Vec2;
@@ -249,6 +249,12 @@ export declare function simulate(_method: Function, _context: ClassMethodDecorat
 /** A method that runs when the match hears `event`: for each entity of its class, or once if the method is static. */
 export declare function on<E>(_event: abstract new (...args: never[]) => E): (method: (this: never, event: E, ...components: never[]) => void, context: ClassMethodDecoratorContext) => void;
 /**
+ * A method that runs when `field` on this simulated class changes value.
+ * Takes `()`, `(newValue)`, or `(oldValue, newValue)`.
+ * Add `@local` (and optionally `@verified`) to run on this machine instead of in the match.
+ */
+export declare function onChanged(_field: string): (method: Function, context: ClassMethodDecoratorContext) => void;
+/**
  * A player's action, which the page calls on an entity (`runner.goTo(at)`): sent to the server and run in the match's
  * tick on every machine. Takes `sender: Sender` (or `sender?: Sender`) or is marked `@withOwnership`.
  */
@@ -262,6 +268,10 @@ export declare function view(_method: Function, _context: ClassMethodDecoratorCo
  * marked `@on(...)`: it runs on this machine as it hears the event (`@on(Hit) @local flash(hit: Hit)`), to show it.
  */
 export declare function local(_member: undefined | Function, _context: ClassFieldDecoratorContext | ClassMethodDecoratorContext): void;
+/** Ease prediction corrections on a number, Vec2 or Vec3 in views. Simulation reads stay exact. */
+export declare function position(_member: undefined, _context: ClassFieldDecoratorContext): void;
+/** Ease corrections and interpolate along the shortest arc on a Quat or an angle in radians. */
+export declare function rotation(_member: undefined, _context: ClassFieldDecoratorContext): void;
 /**
  * With `@on(...) @local`: the method hears the event once the server confirmed the tick it happened in, never a
  * prediction a rollback takes back (`@on(Died) @local @verified showDeath(d: Died)`).
@@ -356,6 +366,8 @@ export interface HeardInfo {
     readonly isStatic: boolean;
     /** Heard once the server confirmed the tick (the verified record), not as predicted. */
     readonly verified: boolean;
+    /** Present for `@onChanged(field) @local`: number of callback arguments (`0`, `1` for `(newValue)`, or `2` for `(oldValue, newValue)`). */
+    readonly changedParams?: 0 | 1 | 2;
 }
 /** @internal What the build binds to an event class: its name in the game, and its fields'. */
 export interface EventInfo {
@@ -366,9 +378,11 @@ export interface EventInfo {
 /** @internal What an object of a simulated class reads the match through: the running Simulation. */
 export interface SimulatedHost {
     readonly game: Game;
+    matchesGame(game: Game): boolean;
     valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
+    singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     placeOf(entity: object): {
         position: Vec3;
         rotation: Quat;
@@ -396,10 +410,13 @@ export interface EntityHandle extends Entity {
     readonly rotation: Quat;
     readonly owner: PlayerID;
     readonly isOwner: boolean;
+    /** Whether the entity is still alive. In simulated code, requires a typed `Simulated` or `defineEntity` reference; on the page, works on any `EntityHandle`. */
     readonly alive: boolean;
     send<E extends MatchEvent>(event: abstract new () => E, values?: EventValues<E>): void;
     giveOwnership(player: PlayerID): void;
     removeOwnership(): void;
+    /** Cuts view interpolation and correction smoothing for this entity on this tick (teleports, respawns). Simulated code's. */
+    snap(): void;
     destroy(): void;
 }
 /** Anything that identifies an entity in simulated code (for joints, query `ignore`, and `inside(sensor)`). */
@@ -491,6 +508,8 @@ export declare abstract class Simulated {
     giveOwnership(_player: PlayerID): void;
     /** Removes ownership of this entity, at the end of the tick. Simulated code's. */
     removeOwnership(): void;
+    /** Cuts view interpolation and correction smoothing for this entity on this tick (teleports, respawns). Simulated code's. */
+    snap(): void;
     /** Destroys it, at the end of the tick. Simulated code's. */
     destroy(): void;
     /** Makes one in the match, at the end of the tick, with these fields and place. Simulated code's. */
@@ -548,5 +567,15 @@ export declare function hostStopped(host: SimulatedHost): void;
  * in the game's module, so the page reads its fields from the match and its commands are sent.
  */
 export declare function bindSimulated(type: abstract new () => Simulated, info: SimulatedInfo): void;
+/**
+ * @internal After a live hot reload changes a component or static singleton's layout, define getters on existing
+ * bound classes for any fields added in the reloaded schema so page code can read them without a full page reload.
+ */
+export declare function refreshSimulatedBindings(host: SimulatedHost, schemaTypes: readonly {
+    readonly name: string;
+    readonly fields: readonly {
+        readonly name: string;
+    }[];
+}[]): void;
 export {};
 //# sourceMappingURL=authoring.d.ts.map

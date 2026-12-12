@@ -73,7 +73,7 @@ writeFileSync(join(folder, "package.json"), JSON.stringify({
 }, null, 2) + "\n");
 
 const shownFolder = relative(process.cwd(), folder) || ".";
-console.log(`A PurrNet Framework game is in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install\n  npm run dev\n\n` +
+console.log(`A PurrNet Framework game is in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install${packages === null ? "" : " --install-links"}\n  npm run dev\n\n` +
     "The game is src/runner.ts (and the classes beside it that extend Simulated), and the page that shows it src/main.ts.");
 
 function fail(message) {

@@ -12,12 +12,12 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import MagicString from "magic-string";
-import { Frontend } from "./lower/index.js";
+import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
 import { findPurr } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
-const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind"];
+const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind", "hostMigration"];
 // The dev server's page hears its game's program fail (@purrnet/simulation's `purr:failure` event, PWB0005) and says
 // so to the server, which puts it in the terminal and the overlay, as a build's error is; and receives `purr:reload`
 // custom HMR events to live-migrate the running simulation via in-memory checkpoints without a full browser refresh.
@@ -95,6 +95,7 @@ export default function purr(options = {}) {
     let texts = new Map();
     /** The Purr purr web last built without an error: the same Purr isn't built again. */
     let builtPurr = null;
+    let assetSources = new Set();
     let started = false;
     let reloadRevision = 0;
     async function build() {
@@ -145,6 +146,11 @@ export default function purr(options = {}) {
             mkdirSync(generated, { recursive: true });
             writeFileSync(purrFile, lowered.purr);
         }
+        assetSources = new Set(lowered.assetSources.map(pathKey));
+        if (assetSources.size)
+            server?.watcher.add([...lowered.assetSources]);
+        if (writeAssets(generated, lowered))
+            builtPurr = null;
         if (packagesText) {
             if (!existsSync(packagesFile) || readFileSync(packagesFile, "utf8") !== packagesText) {
                 mkdirSync(generated, { recursive: true });
@@ -237,6 +243,7 @@ export default function purr(options = {}) {
             ...(options.tickRate !== undefined ? { tickRate: options.tickRate } : {}),
             ...(options.maxPlayers !== undefined ? { maxPlayers: options.maxPlayers } : {}),
             ...(options.maxRewind !== undefined ? { maxRewind: options.maxRewind } : {}),
+            ...(options.hostMigration !== undefined ? { hostMigration: options.hostMigration } : {}),
         };
     }
     /** A message of purr's at a line of the Purr the TypeScript became: said at the TypeScript's line. */
@@ -419,10 +426,10 @@ export default function purr(options = {}) {
                 return [];
             if (inside(ctx.file, resolve(config.root, "node_modules")))
                 return;
-            if (!/\.(m|c)?tsx?$/.test(ctx.file))
-                return;
             const key = pathKey(ctx.file);
-            const isSimulated = bindings.has(key) || /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(await ctx.read());
+            if (!assetSources.has(key) && !/\.(m|c)?tsx?$/.test(ctx.file))
+                return;
+            const isSimulated = assetSources.has(key) || bindings.has(key) || /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(await ctx.read());
             if (!isSimulated)
                 return;
             if (timer) {
@@ -436,11 +443,19 @@ export default function purr(options = {}) {
         },
         configureServer(dev) {
             server = dev;
+            // Threaded WebAssembly (SharedArrayBuffer) requires cross-origin isolation on the dev server.
+            dev.middlewares.use((_req, res, next) => {
+                if (!res.getHeader("Cross-Origin-Opener-Policy"))
+                    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+                if (!res.getHeader("Cross-Origin-Embedder-Policy"))
+                    res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+                next();
+            });
             const changed = (file) => {
                 // The project's TypeScript and its tsconfig, not the module purr writes nor what's installed
                 if (inside(file, out) || inside(file, resolve(config.root, "node_modules")))
                     return;
-                if (/\.(m|c)?tsx?$/.test(file) || /[\\/]tsconfig[^\\/]*\.json$/.test(file))
+                if (assetSources.has(pathKey(file)) || /\.(m|c)?tsx?$/.test(file) || /[\\/]tsconfig[^\\/]*\.json$/.test(file))
                     schedule();
             };
             dev.watcher.on("change", changed);
@@ -461,6 +476,15 @@ export default function purr(options = {}) {
                 logger.error(prefixed(text + at), { timestamp: true });
                 showError(origin ? { kind: "error", text: text + at, file: origin.file, line: origin.line, column: origin.column }
                     : { kind: "error", text, ...(file && line ? { file, line } : {}) });
+            });
+        },
+        configurePreviewServer(preview) {
+            preview.middlewares.use((_req, res, next) => {
+                if (!res.getHeader("Cross-Origin-Opener-Policy"))
+                    res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+                if (!res.getHeader("Cross-Origin-Embedder-Policy"))
+                    res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+                next();
             });
         },
         transformIndexHtml() {
@@ -499,6 +523,9 @@ function check(options) {
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
         throw new Error(prefixed(`purr({ maxRewind }) is a finite number >= 0 (seconds), and was ${JSON.stringify(options.maxRewind)}`));
+    }
+    if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
+        throw new Error(prefixed(`purr({ hostMigration }) is a boolean, and was ${JSON.stringify(options.hostMigration)}`));
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(prefixed(`purr({ title }) is the game's name, a string, and was ${JSON.stringify(options.title)}`));

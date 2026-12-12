@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Frontend } from "./lower/index.js";
+import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
 import { findPurr } from "./toolchain.js";
 const MODES = ["debug", "release", "distribution"];
@@ -30,6 +30,7 @@ export async function buildDedicatedServer(options) {
         ...(options.tickRate !== undefined ? { tickRate: options.tickRate } : {}),
         ...(options.maxPlayers !== undefined ? { maxPlayers: options.maxPlayers } : {}),
         ...(options.maxRewind !== undefined ? { maxRewind: options.maxRewind } : {}),
+        ...(options.hostMigration !== undefined ? { hostMigration: options.hostMigration } : {}),
     });
     if (lowered.problems.length) {
         const lines = lowered.problems.map(p => `${shown(p.file, root)}:${p.line}:${p.column}: error ${p.code}: ${p.message}`);
@@ -41,6 +42,7 @@ export async function buildDedicatedServer(options) {
             "in the files tsconfig.json includes");
     }
     mkdirSync(sourceDir, { recursive: true });
+    writeAssets(sourceDir, lowered);
     if (!existsSync(purrFile) || readFileSync(purrFile, "utf8") !== lowered.purr) {
         writeFileSync(purrFile, lowered.purr);
     }
@@ -166,6 +168,9 @@ function validateBuildOptions(options) {
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
         throw new Error(`purr: maxRewind must be a finite number >= 0 (seconds), got ${JSON.stringify(options.maxRewind)}`);
+    }
+    if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
+        throw new Error(`purr: hostMigration must be a boolean, got ${JSON.stringify(options.hostMigration)}`);
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(`purr: title must be a non-empty string, got ${JSON.stringify(options.title)}`);

@@ -1,6 +1,7 @@
 import type { EntityTarget, PlayerID } from "./authoring.js";
 import type { f32, i32 } from "./math.js";
 import { Vec3 } from "./math.js";
+import type { Audience, VisibilityGroup } from "./visibility.js";
 /** Three integer coordinates (e.g. a chunk index or chunk viewer radius). */
 export declare class Int3 {
     static readonly zero: Int3;
@@ -13,6 +14,8 @@ export declare class Int3 {
 export declare class Chunk {
     readonly at: Int3;
     readonly dimension: i32;
+    readonly group: VisibilityGroup;
+    readonly audience: Audience;
     readonly seen: i32;
     readonly unloading: boolean;
     readonly center: Vec3;

@@ -64,7 +64,6 @@ export class FramePacket {
     /** Every live entity by its identity. */
     byKey = new Map();
     /** The last frame's identities in row order (5 words a row), so a row that's the same entity needs no lookup. */
-    lastIds = new Uint32Array(0);
     ids = new Uint32Array(0);
     /** The entities the last parse found gone. */
     gone = [];
@@ -83,6 +82,7 @@ export class FramePacket {
         if (!at || size < HEADER) {
             this.view = null;
             this.header = null;
+            this.entities.length = 0;
             this.retire();
             return null; // No packet yet (before the first frame): nothing to show
         }
@@ -189,10 +189,13 @@ export class FramePacket {
         }
     }
     readEntities(view, count) {
-        if (this.ids.length < count * 5)
-            this.ids = new Uint32Array(Math.max(count * 5, this.ids.length * 2));
+        if (this.ids.length < count * 5) {
+            const larger = new Uint32Array(Math.max(count * 5, this.ids.length * 2));
+            larger.set(this.ids);
+            this.ids = larger;
+        }
         const ids = this.ids;
-        const last = this.lastIds;
+        const priorCount = this.entities.length;
         const entities = this.entities;
         entities.length = count;
         const frame = this.frame;
@@ -203,17 +206,14 @@ export class FramePacket {
             const flags = view.getUint32(at + 16, true);
             const local = (flags & LOCAL) !== 0 ? 1 : 0;
             const w = row * 5;
+            // Only this row needs its old identity. A moved entity still resolves through byKey.
+            let entity = row < priorCount && ids[w] === b0 && ids[w + 1] === b1 && ids[w + 2] === l0
+                && ids[w + 3] === l1 && ids[w + 4] === local ? entities[row] : undefined;
             ids[w] = b0;
             ids[w + 1] = b1;
             ids[w + 2] = l0;
             ids[w + 3] = l1;
             ids[w + 4] = local;
-            let entity;
-            // The same entity in the same row as last frame, the common case: no lookup
-            if (w + 4 < last.length && last[w] === b0 && last[w + 1] === b1 && last[w + 2] === l0 && last[w + 3] === l1
-                && last[w + 4] === local) {
-                entity = this.previous[row];
-            }
             if (!entity) {
                 const key = keyOf(local === 1, b0, b1, l0, l1);
                 entity = this.byKey.get(key);
@@ -242,20 +242,17 @@ export class FramePacket {
             const parent = view.getUint32(HEADER + row * ROW + 24, true);
             entities[row].parent = parent !== NONE && parent < count ? entities[parent] : null;
         }
-        this.lastIds = ids.slice(0, count * 5);
-        this.previous = entities.slice();
         this.retire();
     }
-    previous = [];
     /** Those no longer in the packet: gone, said in `gone` until the next parse. */
     retire() {
         const frame = this.frame;
         const gone = this.gone;
-        for (const [key, entity] of this.byKey) {
+        for (const entity of this.byKey.values()) {
             if (entity.seen !== frame) {
                 entity.alive = false;
                 gone.push(entity);
-                this.byKey.delete(key);
+                this.byKey.delete(entity.key);
             }
         }
     }
@@ -315,16 +312,19 @@ export class FramePacket {
     }
     /** The entities that have `type` this frame, in the packet's order. */
     entitiesWith(type, into) {
-        into.length = 0;
+        let count = 0;
         const section = this.sections.get(type);
-        if (!section || !this.view)
+        if (!section || !this.view) {
+            into.length = 0;
             return into;
+        }
         for (let i = 0; i < section.count; i++) {
             const row = this.view.getUint32(section.rows + i * 4, true);
             const entity = this.entities[row];
             if (entity)
-                into.push(entity);
+                into[count++] = entity;
         }
+        into.length = count;
         return into;
     }
 }

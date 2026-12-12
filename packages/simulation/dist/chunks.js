@@ -20,6 +20,8 @@ export class Int3 {
 export class Chunk {
     at = Int3.zero;
     dimension = 0;
+    group;
+    audience;
     seen = 0;
     unloading = false;
     center = Vec3.zero;

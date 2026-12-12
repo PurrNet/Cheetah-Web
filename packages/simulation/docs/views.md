@@ -46,6 +46,71 @@ export class Knight extends Simulated {
 - **A `@local` field** is this machine's: never sent, rolled back or checked. Only this machine's code reads and
   writes it.
 
+## Smooth corrections on a model you place yourself
+
+The simulation already smooths prediction errors on the position and rotation of simulated transforms and physics
+bodies. If the engine places the model for you, there's nothing to add. Scale gets ordinary interpolation between ticks.
+
+For a model you place yourself, mark the **match fields** that hold its position and rotation. Suppose your
+simulation tracks the tip of a crane. Here's how to place a visual child called Hook at that tip every frame.
+
+```ts
+import { position, Quat, rotation, Simulated, Vec3, view } from "@purrnet/simulation";
+import type { Object3D } from "three";
+
+export class Crane extends Simulated {
+    @position tip = Vec3.zero;
+    @rotation turn = Quat.identity;
+
+    @view show(model: Object3D) {
+        const hook = model.getObjectByName("Hook")!;
+        const p = this.tip, q = this.turn;
+        hook.position.set(p.x, p.y, p.z);
+        hook.quaternion.set(q.x, q.y, q.z, q.w);
+    }
+}
+```
+
+Use a floating-point number or vector for position, and a quaternion or an angle in radians for rotation.
+Rotations take the shorter arc. A field's name alone has no effect.
+
+When a prediction is wrong, the match corrects immediately. The next frame keeps the hook where you saw it
+and eases out the difference. Every 75 ms the remaining error halves. New motion still shows up as usual.
+Read the marked fields directly each frame. Adding another smoothing step would make the hook lag.
+Unmarked floating-point fields still blend between ticks but can jump on a correction.
+
+If you use sharding or a prediction range, a marked 2D or 3D position can also determine where the entity is.
+The first eligible position takes priority over the transform. Mark the entity's world position first if you
+also track a local offset like the crane tip.
+
+For a teleport, call `this.snap()` (or `entity.snap()`) in the match to clear the error and show the new pose immediately.
+
+## Reacting when a field changes
+
+To run code automatically whenever a simulated field changes — either in the match or on this machine when it hears the change — bind a field-change handler directly instead of polling the previous value yourself.
+
+```ts
+import { local, onChanged, Simulated, verified, type f32, type i32 } from "@purrnet/simulation";
+import { hitSound } from "./ui.js";
+
+export class Forge extends Simulated {
+    heat: f32 = 0;
+    transitions: i32 = 0;
+
+    @onChanged("heat")
+    onHeatChanged(oldHeat: f32, newHeat: f32) {
+        if (newHeat > oldHeat) this.transitions += 1;
+    }
+
+    @onChanged("heat") @local @verified
+    onHeatVerified(oldHeat: f32, newHeat: f32) {
+        if (newHeat >= 100 && oldHeat < 100) hitSound.play();
+    }
+}
+```
+
+A field-change handler accepts `()`, `(newValue)`, or `(oldValue, newValue)` matching the watched field's type (numbers, booleans, enums, vectors, rotations, colors, entities, or plain structs).
+
 ## A line left in the match
 
 In the match's code, a line that reaches the page's objects (a Three.js model, a sound, the DOM) is refused at its line.

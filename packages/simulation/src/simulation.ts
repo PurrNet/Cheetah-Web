@@ -10,6 +10,7 @@ import {
     eventObject,
     hostStarted,
     hostStopped,
+    refreshSimulatedBindings,
     simulatedInfo,
     simulatedObject,
     type DefinedEntity,
@@ -37,21 +38,29 @@ export interface TimeTravelOptions {
 
 /** Snapshot of time-travel and replay state (`sim.travel`). */
 export interface TravelInfo {
+    /** Current session mode: `"off"`, `"none"`, `"live"`, `"paused"`, or `"replay"`. */
     readonly state: "off" | "none" | "live" | "paused" | "replay";
+    /** First tick recorded in the current session or replay. */
     readonly first: number;
+    /** Oldest tick index whose full snapshot is still kept in the time-travel ring buffer (not a snapshot count). */
     readonly kept: number;
+    /** Latest simulated tick index. */
     readonly last: number;
+    /** Tick index currently displayed by the view layer. */
     readonly shown: number;
     readonly tickRate: number;
     readonly paused: boolean;
     readonly replaying: boolean;
     readonly playing: boolean;
+    /** Number of ticks checked against recorded hashes during replay/desync checks. */
     readonly checked: number;
+    /** Number of ticks whose world hash diverged (`0` = deterministic). */
     readonly differs: number;
     readonly unreadable: number;
     readonly otherBuild: number;
     readonly background: boolean;
     readonly followed: number;
+    /** Hex world hash at `shown` (available when paused, replaying, or after a check). */
     readonly hash: string;
     readonly expected: string;
     readonly got: string;
@@ -112,6 +121,7 @@ export interface Status {
 /** @internal purr.js, as the page reaches it (platform/web/purr.js). */
 export interface PurrPage {
     start(): Promise<void>;
+    dispose?(): void;
     frame(): void;
     exports(): PageExports | null;
     memory(): WebAssembly.Memory | null;
@@ -234,6 +244,8 @@ export class Simulation implements SimulatedHost {
     private viewWantEnabled = true;
     private lastGameHash: bigint | null = null;
     private closed = false;
+    private reloadNumber = 0;
+    private pendingHotReload: Promise<boolean> | null = null;
     private failure: PurrError | null = null;
     private lastStatus: Status | null = null;
     private statusFrame = -1;
@@ -356,6 +368,7 @@ export class Simulation implements SimulatedHost {
     /**
      * Restores the match from in-memory checkpoint bytes, migrating world state by name (`purr_migrate`) if this
      * build's data layout changed. Returns false if the runtime refused the checkpoint.
+     * Call `frame(0)` (or wait for the next `frame()`) to refresh the view packet before reading restored fields.
      */
     loadCheckpoint(bytes: Uint8Array): boolean {
         this.check();
@@ -379,8 +392,7 @@ export class Simulation implements SimulatedHost {
     async reload(nextGame: Game, nextPage?: PurrPage): Promise<boolean> {
         this.check();
         checkGame(nextGame);
-        const checkpoint = this.saveCheckpoint();
-        const prevHash = this._game.typesHash;
+        const request = ++this.reloadNumber;
         let page: PurrPage;
         let schema: Schema;
         if (nextPage) {
@@ -407,8 +419,21 @@ export class Simulation implements SimulatedHost {
             nextRuntime = started.page;
             page = started.page;
             schema = started.schema;
+            if (this.closed || request !== this.reloadNumber) {
+                page.dispose?.();
+                return false;
+            }
         }
-        if (this._game.name === nextGame.name) this.previousHashes.add(prevHash);
+        // The old game may have advanced while the replacement was downloading.
+        let checkpoint: Uint8Array | null;
+        try {
+            checkpoint = this.saveCheckpoint();
+        } catch (error) {
+            if (!nextPage) page.dispose?.();
+            throw error;
+        }
+        if (this._game.name === nextGame.name) this.previousHashes.add(this._game.typesHash);
+        if (page !== this.page) this.page.dispose?.();
         this._game = nextGame;
         this.page = page;
         this.packet.view = null;
@@ -422,7 +447,11 @@ export class Simulation implements SimulatedHost {
         this.read = new WeakMap();
         this.readFrame = -1;
         this.onLayoutReload(this.schema);
+        refreshSimulatedBindings(this, this.schema.types);
         if (this.viewWantEnabled) this.sendWant();
+        if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("purr:reloaded", { detail: { typesHash: nextGame.typesHash, restored } }));
+        }
         return restored;
     }
 
@@ -432,7 +461,17 @@ export class Simulation implements SimulatedHost {
      */
     static async hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean> {
         if (!current || current === "loading") return false;
-        return current.reload(nextGame, nextPage);
+        // A false result makes Vite navigate. Don't let an overlapping save
+        // cancel a healthy update and discard the match in that fallback.
+        const sim = current;
+        const update = () => sim.reload(nextGame, nextPage);
+        const pending = sim.pendingHotReload ? sim.pendingHotReload.then(update, update) : update();
+        sim.pendingHotReload = pending;
+        try {
+            return await pending;
+        } finally {
+            if (sim.pendingHotReload === pending) sim.pendingHotReload = null;
+        }
     }
 
     /** Current time-travel and replay status (`first`, `kept`, `last`, `shown`, `hash`, `paused`, ...). */
@@ -638,13 +677,20 @@ export class Simulation implements SimulatedHost {
             const methods = type as unknown as Record<string, (...args: unknown[]) => void>;
             for (const heard of info.heard) {
                 const bound = boundEvents.get(heard.event);
-                const handed = (values: Record<string, unknown>) => bound && ours(bound.info.game)
-                    ? eventObject(bound.type, Object.fromEntries(Object.entries(bound.info.fields)
-                        .map(([field, purr]) => [field, this.pageValue(values[purr])])))
-                    : Object.freeze(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, this.pageValue(v)])));
+                const argsFor = (values: Record<string, unknown>): unknown[] => {
+                    if (heard.changedParams !== undefined) {
+                        if (heard.changedParams === 0) return [];
+                        if (heard.changedParams === 1) return [this.pageValue(values.value)];
+                        return [this.pageValue(values.old), this.pageValue(values.value)];
+                    }
+                    return [bound && ours(bound.info.game)
+                        ? eventObject(bound.type, Object.fromEntries(Object.entries(bound.info.fields)
+                            .map(([field, purr]) => [field, this.pageValue(values[purr])])))
+                        : Object.freeze(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, this.pageValue(v)])))];
+                };
                 const declared = (type.prototype as Record<string, unknown>)[heard.method];
                 add(heard.event, heard.verified, heard.isStatic
-                    ? (_event, values) => methods[heard.method]!.call(type, handed(values))
+                    ? (_event, values) => methods[heard.method]!.apply(type, argsFor(values))
                     : (event, values) => {
                         // For an entity of the class or one under it; one that overrides the method hears it itself
                         const target = this.packet.heardEntity(...event.target);
@@ -652,7 +698,7 @@ export class Simulation implements SimulatedHost {
                         if (!target || !own || (own !== type && !(own.prototype instanceof type))) return;
                         const object = this.objectOf(type, target) as unknown as Record<string, (...args: unknown[]) => void>;
                         if (object[heard.method] !== declared) return;
-                        object[heard.method]!.call(object, handed(values));
+                        object[heard.method]!.apply(object, argsFor(values));
                     });
             }
             for (const shown of info.shown) {
@@ -832,6 +878,7 @@ export class Simulation implements SimulatedHost {
     close(): void {
         if (this.closed) return;
         this.closed = true;
+        this.page.dispose?.();
         this.devices.close();
         this.listeners.length = 0;
         hostStopped(this);
@@ -1096,6 +1143,19 @@ export class Simulation implements SimulatedHost {
         this.sentAll = false;
     }
 
+    /** @internal SimulatedHost's: whether `game` is this simulation's current or pre-HMR game. */
+    matchesGame(game: Game): boolean { return this.isOurGame(game); }
+
+    /** @internal SimulatedHost's: singleton values looked up by Purr type name (used across HMR). */
+    singleValuesByName(singletonName: string): Record<string, unknown> | undefined {
+        this.check();
+        const type = this.typeOf.get(singletonName);
+        if (type === undefined) return undefined;
+        this.wantType(type);
+        const section = this.packet.sections.get(type);
+        return section ? this.values.read(this.packet, type, section.values) : undefined;
+    }
+
     private isOurGame(game: Game | undefined): boolean {
         if (!game) return false;
         return game === this._game || game.typesHash === this._game.typesHash
@@ -1323,6 +1383,9 @@ declare global {
     var PURR_FILES: unknown;
 }
 
+// Scripts read two page globals. Keep overlapping rebuilds from booting each other's program.
+let installing = Promise.resolve();
+
 /** Downloads purr.js and boots the WASM program: resolves when it's ready for its first frame. */
 async function boot(game: Game, options: LoadOptions,
                     attach?: () => Simulation | null): Promise<{ page: PurrPage; schema: Schema }> {
@@ -1350,7 +1413,7 @@ async function boot(game: Game, options: LoadOptions,
         print: (line: string) => { output.heard(line); print(line); },
         printErr: (line: string) => { output.heard(line); printErr(line); },
         onAbort: (error: unknown) => {
-            const program = (globalThis.Purr as unknown as PurrPage).program?.() ?? null;
+            const program = page.program?.() ?? null;
             const { message, ...known } = failure(error, output.all(), program);
             stopped(new PurrError("PWB0005", message, { cause: error, ...known }));
         },
@@ -1361,10 +1424,23 @@ async function boot(game: Game, options: LoadOptions,
     };
     if (options.relay) config.relay = options.relay;
     if (options.projectKey) config.projectKey = options.projectKey;
-    globalThis.Purr = config;
-    globalThis.PURR_FILES = { program: game.program, ...(game.pack ? { pack: game.pack } : {}) };
-    await Promise.race([script(game.runtime), failed]);
-    const page = globalThis.Purr as unknown as PurrPage;
+    const page = config as unknown as PurrPage;
+    const installed = installing.then(() => {
+        globalThis.Purr = config;
+        globalThis.PURR_FILES = { program: game.program, ...(game.pack ? { pack: game.pack } : {}) };
+        return script(game.runtime);
+    });
+    installing = installed.catch(() => {});
+    try {
+        await Promise.race([installed, failed]);
+        return await ready(game, page, failed);
+    } catch (error) {
+        page.dispose?.();
+        throw error;
+    }
+}
+
+async function ready(game: Game, page: PurrPage, failed: Promise<never>): Promise<{ page: PurrPage; schema: Schema }> {
     page.start().catch(() => {}); // Its first frame is the page's to run; a failure comes through onAbort
     // The program is ready once purr.js has downloaded and started it: its main makes the game, then waits for frames
     for (;;) {
@@ -1395,7 +1471,12 @@ async function start<T extends Simulation>(game: Game, options: LoadOptions,
                                            create: (page: PurrPage, schema: Schema) => T): Promise<T> {
     let simulation: T | null = null;
     const { page, schema } = await boot(game, options, () => simulation);
-    simulation = create(page, schema);
+    try {
+        simulation = create(page, schema);
+    } catch (error) {
+        page.dispose?.();
+        throw error;
+    }
     return simulation;
 }
 

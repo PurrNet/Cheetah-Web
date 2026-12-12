@@ -16,7 +16,14 @@ export type PType =
     | { readonly k: "void" }
     | { readonly k: "geoMesh" }
     | { readonly k: "geoBounds" }
+    | { readonly k: "navMesh" }
+    | { readonly k: "navPathStatus" }
+    | { readonly k: "navPath" }
+    | { readonly k: "navHit" }
+    | { readonly k: "navNearest" }
     | { readonly k: "chunk" }
+    | { readonly k: "audience" }
+    | { readonly k: "visibilityGroup" }
     | { readonly k: "behaviorStatus" }
     | { readonly k: "animator" }
     | { readonly k: "animStateInfo" }
@@ -56,7 +63,14 @@ export const TEXT: PType = { k: "text" };
 export const BODY_TYPE: PType = { k: "bodyType" };
 export const GEO_MESH: PType = { k: "geoMesh" };
 export const GEO_BOUNDS: PType = { k: "geoBounds" };
+export const NAV_MESH: PType = { k: "navMesh" };
+export const NAV_PATH_STATUS: PType = { k: "navPathStatus" };
+export const NAV_PATH: PType = { k: "navPath" };
+export const NAV_HIT: PType = { k: "navHit" };
+export const NAV_NEAREST: PType = { k: "navNearest" };
 export const CHUNK: PType = { k: "chunk" };
+export const AUDIENCE: PType = { k: "audience" };
+export const VISIBILITY_GROUP: PType = { k: "visibilityGroup" };
 export const BEHAVIOR_STATUS: PType = { k: "behaviorStatus" };
 export const ANIMATOR: PType = { k: "animator" };
 export const ANIM_STATE_INFO: PType = { k: "animStateInfo" };
@@ -81,7 +95,14 @@ export function purrType(type: PType): string {
     case "void": return "void";
     case "geoMesh": return "Geometry.Mesh";
     case "geoBounds": return "Geometry.Bounds";
+    case "navMesh": return "Navigation.NavMesh";
+    case "navPathStatus": return "Navigation.PathStatus";
+    case "navPath": return "PurrNavPath";
+    case "navHit": return "PurrNavHit";
+    case "navNearest": return "PurrNavNearest";
     case "chunk": return "Chunks.Chunk";
+    case "audience": return "Audience";
+    case "visibilityGroup": return "VisibilityGroup";
     case "behaviorStatus": return "BehaviorTrees.Status";
     case "animator": return "Animator.Animated";
     case "animStateInfo": return "Animator.StateInfo";
@@ -115,7 +136,14 @@ export function spoken(type: PType): string {
     case "void": return "nothing";
     case "geoMesh": return "a Geometry.Mesh";
     case "geoBounds": return "a Geometry.Bounds";
+    case "navMesh": return "a Navigation.NavMesh";
+    case "navPathStatus": return "a PathStatus";
+    case "navPath": return "a Navigation.Path";
+    case "navHit": return "a Navigation.Hit";
+    case "navNearest": return "a Navigation.NearestPoint";
     case "chunk": return "a Chunk";
+    case "audience": return "an Audience";
+    case "visibilityGroup": return "a VisibilityGroup";
     case "behaviorStatus": return "a BehaviorStatus";
     case "animator": return "a PurrAnimator";
     case "animStateInfo": return "an AnimatorStateInfo";
@@ -150,6 +178,7 @@ export function sameType(a: PType, b: PType): boolean {
 }
 
 export interface SimField {
+    readonly correction: "Position" | "Rotation" | undefined;
     readonly name: string;
     /** Its name in Purr: a Purr keyword gets a _. */
     readonly purr: string;
@@ -184,6 +213,13 @@ export interface SimMethod {
     readonly eventPhysics?: 2 | 3;
     /** `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`: chunk lifecycle event on the chunk entity. */
     readonly eventChunk?: boolean;
+    /** `@onChanged("field")` (match-side or `@local`): watches a simulated field for changes. */
+    readonly changedField?: {
+        readonly owner: SimClass;
+        readonly field: SimField;
+        readonly isStatic: boolean;
+        readonly paramCount: 0 | 1 | 2;
+    };
     /** `@on(...) @local @verified`: heard once the server confirmed the event's tick. */
     readonly verified: boolean;
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
@@ -304,7 +340,7 @@ export function docOf(node: ts.Node): string {
 
 /** Purr's words a TypeScript name may be: a name that is one gets a _ in Purr. */
 export const KEYWORDS = new Set([
-    "var", "mut", "foreach", "in", "system", "component", "singleton", "event", "command", "input", "struct", "enum",
+    "fail", "try", "var", "mut", "foreach", "in", "system", "component", "singleton", "event", "command", "input", "struct", "enum",
     "query", "with", "without", "default", "this", "scene", "settings", "string", "float", "int", "bool", "double",
     "long", "byte", "out", "ref", "switch", "case", "break", "continue", "return", "if", "else", "while", "for",
     "parallel", "indexed", "by", "offset", "true", "false", "null", "new", "async", "await", "void", "Entity", "World",
@@ -316,12 +352,23 @@ export const KEYWORDS = new Set([
 
 /** A name of the TypeScript in Purr: a Purr keyword gets a _. */
 export function purrWord(name: string): string {
+    // Encode the escape prefix itself and the spelling of an escaped keyword too:
+    // "fail", "fail_" and a user-supplied encoded spelling must stay distinct.
+    if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || name.startsWith("purr_") || name.startsWith("PurrEsc_")
+        || (name.endsWith("_") && KEYWORDS.has(name.slice(0, -1)))) {
+        return encodedName(name);
+    }
     return KEYWORDS.has(name) ? `${name}_` : name;
+}
+
+function encodedName(name: string): string {
+    return "PurrEsc_" + Array.from(name, c => c.codePointAt(0)!.toString(16)).join("_");
 }
 
 /** A local's or a parameter's name in Purr: a Purr keyword or a class's name gets a _. */
 export function purrLocal(name: string, classes: readonly SimClass[]): string {
-    return KEYWORDS.has(name) || classes.some(c => c.name === name) ? `${name}_` : name;
+    if (name.endsWith("_") && classes.some(c => c.name === name.slice(0, -1))) return encodedName(name);
+    return classes.some(c => c.name === name) ? `${purrWord(name)}_` : purrWord(name);
 }
 
 /** A `View(() => ...)` of simulated code: an event the match sends, which the page's copy of the lambda hears. */

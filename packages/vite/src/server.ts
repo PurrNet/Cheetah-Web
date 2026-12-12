@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { Frontend, type Lowered, type Origin } from "./lower/index.js";
+import { Frontend, writeAssets, type Lowered, type Origin } from "./lower/index.js";
 import { said, type Said } from "./output.js";
 import { findPurr } from "./toolchain.js";
 
@@ -22,6 +22,8 @@ export interface BuildServerOptions {
     readonly maxPlayers?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
+    /** Hand the match over to another peer when the host leaves. */
+    readonly hostMigration?: boolean;
     /** Explicit path to the `purr` executable (otherwise `PURR_COMMAND`, package toolchain, or `PATH`). */
     readonly purr?: string;
     /**
@@ -95,6 +97,7 @@ export async function buildDedicatedServer(options: BuildServerOptions): Promise
         ...(options.tickRate !== undefined ? { tickRate: options.tickRate } : {}),
         ...(options.maxPlayers !== undefined ? { maxPlayers: options.maxPlayers } : {}),
         ...(options.maxRewind !== undefined ? { maxRewind: options.maxRewind } : {}),
+        ...(options.hostMigration !== undefined ? { hostMigration: options.hostMigration } : {}),
     });
 
     if (lowered.problems.length) {
@@ -112,6 +115,7 @@ export async function buildDedicatedServer(options: BuildServerOptions): Promise
     }
 
     mkdirSync(sourceDir, { recursive: true });
+    writeAssets(sourceDir, lowered);
     if (!existsSync(purrFile) || readFileSync(purrFile, "utf8") !== lowered.purr) {
         writeFileSync(purrFile, lowered.purr);
     }
@@ -243,6 +247,9 @@ function validateBuildOptions(options: BuildServerOptions): void {
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
         throw new Error(`purr: maxRewind must be a finite number >= 0 (seconds), got ${JSON.stringify(options.maxRewind)}`);
+    }
+    if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
+        throw new Error(`purr: hostMigration must be a boolean, got ${JSON.stringify(options.hostMigration)}`);
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(`purr: title must be a non-empty string, got ${JSON.stringify(options.title)}`);

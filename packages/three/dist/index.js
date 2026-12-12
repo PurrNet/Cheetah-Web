@@ -5,7 +5,7 @@
 //   const sim = await Simulation.load(game, { scene });
 //   sim.models(Runner, () => runnerModel.clone());
 //   renderer.setAnimationLoop(() => { sim.frame(); renderer.render(scene, camera); });
-import { Group, Object3D } from "three";
+import { Group, Object3D, SkinnedMesh } from "three";
 import { Simulation as Core, } from "@purrnet/simulation";
 import { described, entityInfo, PurrError, simulatedInfo, } from "@purrnet/simulation/binding";
 /** The game, with Three.js showing it: what @purrnet/simulation's Simulation does, and models. */
@@ -21,7 +21,17 @@ export class Simulation extends Core {
     body2dType = -1;
     body2dPosOffset = -1;
     body2dAngleOffset = -1;
+    animatedType = -1;
+    animatedLocalType = -1;
+    animPoseOffset = -1;
+    animPoseElem = 0;
+    animBonesOffset = -1;
+    animBonesElem = 0;
+    textDecoder = new TextDecoder();
     with = [];
+    // Most component rows keep their order. A hint from the preceding pass avoids
+    // probing the model map again, but the packet identity must still match.
+    previous = [];
     frames = 0;
     /** @internal Made by load(). */
     constructor(game, page, schema, options) {
@@ -43,6 +53,16 @@ export class Simulation extends Core {
         const b2 = this.body2dType >= 0 ? schema.types[this.body2dType] : undefined;
         this.body2dPosOffset = b2?.fields.find(f => f.name === "position")?.offset ?? -1;
         this.body2dAngleOffset = b2?.fields.find(f => f.name === "angle")?.offset ?? -1;
+        this.animatedType = schema.types.findIndex(type => type.name === "Animator.Animated");
+        const animType = this.animatedType >= 0 ? schema.types[this.animatedType] : undefined;
+        this.animatedLocalType = typeof animType?.local === "number" ? animType.local : -1;
+        const animLocal = this.animatedLocalType >= 0 ? schema.types[this.animatedLocalType] : undefined;
+        const poseField = animLocal?.fields.find(f => f.name === "pose");
+        const bonesField = animLocal?.fields.find(f => f.name === "boneNames");
+        this.animPoseOffset = poseField?.offset ?? -1;
+        this.animPoseElem = poseField?.element ?? 0;
+        this.animBonesOffset = bonesField?.offset ?? -1;
+        this.animBonesElem = bonesField?.element ?? 0;
     }
     /** @internal */
     static optionNames = [...Core.optionNames, "scene"];
@@ -89,6 +109,10 @@ export class Simulation extends Core {
             this.wantType(this.body3dType);
         if (this.body2dType >= 0)
             this.wantType(this.body2dType);
+        if (this.animatedType >= 0)
+            this.wantType(this.animatedType);
+        if (this.animatedLocalType >= 0)
+            this.wantType(this.animatedLocalType);
     }
     /** The model showing `entity`, or undefined while it has none. */
     modelOf(entity) {
@@ -99,14 +123,33 @@ export class Simulation extends Core {
         for (const shown of this.shown.values())
             shown.object.removeFromParent();
         this.shown.clear();
+        this.previous.length = 0;
         super.close();
     }
     show(packet) {
         const frame = ++this.frames;
+        this.collectModels(packet, frame);
+        this.attachParents(frame);
+        if (!this.placeModels(packet, frame))
+            return;
+        // The @view methods, once every model is where the match has it
+        for (const shown of this.shown.values()) {
+            for (const view of shown.views) {
+                const of = view.of;
+                for (const name of view.names)
+                    of[name].call(of, shown.object);
+            }
+        }
+    }
+    collectModels(packet, frame) {
+        let next = 0;
         // The models: made for entities seen for the first time
         for (const factory of this.factories) {
-            for (const entity of packet.entitiesWith(factory.type, this.with)) {
-                let shown = this.shown.get(entity);
+            const entities = packet.entitiesWith(factory.type, this.with);
+            for (let i = 0; i < entities.length; i++) {
+                const entity = entities[i];
+                const prior = this.previous[next];
+                let shown = prior?.entity === entity ? prior : this.shown.get(entity);
                 if (!shown) {
                     const defObj = factory.defined ? this.definedObjectOf(factory.defined, entity) : null;
                     const of = factory.simulated ? this.objectOf(factory.simulated, entity) : null;
@@ -133,8 +176,12 @@ export class Simulation extends Core {
                     this.shown.set(entity, shown);
                 }
                 shown.seen = frame;
+                this.previous[next++] = shown;
             }
         }
+        this.previous.length = next;
+    }
+    attachParents(frame) {
         // Each model's parents, which carry it as they move: the page's own model, or a group for one with none
         for (const shown of this.shown.values()) {
             if (shown.seen !== frame || !shown.model)
@@ -154,23 +201,21 @@ export class Simulation extends Core {
             if (child.object.parent !== this.scene)
                 this.scene.add(child.object);
         }
+    }
+    placeModels(packet, frame) {
         // What's gone (destroyed, or no longer shown), and where the rest are
-        for (const [entity, shown] of this.shown) {
+        let hasViews = false;
+        for (const shown of this.shown.values()) {
             if (shown.seen !== frame) {
                 shown.object.removeFromParent();
-                this.shown.delete(entity);
+                this.shown.delete(shown.entity);
                 continue;
             }
             this.place(packet, shown);
+            if (shown.views.length)
+                hasViews = true;
         }
-        // The @view methods, once every model is where the match has it
-        for (const shown of this.shown.values()) {
-            for (const view of shown.views) {
-                const of = view.of;
-                for (const name of view.names)
-                    of[name].call(of, shown.object);
-            }
-        }
+        return hasViews;
     }
     /** Its Transform, Box3D.Body or Box2D.Body this frame, blended between ticks, zero allocations. */
     place(packet, shown) {
@@ -183,6 +228,7 @@ export class Simulation extends Core {
             o.position.set(v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true));
             o.quaternion.set(v.getFloat32(at + 12, true), v.getFloat32(at + 16, true), v.getFloat32(at + 20, true), v.getFloat32(at + 24, true));
             o.scale.set(v.getFloat32(at + 28, true), v.getFloat32(at + 32, true), v.getFloat32(at + 36, true));
+            this.applyBones(packet, shown);
             return;
         }
         const b3 = this.body3dType >= 0 && this.body3dPosOffset >= 0 && this.body3dRotOffset >= 0
@@ -192,6 +238,7 @@ export class Simulation extends Core {
             const r = b3 + this.body3dRotOffset;
             o.position.set(v.getFloat32(p, true), v.getFloat32(p + 4, true), v.getFloat32(p + 8, true));
             o.quaternion.set(v.getFloat32(r, true), v.getFloat32(r + 4, true), v.getFloat32(r + 8, true), v.getFloat32(r + 12, true));
+            this.applyBones(packet, shown);
             return;
         }
         const b2 = this.body2dType >= 0 && this.body2dPosOffset >= 0 && this.body2dAngleOffset >= 0
@@ -202,6 +249,62 @@ export class Simulation extends Core {
             o.position.set(v.getFloat32(p, true), v.getFloat32(p + 4, true), 0);
             const half = angle * 0.5;
             o.quaternion.set(0, 0, Math.sin(half), Math.cos(half));
+        }
+        this.applyBones(packet, shown);
+    }
+    /** Applies deterministic `Animator.Animated` bone poses (`view Shown`) onto matching Three.js bones/nodes. */
+    applyBones(packet, shown) {
+        if (this.animatedLocalType < 0 || this.animPoseOffset < 0 || this.animPoseElem !== 40 || !packet.view)
+            return;
+        const v = packet.view;
+        const localAt = packet.valueOf(this.animatedLocalType, shown.entity, true);
+        if (localAt < 0)
+            return;
+        const poseEntry = packet.entry(v.getUint32(localAt + this.animPoseOffset, true));
+        if (!poseEntry || poseEntry.length < 40)
+            return;
+        const bcount = Math.floor(poseEntry.length / 40);
+        if (!shown.bones || shown.boneCount !== bcount) {
+            if (!shown.boneLookup) {
+                const lookup = new Map();
+                shown.object.traverse(child => {
+                    if (child.name && !lookup.has(child.name))
+                        lookup.set(child.name, child);
+                    if (child instanceof SkinnedMesh && child.skeleton) {
+                        for (const bone of child.skeleton.bones) {
+                            if (bone.name)
+                                lookup.set(bone.name, bone);
+                        }
+                    }
+                });
+                shown.boneLookup = lookup;
+            }
+            const resolved = new Array(bcount).fill(null);
+            if (this.animBonesOffset >= 0 && this.animBonesElem > 0) {
+                const namesEntry = packet.entry(v.getUint32(localAt + this.animBonesOffset, true));
+                if (namesEntry) {
+                    const ncount = Math.min(bcount, Math.floor(namesEntry.length / this.animBonesElem));
+                    for (let i = 0; i < ncount; i++) {
+                        const strEntry = packet.entry(v.getUint32(namesEntry.at + i * this.animBonesElem, true));
+                        if (!strEntry)
+                            continue;
+                        const name = this.textDecoder.decode(new Uint8Array(v.buffer, v.byteOffset + strEntry.at, strEntry.length).slice());
+                        resolved[i] = shown.boneLookup.get(name) ?? null;
+                    }
+                }
+            }
+            shown.bones = resolved;
+            shown.boneCount = bcount;
+        }
+        const bones = shown.bones;
+        for (let i = 0; i < bcount; i++) {
+            const bone = bones[i];
+            if (!bone)
+                continue;
+            const o = poseEntry.at + i * 40;
+            bone.position.set(v.getFloat32(o, true), v.getFloat32(o + 4, true), v.getFloat32(o + 8, true));
+            bone.quaternion.set(v.getFloat32(o + 12, true), v.getFloat32(o + 16, true), v.getFloat32(o + 20, true), v.getFloat32(o + 24, true));
+            bone.scale.set(v.getFloat32(o + 28, true), v.getFloat32(o + 32, true), v.getFloat32(o + 36, true));
         }
     }
 }

@@ -29,6 +29,7 @@ export interface SchemaType {
     readonly name: string;
     readonly kind: string;
     readonly size: number;
+    readonly local?: number;
     readonly fields: readonly SchemaField[];
     /** Its declared defaults' bytes, as hex (a component's, a command's). */
     readonly defaults?: string;
@@ -203,6 +204,14 @@ export class Values {
             return e && i >= 0 ? e.members[i] : number;
         }
         default: {
+            if (field.type === "quaternion" && field.size === 16) {
+                return new Quat(
+                    view.getFloat32(at, true),
+                    view.getFloat32(at + 4, true),
+                    view.getFloat32(at + 8, true),
+                    view.getFloat32(at + 12, true),
+                );
+            }
             const dim = Math.max(1, field.dim);
             const scalar = scalarOf(field.kind, field.type, field.size / dim);
             if (!scalar) return undefined;
@@ -364,8 +373,9 @@ export class Values {
             return;
         }
         default: {
-            const dim = Math.max(1, field.dim);
-            const scalar = scalarOf(field.kind, field.type, field.size / dim);
+            const isQuat = field.type === "quaternion" && field.size === 16;
+            const dim = isQuat ? 4 : Math.max(1, field.dim);
+            const scalar = isQuat ? scalarOf("float", "float", 4) : scalarOf(field.kind, field.type, field.size / dim);
             if (!scalar) throw new PurrError("PWB0013", `${what} is a ${field.type}, which a page can't send yet`);
             const one = (v: unknown, place: number, part: string) => {
                 const expected = typeof scalar.get(view, place);

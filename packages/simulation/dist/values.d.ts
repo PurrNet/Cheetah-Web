@@ -20,6 +20,7 @@ export interface SchemaType {
     readonly name: string;
     readonly kind: string;
     readonly size: number;
+    readonly local?: number;
     readonly fields: readonly SchemaField[];
     /** Its declared defaults' bytes, as hex (a component's, a command's). */
     readonly defaults?: string;

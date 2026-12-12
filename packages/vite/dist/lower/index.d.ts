@@ -11,6 +11,8 @@ export interface Settings {
     readonly maxPlayers?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
+    /** Hand the match over to another peer when the host leaves. */
+    readonly hostMigration?: boolean;
 }
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
@@ -32,12 +34,13 @@ export interface Binding {
         readonly values: Readonly<Record<string, string>>;
     }[];
     readonly views: readonly string[];
-    /** Its `@on(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
+    /** Its `@on(...) @local` / `@onChanged(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
     readonly heard: readonly {
         readonly event: string;
         readonly method: string;
         readonly isStatic: boolean;
         readonly verified: boolean;
+        readonly changedParams?: 0 | 1 | 2;
     }[];
     /** Its `View(() => ...)`s: each the simulated method it's written in, its lambda, and what the lambda reads. */
     readonly shown: readonly {
@@ -76,6 +79,9 @@ export interface Binding {
 export interface Lowered {
     /** The game, as Purr. */
     readonly purr: string;
+    /** Binary asset files to write beside `game.purr` (e.g. `clips/*.clip` sampled from GLB/glTF). */
+    readonly assets: ReadonlyMap<string, Uint8Array>;
+    readonly assetSources: readonly string[];
     /** Built-in Purr packages needed by this game (e.g. `["box3d"]` or `["box2d"]`). */
     readonly packages: readonly string[];
     /** Where each of its lines came from: `origins[line - 1]`. */
@@ -96,4 +102,6 @@ export declare class Frontend {
     constructor(root: string);
     lower(settings: Settings): Lowered;
 }
+/** Both the page and the native server need every clip referenced by the lowered program. */
+export declare function writeAssets(folder: string, lowered: Lowered): boolean;
 //# sourceMappingURL=index.d.ts.map

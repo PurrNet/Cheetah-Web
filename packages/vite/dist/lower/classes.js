@@ -1,10 +1,28 @@
 // Reads the simulated classes of a program (notes/three/typescript.md, What you write): each class that extends
 // @purrnet/simulation's Simulated or Input, its fields and methods, with what's refused at its place.
 import ts from "@typescript/typescript6";
-import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, PLAYER, QUAT, TEXT, VEC2, VEC3, VOID, docOf, problemAt, purrWord, spoken, } from "./model.js";
+import { parseAnimatorController, } from "./animator.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, docOf, problemAt, purrWord, sameType, spoken, } from "./model.js";
 import { PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, } from "./physics.js";
+// The page binds these types by their original names. Unlike field names they cannot be escaped.
+const reservedTypes = new Set([
+    "bool", "byte", "char", "int", "long", "float", "double", "string",
+    "int2", "int3", "int4", "float2", "float3", "float4", "double2", "double3",
+    "double4", "double2x2", "double3x3", "double4x4", "quaternion", "float2x2", "float3x3", "float4x4",
+    "Entity", "LocalEntity", "PlayerID", "Color", "Rect", "Resident", "Task", "LocalTask",
+    "Math", "Devices", "Spawn", "Send", "Scene", "Frame", "File", "Directory",
+    "Path", "Application", "Storage", "Web", "Json", "Action", "Debug", "Transform",
+    "Visibility", "VisibilityGroup", "Audience", "Shards", "defined", "define", "World", "Time",
+    "ViewTime", "Random", "Owner", "Prediction", "IOError", "Vertex", "Vertex3", "WorkerPriority",
+    "SessionState", "DisconnectReason", "Session", "EarlySpawned", "Destroyed", "Shown", "Hidden", "PlayerJoined",
+    "PlayerLeft", "Connected", "Disconnected", "Forgotten", "Main", "component", "singleton", "system",
+    "mut", "var", "with", "without", "if", "else", "return", "true",
+    "false", "switch", "case", "default", "break", "while", "for", "foreach",
+    "parallel", "indexed", "continue", "this", "fail", "try", "await", "is",
+    "null",
+]);
 /** Where @purrnet/simulation's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator)\.(?:d\.ts|ts)$/;
+const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
 /** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker, symbol) {
     if (!symbol)
@@ -33,6 +51,8 @@ export class Classes {
     byNode = new Map();
     entities = [];
     byEntityNode = new Map();
+    animatorControllers = [];
+    byAnimatorControllerNode = new Map();
     problems = [];
     /** Which physics package the game uses (3 = Box3D, 2 = Box2D), or null when none. */
     physics = null;
@@ -44,6 +64,7 @@ export class Classes {
     timeScaleOrigin = null;
     /** Built-in packages detected in simulated TypeScript. */
     usesGeometry = false;
+    usesNavigation = false;
     usesChunks = false;
     usesBehaviorTrees = false;
     usesAnimator = false;
@@ -73,9 +94,15 @@ export class Classes {
             n++; return n; };
         for (const cls of [...this.all].sort((a, b) => depth(a) - depth(b)))
             this.read(cls);
+        for (const file of files)
+            ts.forEachChild(file, node => this.findAnimatorController(file, node));
         this.parseBehaviorTrees();
         this.scanTimeScale();
         this.order();
+        for (const type of [...this.all, ...this.entities]) {
+            if (reservedTypes.has(type.name) || type.name.startsWith("purr_") || !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(type.name))
+                this.problems.push(problemAt("PTS0006", type.node.name ?? type.node, `${type.name} can't name a simulated type. Choose a unique name using ASCII letters, digits and underscores, such as GameActor`));
+        }
         const names = new Map();
         for (const cls of this.all) {
             const other = names.get(cls.name);
@@ -117,6 +144,43 @@ export class Classes {
                 return ent;
         }
         return undefined;
+    }
+    /** The defined AnimatorController of a variable symbol's declaration. */
+    animatorControllerOf(symbol) {
+        if (!symbol)
+            return undefined;
+        if (symbol.flags & ts.SymbolFlags.Alias)
+            symbol = this.checker.getAliasedSymbol(symbol);
+        for (const d of symbol.declarations ?? []) {
+            const ctrl = ts.isVariableDeclaration(d) ? this.byAnimatorControllerNode.get(d) : undefined;
+            if (ctrl)
+                return ctrl;
+        }
+        return undefined;
+    }
+    findAnimatorController(file, node) {
+        if (!ts.isVariableStatement(node))
+            return;
+        for (const decl of node.declarationList.declarations) {
+            if (!decl.initializer || !ts.isIdentifier(decl.name))
+                continue;
+            let init = decl.initializer;
+            while (ts.isParenthesizedExpression(init))
+                init = init.expression;
+            if (!ts.isCallExpression(init) || !ts.isPropertyAccessExpression(init.expression))
+                continue;
+            if (init.expression.name.text !== "define")
+                continue;
+            const owner = ownName(this.checker, this.checker.getSymbolAtLocation(init.expression.expression));
+            if (owner !== "AnimatorController")
+                continue;
+            this.usesAnimator = true;
+            const ctrl = parseAnimatorController(file, decl, decl.name.text, init, expr => this.classOf(this.checker.getSymbolAtLocation(expr)), this.problems);
+            if (ctrl) {
+                this.animatorControllers.push(ctrl);
+                this.byAnimatorControllerNode.set(decl, ctrl);
+            }
+        }
     }
     /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
     bodyDimFor(cls) {
@@ -224,7 +288,7 @@ export class Classes {
                     continue;
                 }
                 const key = prop.name.text;
-                if (["position", "rotation", "angle", "owner", "isOwner", "alive", "local", "send", "giveOwnership", "removeOwnership", "destroy"].includes(key)) {
+                if (["position", "rotation", "angle", "owner", "isOwner", "alive", "local", "send", "giveOwnership", "removeOwnership", "snap", "destroy"].includes(key)) {
                     this.problems.push(problemAt("PTS0008", prop.name, `"${key}" is reserved on entity handles; rename this slot in ${name}`));
                     continue;
                 }
@@ -618,10 +682,15 @@ export class Classes {
             this.readEvent(cls);
             return;
         }
+        // Read fields before methods so `@onChanged("field")` finds fields declared below the handler.
         for (const member of cls.node.members) {
             if (ts.isPropertyDeclaration(member))
                 this.field(cls, member);
-            else if (ts.isMethodDeclaration(member))
+        }
+        for (const member of cls.node.members) {
+            if (ts.isPropertyDeclaration(member))
+                continue;
+            if (ts.isMethodDeclaration(member))
                 this.method(cls, member);
             else if (ts.isConstructorDeclaration(member)) {
                 this.problems.push(problemAt("PTS0008", member, `${cls.name} has a constructor, and a simulated class ` +
@@ -665,7 +734,7 @@ export class Classes {
             const name = ownName(this.checker, this.checker.getSymbolAtLocation(callee));
             if (!name) {
                 this.problems.push(problemAt("PTS0004", d, `a simulated class's members take @purrnet/simulation's ` +
-                    "decorators (@simulate, @on, @command, @withOwnership, @view, @local, @verified, @after, @before) and no others"));
+                    "decorators (@simulate, @on, @onChanged, @command, @withOwnership, @view, @local, @position, @rotation, @verified, @after, @before) and no others"));
                 continue;
             }
             out.push({ name, node: d, args: call ? call.arguments : [] });
@@ -687,6 +756,11 @@ export class Classes {
                 `declares: a class under another adds fields of its own, and has those above it already. Rename one`));
             return;
         }
+        const pose = marks.find(m => m.name === "position" || m.name === "rotation");
+        if (pose && (marks.length !== 1 || ts.isCallExpression(pose.node.expression) || cls.kind === "input")) {
+            this.problems.push(problemAt("PTS0004", pose.node, `use @${pose.name} alone without parentheses on a simulated state field`));
+            return;
+        }
         if (marks.some(m => m.name === "local")) {
             if (isStatic || cls.kind === "input") {
                 this.problems.push(problemAt("PTS0004", node, isStatic ? "a static field can't be @local: a page " +
@@ -697,6 +771,8 @@ export class Classes {
             return;
         }
         for (const m of marks) {
+            if (m === pose)
+                continue;
             this.problems.push(problemAt("PTS0004", m.node, `@${m.name} marks a method; a field is the match's, or ` +
                 "@local for this machine's"));
         }
@@ -708,7 +784,7 @@ export class Classes {
             this.problems.push(problemAt("PTS0001", node, "an input has no statics: its fields are each player's"));
             return;
         }
-        if (this.isBehaviorTreeField(node)) {
+        if (!pose && this.isBehaviorTreeField(node)) {
             if (!isStatic || !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Readonly)) {
                 this.problems.push(problemAt("PTS0004", node.name, `${name} is a BehaviorTree<T>, which must be \`static readonly\` so the compiler builds it once at match start`));
                 return;
@@ -729,7 +805,14 @@ export class Classes {
                 `(numbers, booleans, Vec2s), and ${spoken(type)} isn't: send text or a list in a @command`));
             return;
         }
-        const field = { name, purr: purrWord(name), node, type, doc: docOf(node), isStatic };
+        const correction = pose?.name === "position" ? "Position" : pose ? "Rotation" : undefined;
+        if (pose && type.k !== "float" && (correction === "Position"
+            ? type.k !== "vec2" && type.k !== "vec3" : type.k !== "quat")) {
+            const allowed = correction === "Position" ? "a number, Vec2 or Vec3" : "a Quat or a number in radians";
+            this.problems.push(problemAt("PTS0004", pose.node, `@${pose.name} needs ${allowed}. Change ${name}'s type or remove the decorator`));
+            return;
+        }
+        const field = { name, purr: purrWord(name), node, type, doc: docOf(node), isStatic, correction };
         (isStatic ? cls.statics : cls.fields).push(field);
     }
     /** The type of a field: its annotation, or its initializer's. */
@@ -840,11 +923,30 @@ export class Classes {
                 case "Geometry.Bounds":
                     this.usesGeometry = true;
                     return GEO_BOUNDS;
+                case "Navigation.NavMesh":
+                    this.usesNavigation = true;
+                    return NAV_MESH;
+                case "PathStatus":
+                case "NavPathStatus":
+                case "Navigation.PathStatus":
+                    this.usesNavigation = true;
+                    return NAV_PATH_STATUS;
+                case "Navigation.Path":
+                    this.usesNavigation = true;
+                    return NAV_PATH;
+                case "Navigation.Hit":
+                    this.usesNavigation = true;
+                    return NAV_HIT;
+                case "Navigation.NearestPoint":
+                    this.usesNavigation = true;
+                    return NAV_NEAREST;
                 case "Chunk":
                 case "Chunks.Loading":
                 case "Chunks.Unloading":
                     this.usesChunks = true;
                     return CHUNK;
+                case "Audience": return AUDIENCE;
+                case "VisibilityGroup": return VISIBILITY_GROUP;
                 case "BehaviorStatus":
                     this.usesBehaviorTrees = true;
                     return BEHAVIOR_STATUS;
@@ -963,10 +1065,34 @@ export class Classes {
             this.usesGeometry = true;
             return GEO_BOUNDS;
         }
+        if (own === "Navigation.NavMesh") {
+            this.usesNavigation = true;
+            return NAV_MESH;
+        }
+        if (own === "PathStatus" || own === "NavPathStatus" || own === "Navigation.PathStatus") {
+            this.usesNavigation = true;
+            return NAV_PATH_STATUS;
+        }
+        if (own === "Navigation.Path") {
+            this.usesNavigation = true;
+            return NAV_PATH;
+        }
+        if (own === "Navigation.Hit") {
+            this.usesNavigation = true;
+            return NAV_HIT;
+        }
+        if (own === "Navigation.NearestPoint") {
+            this.usesNavigation = true;
+            return NAV_NEAREST;
+        }
         if (own === "Chunk") {
             this.usesChunks = true;
             return CHUNK;
         }
+        if (own === "Audience")
+            return AUDIENCE;
+        if (own === "VisibilityGroup")
+            return VISIBILITY_GROUP;
         if (own === "BehaviorStatus") {
             this.usesBehaviorTrees = true;
             return BEHAVIOR_STATUS;
@@ -1071,11 +1197,12 @@ export class Classes {
                 return;
             }
         }
-        // @on(...) @local, in either order, is one mark: this machine's, as it hears the event; @verified with them hears
-        // it once the server confirmed its tick. @command @withOwnership, in either order, is an owner-only command.
+        // @on(...) @local or @onChanged(...) @local, in either order, is one mark: this machine's, as it hears the
+        // event; @verified with them hears it once the server confirmed its tick. @command @withOwnership is an owner-only command.
         const verifiedMark = marks.find(m => m.name === "verified");
         let verified = !!verifiedMark;
-        const heardHere = marks.length === (verified ? 3 : 2) && marks.some(m => m.name === "on")
+        const eventMark = marks.find(m => m.name === "on" || m.name === "onChanged");
+        const heardHere = marks.length === (verified ? 3 : 2) && !!eventMark
             && marks.some(m => m.name === "local");
         const ownershipMark = marks.find(m => m.name === "withOwnership");
         const withOwnership = !!ownershipMark;
@@ -1083,7 +1210,7 @@ export class Classes {
         if (verifiedMark && !heardHere) {
             const heard = marks.find(m => m.name === "on")?.args[0]?.getText() ?? "Hit";
             this.problems.push(problemAt("PTS0004", verifiedMark.node, `@verified marks a method of this machine's that ` +
-                `hears an event once the server confirmed its tick: @on(${heard}) @local @verified ${name}(...)`));
+                `hears an event once the server confirmed its tick: @on(${heard}) @local @verified ${name}(...) or @onChanged("field") @local @verified ${name}(...)`));
             return;
         }
         if (ownershipMark && !ownedCommand) {
@@ -1093,14 +1220,15 @@ export class Classes {
         }
         if (marks.length > 1 && !heardHere && !ownedCommand) {
             this.problems.push(problemAt("PTS0004", marks[1].node, `${name} has two marks: a method is one of ` +
-                "@simulate, @on(...), @command (with optional @withOwnership) and @view, or @on(...) @local (and @verified)"));
+                "@simulate, @on(...), @onChanged(...), @command (with optional @withOwnership) and @view, or @on(...)/@onChanged(...) @local (and @verified)"));
             return;
         }
-        const mark = heardHere ? marks.find(m => m.name === "on")
+        const mark = heardHere ? eventMark
             : ownedCommand ? marks.find(m => m.name === "command") : marks[0];
         let eventOf = null;
         let eventPhysics;
         let eventChunk = false;
+        let changedField;
         if (mark) {
             switch (mark.name) {
                 case "simulate":
@@ -1112,6 +1240,53 @@ export class Classes {
                 case "view":
                     kind = "view";
                     break;
+                case "onChanged": {
+                    kind = heardHere ? "local" : "on";
+                    const arg = mark.args[0];
+                    if (!arg || mark.args.length !== 1 || (!ts.isStringLiteral(arg) && !ts.isNoSubstitutionTemplateLiteral(arg))) {
+                        this.problems.push(problemAt("PTS0004", mark.node, `@onChanged takes the watched field's name as a string literal: @onChanged("heat")`));
+                        return;
+                    }
+                    const fieldName = arg.text;
+                    let foundField;
+                    let fieldOwner;
+                    if (isStatic) {
+                        foundField = cls.statics.find(f => f.name === fieldName);
+                        fieldOwner = foundField ? cls : undefined;
+                    }
+                    else {
+                        for (let at = cls; at; at = at.base) {
+                            const hit = at.fields.find(f => f.name === fieldName);
+                            if (hit) {
+                                foundField = hit;
+                                fieldOwner = at;
+                                break;
+                            }
+                            if (at.locals.includes(fieldName)) {
+                                this.problems.push(problemAt("PTS0004", arg, `@onChanged("${fieldName}") can't watch a @local field: only simulated state fields trigger Changed events`));
+                                return;
+                            }
+                        }
+                    }
+                    if (!foundField || !fieldOwner) {
+                        const existsOtherSide = isStatic
+                            ? cls.fields.some(f => f.name === fieldName)
+                            : cls.statics.some(f => f.name === fieldName);
+                        this.problems.push(problemAt("PTS0004", arg, existsOtherSide
+                            ? `@onChanged("${fieldName}") on a ${isStatic ? "static" : "non-static"} method can't watch ` +
+                                `a ${isStatic ? "non-static" : "static"} field: make the method ${isStatic ? "non-static" : "static"}`
+                            : `@onChanged("${fieldName}") names unknown ${isStatic ? "static " : ""}field "${fieldName}" on ${cls.name}`));
+                        return;
+                    }
+                    const unwatchable = new Set(["text", "list", "map", "set", "geoMesh", "navMesh", "navPath", "animator", "physicsComp", "event", "input", "devices", "void"]);
+                    if (unwatchable.has(foundField.type.k)) {
+                        this.problems.push(problemAt("PTS0004", arg, `@onChanged("${fieldName}") can't watch ${spoken(foundField.type)}: Changed watches numbers, booleans, Vec2, Vec3, Int3, Quat, PlayerID, enums, and entity references`));
+                        return;
+                    }
+                    event = `Changed<${isStatic ? `${fieldOwner.staticsName}.${foundField.purr}` : `${fieldOwner.name}.${foundField.purr}`}>`;
+                    changedField = { owner: fieldOwner, field: foundField, isStatic, paramCount: 0 };
+                    break;
+                }
                 case "on": {
                     kind = heardHere ? "local" : "on";
                     const arg = mark.args[0];
@@ -1186,6 +1361,8 @@ export class Classes {
                     return;
             }
         }
+        if (kind !== "view" && !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name))
+            this.problems.push(problemAt("PTS0006", node.name, `Rename ${name} using ASCII letters, digits and underscores for a simulated method`));
         // An override is the kind of what it replaces (notes/three/inheritance.md)
         let replaced;
         for (let at = cls.base; at && !replaced; at = at.base)
@@ -1218,6 +1395,7 @@ export class Classes {
                 event = replaced.event;
                 eventOf = replaced.eventOf;
                 eventPhysics = replaced.eventPhysics;
+                changedField = replaced.changedField;
                 verified = replaced.verified;
             }
             else if (!same) {
@@ -1264,6 +1442,30 @@ export class Classes {
             return;
         }
         if (kind === "local") {
+            if (changedField) {
+                if (node.parameters.length > 2) {
+                    this.problems.push(problemAt("PTS0004", node.parameters[2], `@onChanged("${changedField.field.name}") takes (), (newValue), or (oldValue, newValue)`));
+                    return;
+                }
+                for (const p of node.parameters) {
+                    if (p.type) {
+                        const given = this.typeOfNode(p.type, p.name);
+                        if (!given || !sameType(given, changedField.field.type)) {
+                            this.problems.push(problemAt("PTS0004", p, `@onChanged("${changedField.field.name}") parameter ${p.name.getText()} must match ${changedField.field.name}'s type (${spoken(changedField.field.type)})`));
+                            return;
+                        }
+                    }
+                }
+                const paramCount = node.parameters.length;
+                changedField = { ...changedField, paramCount };
+                cls.methods.push({
+                    name, node, owner: cls, kind, isStatic, event, eventOf, changedField, verified, withOwnership: false, isAsync,
+                    params: [], sender: null,
+                    returns: VOID, doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [],
+                    isAbstract: false,
+                });
+                return;
+            }
             // The page's code too, handed the event it hears
             const [first, ...rest] = node.parameters;
             const given = first?.type ? this.typeOfNode(first.type, first.name) : null;
@@ -1397,6 +1599,19 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type, component: "simulated" });
                 return;
             }
+            if (kind === "on" && changedField) {
+                const valueParamsCount = params.filter(x => !x.component).length;
+                if (valueParamsCount >= 2) {
+                    this.problems.push(problemAt("PTS0004", p, `@onChanged("${changedField.field.name}") takes (), (newValue), or (oldValue, newValue) (plus optional component parameters)`));
+                    return;
+                }
+                if (!sameType(type, changedField.field.type)) {
+                    this.problems.push(problemAt("PTS0004", p, `@onChanged("${changedField.field.name}") parameter ${p.name.text} must match ${changedField.field.name}'s type (${spoken(changedField.field.type)})`));
+                    return;
+                }
+                params.push({ name: p.name.text, node: p, type });
+                return;
+            }
             if (kind === "simulate" || kind === "on" || kind === "sample") {
                 const evtLabel = eventOf ? event : eventPhysics ? `Physics${eventPhysics}D.${event}` : `Events.${event}`;
                 this.problems.push(problemAt("PTS0004", p, kind === "simulate"
@@ -1464,9 +1679,14 @@ export class Classes {
             this.problems.push(problemAt("PTS0004", node.type ?? node.name, `a ${kind === "sample" ? "sample"
                 : "@" + kind} method gives nothing back`));
         }
+        if (changedField) {
+            const valueCount = params.filter(p => !p.component).length;
+            changedField = { ...changedField, paramCount: valueCount };
+        }
         const method = {
             name, node, owner: cls, kind, isStatic, event, eventOf, ...(eventPhysics ? { eventPhysics } : {}),
             ...(eventChunk ? { eventChunk: true } : {}),
+            ...(changedField ? { changedField } : {}),
             verified, withOwnership, isAsync, params, sender, returns, doc: docOf(node),
             purr: `${cls.name}_${name}`, after: [], before: [], isAbstract,
         };

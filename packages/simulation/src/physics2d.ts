@@ -47,7 +47,9 @@ export namespace Physics2D {
         readonly lockPositionX?: boolean;
         readonly lockPositionY?: boolean;
         readonly paused?: boolean;
+        /** Collision layer bitmask this body belongs to (default `1`). */
         readonly layer?: i32;
+        /** Collision mask of layers this body collides with and accepts queries from (default `-1`, all bits). Note: Box2D filtering is symmetric (`(body.layer & query.mask) !== 0 && (query.category & body.mask) !== 0`), so setting `mask: 0` also excludes the body from raycasts/overlaps. */
         readonly mask?: i32;
         readonly group?: i32;
     }
@@ -361,7 +363,9 @@ export namespace Physics2D {
     export interface QueryOptions {
         readonly ignore?: EntityTarget | null;
         readonly includeSensors?: boolean;
+        /** Query category bitmask checked symmetrically against each body's `mask` (default `-1`). */
         readonly category?: i32;
+        /** Bitmask of body `layer` bits this query can hit (default `-1`, all layers). */
         readonly mask?: i32;
         /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
         readonly rewind?: boolean;
@@ -375,7 +379,9 @@ export namespace Physics2D {
     export interface OverlapOptions {
         readonly angle?: f32;
         readonly includeSensors?: boolean;
+        /** Query category bitmask checked symmetrically against each body's `mask` (default `-1`). */
         readonly category?: i32;
+        /** Bitmask of body `layer` bits this query can hit (default `-1`, all layers). */
         readonly mask?: i32;
         /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
         readonly rewind?: boolean;
@@ -439,12 +445,15 @@ export namespace Physics2D {
         readonly length?: f32;
         readonly lowerSpringForce?: f32;
         readonly upperSpringForce?: f32;
+        /** Spring stiffness frequency in Hz. Passing `hertz` automatically enables the spring unless `enableSpring: false` is set. */
         readonly hertz?: f32;
+        /** Spring damping ratio (`0` = undamped, `1` = critically damped). */
         readonly dampingRatio?: f32;
         readonly minLength?: f32;
         readonly maxLength?: f32;
         readonly maxMotorForce?: f32;
         readonly motorSpeed?: f32;
+        /** Enable spring softness (inferred `true` when `hertz` is provided). */
         readonly enableSpring?: boolean;
         readonly enableLimit?: boolean;
         readonly enableMotor?: boolean;

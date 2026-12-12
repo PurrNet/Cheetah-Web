@@ -82,7 +82,6 @@ export declare class FramePacket {
     /** Every live entity by its identity. */
     private readonly byKey;
     /** The last frame's identities in row order (5 words a row), so a row that's the same entity needs no lookup. */
-    private lastIds;
     private ids;
     /** The entities the last parse found gone. */
     gone: PacketEntity[];
@@ -100,7 +99,6 @@ export declare class FramePacket {
     /** EVENTS' records, each a 40-byte header and its value; a record that isn't whole ends them. */
     private readHeard;
     private readEntities;
-    private previous;
     /** Those no longer in the packet: gone, said in `gone` until the next parse. */
     private retire;
     /** The match's entity of this identity, when it's in this frame's packet; null for none (all zeros) or one gone. */

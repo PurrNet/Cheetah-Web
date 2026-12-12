@@ -76,6 +76,14 @@ export function on(_event) {
     return () => { };
 }
 /**
+ * A method that runs when `field` on this simulated class changes value.
+ * Takes `()`, `(newValue)`, or `(oldValue, newValue)`.
+ * Add `@local` (and optionally `@verified`) to run on this machine instead of in the match.
+ */
+export function onChanged(_field) {
+    return () => { };
+}
+/**
  * A player's action, which the page calls on an entity (`runner.goTo(at)`): sent to the server and run in the match's
  * tick on every machine. Takes `sender: Sender` (or `sender?: Sender`) or is marked `@withOwnership`.
  */
@@ -89,6 +97,10 @@ export function view(_method, _context) { }
  * marked `@on(...)`: it runs on this machine as it hears the event (`@on(Hit) @local flash(hit: Hit)`), to show it.
  */
 export function local(_member, _context) { }
+/** Ease prediction corrections on a number, Vec2 or Vec3 in views. Simulation reads stay exact. */
+export function position(_member, _context) { }
+/** Ease corrections and interpolate along the shortest arc on a Quat or an angle in radians. */
+export function rotation(_member, _context) { }
 /**
  * With `@on(...) @local`: the method hears the event once the server confirmed the tick it happened in, never a
  * prediction a rollback takes back (`@on(Died) @local @verified showDeath(d: Died)`).
@@ -183,6 +195,10 @@ export class Simulated {
     /** Removes ownership of this entity, at the end of the tick. Simulated code's. */
     removeOwnership() {
         throw simulatedOnly(`${nameOf(this.constructor)}.removeOwnership()`, "a change to the match");
+    }
+    /** Cuts view interpolation and correction smoothing for this entity on this tick (teleports, respawns). Simulated code's. */
+    snap() {
+        throw simulatedOnly(`${nameOf(this.constructor)}.snap()`, "a change to the match");
     }
     /** Destroys it, at the end of the tick. Simulated code's. */
     destroy() { throw simulatedOnly(`${nameOf(this.constructor)}.destroy()`, "a change to the match"); }
@@ -318,6 +334,7 @@ export function definedEntityObject(info, entity, host) {
         send() { throw simulatedOnly(`${info.name}.send(...)`, "a change to the match"); },
         giveOwnership() { throw simulatedOnly(`${info.name}.giveOwnership(...)`, "a change to the match"); },
         removeOwnership() { throw simulatedOnly(`${info.name}.removeOwnership()`, "a change to the match"); },
+        snap() { throw simulatedOnly(`${info.name}.snap()`, "a change to the match"); },
         destroy() { throw simulatedOnly(`${info.name}.destroy()`, "a change to the match"); },
     };
     for (const slot of info.slots) {
@@ -380,7 +397,7 @@ export function bindSimulated(type, info) {
         Object.defineProperty(type, field, {
             configurable: true,
             get() {
-                const host = hosts.find(h => h.game === info.game || h.game.typesHash === info.game.typesHash);
+                const host = hosts.find(h => h.matchesGame(info.game));
                 const val = host && info.statics ? host.singleValues(info.statics)?.[purr] : undefined;
                 return val !== undefined ? host.pageValue(val) : fallback;
             },
@@ -411,6 +428,55 @@ export function bindSimulated(type, info) {
                 this[HOST].sendCommand(command, sent, this[ENTITY]);
             },
         });
+    }
+}
+/**
+ * @internal After a live hot reload changes a component or static singleton's layout, define getters on existing
+ * bound classes for any fields added in the reloaded schema so page code can read them without a full page reload.
+ */
+export function refreshSimulatedBindings(host, schemaTypes) {
+    for (const { type, info } of boundClasses) {
+        if (!host.matchesGame(info.game))
+            continue;
+        const compSchema = schemaTypes.find(t => t.name === info.component.name);
+        if (compSchema) {
+            const proto = type.prototype;
+            for (const f of compSchema.fields) {
+                if (f.name.startsWith("_"))
+                    continue;
+                if (f.name in proto)
+                    continue;
+                const purrName = f.name;
+                Object.defineProperty(proto, purrName, {
+                    configurable: true,
+                    get() { return this[HOST].pageValue(this[HOST].valuesOf(this[ENTITY], info.component)?.[purrName]); },
+                    set(_) { throw pageWrites(this, purrName); },
+                });
+            }
+        }
+        const staticsName = info.statics?.name ?? `${info.name}Statics`;
+        const staticsSchema = schemaTypes.find(t => t.name === staticsName);
+        if (staticsSchema) {
+            for (const f of staticsSchema.fields) {
+                if (f.name.startsWith("_"))
+                    continue;
+                if (f.name in type)
+                    continue;
+                const purrName = f.name;
+                Object.defineProperty(type, purrName, {
+                    configurable: true,
+                    get() {
+                        const active = hosts.find(h => h.matchesGame(info.game));
+                        const val = active ? active.singleValuesByName(staticsName)?.[purrName] : undefined;
+                        return val !== undefined ? active.pageValue(val) : undefined;
+                    },
+                    set(_) {
+                        throw new PurrError("PWB0015", `the page set ${info.name}.${purrName}, which is the match's: change it in ` +
+                            "simulated code, as a @command method the page calls");
+                    },
+                });
+            }
+        }
     }
 }
 //# sourceMappingURL=authoring.js.map

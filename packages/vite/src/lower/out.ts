@@ -21,6 +21,12 @@ export class Out {
         this.origins.push(node ? originOf(node) : this.lastOrigin());
     }
 
+    /** A generated line with no TypeScript origin (e.g. vite.config.ts settings). */
+    raw(indent: number, text: string): void {
+        this.lines.push("    ".repeat(indent) + text);
+        this.origins.push(null);
+    }
+
     /** `///` lines of a doc comment. */
     doc(indent: number, text: string, node: ts.Node): void {
         if (!text) return;

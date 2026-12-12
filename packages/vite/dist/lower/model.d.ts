@@ -23,7 +23,21 @@ export type PType = {
 } | {
     readonly k: "geoBounds";
 } | {
+    readonly k: "navMesh";
+} | {
+    readonly k: "navPathStatus";
+} | {
+    readonly k: "navPath";
+} | {
+    readonly k: "navHit";
+} | {
+    readonly k: "navNearest";
+} | {
     readonly k: "chunk";
+} | {
+    readonly k: "audience";
+} | {
+    readonly k: "visibilityGroup";
 } | {
     readonly k: "behaviorStatus";
 } | {
@@ -102,7 +116,14 @@ export declare const TEXT: PType;
 export declare const BODY_TYPE: PType;
 export declare const GEO_MESH: PType;
 export declare const GEO_BOUNDS: PType;
+export declare const NAV_MESH: PType;
+export declare const NAV_PATH_STATUS: PType;
+export declare const NAV_PATH: PType;
+export declare const NAV_HIT: PType;
+export declare const NAV_NEAREST: PType;
 export declare const CHUNK: PType;
+export declare const AUDIENCE: PType;
+export declare const VISIBILITY_GROUP: PType;
 export declare const BEHAVIOR_STATUS: PType;
 export declare const ANIMATOR: PType;
 export declare const ANIM_STATE_INFO: PType;
@@ -115,6 +136,7 @@ export declare function purrType(type: PType): string;
 export declare function spoken(type: PType): string;
 export declare function sameType(a: PType, b: PType): boolean;
 export interface SimField {
+    readonly correction: "Position" | "Rotation" | undefined;
     readonly name: string;
     /** Its name in Purr: a Purr keyword gets a _. */
     readonly purr: string;
@@ -146,6 +168,13 @@ export interface SimMethod {
     readonly eventPhysics?: 2 | 3;
     /** `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`: chunk lifecycle event on the chunk entity. */
     readonly eventChunk?: boolean;
+    /** `@onChanged("field")` (match-side or `@local`): watches a simulated field for changes. */
+    readonly changedField?: {
+        readonly owner: SimClass;
+        readonly field: SimField;
+        readonly isStatic: boolean;
+        readonly paramCount: 0 | 1 | 2;
+    };
     /** `@on(...) @local @verified`: heard once the server confirmed the event's tick. */
     readonly verified: boolean;
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */

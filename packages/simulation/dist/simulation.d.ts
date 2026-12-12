@@ -12,21 +12,29 @@ export interface TimeTravelOptions {
 }
 /** Snapshot of time-travel and replay state (`sim.travel`). */
 export interface TravelInfo {
+    /** Current session mode: `"off"`, `"none"`, `"live"`, `"paused"`, or `"replay"`. */
     readonly state: "off" | "none" | "live" | "paused" | "replay";
+    /** First tick recorded in the current session or replay. */
     readonly first: number;
+    /** Oldest tick index whose full snapshot is still kept in the time-travel ring buffer (not a snapshot count). */
     readonly kept: number;
+    /** Latest simulated tick index. */
     readonly last: number;
+    /** Tick index currently displayed by the view layer. */
     readonly shown: number;
     readonly tickRate: number;
     readonly paused: boolean;
     readonly replaying: boolean;
     readonly playing: boolean;
+    /** Number of ticks checked against recorded hashes during replay/desync checks. */
     readonly checked: number;
+    /** Number of ticks whose world hash diverged (`0` = deterministic). */
     readonly differs: number;
     readonly unreadable: number;
     readonly otherBuild: number;
     readonly background: boolean;
     readonly followed: number;
+    /** Hex world hash at `shown` (available when paused, replaying, or after a check). */
     readonly hash: string;
     readonly expected: string;
     readonly got: string;
@@ -83,6 +91,7 @@ export interface Status {
 /** @internal purr.js, as the page reaches it (platform/web/purr.js). */
 export interface PurrPage {
     start(): Promise<void>;
+    dispose?(): void;
     frame(): void;
     exports(): PageExports | null;
     memory(): WebAssembly.Memory | null;
@@ -188,6 +197,8 @@ export declare class Simulation implements SimulatedHost {
     private viewWantEnabled;
     private lastGameHash;
     private closed;
+    private reloadNumber;
+    private pendingHotReload;
     private failure;
     private lastStatus;
     private statusFrame;
@@ -220,6 +231,7 @@ export declare class Simulation implements SimulatedHost {
     /**
      * Restores the match from in-memory checkpoint bytes, migrating world state by name (`purr_migrate`) if this
      * build's data layout changed. Returns false if the runtime refused the checkpoint.
+     * Call `frame(0)` (or wait for the next `frame()`) to refresh the view packet before reading restored fields.
      */
     loadCheckpoint(bytes: Uint8Array): boolean;
     /**
@@ -340,6 +352,10 @@ export declare class Simulation implements SimulatedHost {
     private reread;
     /** Records what bitset the packet currently in hand was written with. */
     private takeSent;
+    /** @internal SimulatedHost's: whether `game` is this simulation's current or pre-HMR game. */
+    matchesGame(game: Game): boolean;
+    /** @internal SimulatedHost's: singleton values looked up by Purr type name (used across HMR). */
+    singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     private isOurGame;
     /** Installs a schema (at startup, on layout change, or on live hot reload) and remaps wanted types by name. */
     private applySchema;

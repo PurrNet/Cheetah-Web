@@ -1,4 +1,5 @@
 import ts from "@typescript/typescript6";
+import { type SimAnimatorController } from "./animator.js";
 import { type PType, type Problem, type SimClass, type SimEntity } from "./model.js";
 import { type PhysicsDim } from "./physics.js";
 /** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
@@ -10,6 +11,8 @@ export declare class Classes {
     readonly byNode: Map<ts.ClassDeclaration, SimClass>;
     readonly entities: SimEntity[];
     readonly byEntityNode: Map<ts.VariableDeclaration, SimEntity>;
+    readonly animatorControllers: SimAnimatorController[];
+    readonly byAnimatorControllerNode: Map<ts.VariableDeclaration, SimAnimatorController>;
     readonly problems: Problem[];
     /** Which physics package the game uses (3 = Box3D, 2 = Box2D), or null when none. */
     physics: PhysicsDim | null;
@@ -21,6 +24,7 @@ export declare class Classes {
     timeScaleOrigin: ts.Node | null;
     /** Built-in packages detected in simulated TypeScript. */
     usesGeometry: boolean;
+    usesNavigation: boolean;
     usesChunks: boolean;
     usesBehaviorTrees: boolean;
     usesAnimator: boolean;
@@ -38,6 +42,9 @@ export declare class Classes {
     usePhysics(dim: PhysicsDim, at: ts.Node): void;
     /** The defined entity of a variable symbol's declaration. */
     entityOf(symbol: ts.Symbol | undefined): SimEntity | undefined;
+    /** The defined AnimatorController of a variable symbol's declaration. */
+    animatorControllerOf(symbol: ts.Symbol | undefined): SimAnimatorController | undefined;
+    private findAnimatorController;
     /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
     bodyDimFor(cls: SimClass): PhysicsDim | null;
     private scanPhysics;

@@ -131,7 +131,7 @@ export interface Keyboard {
 }
 
 export interface Mouse {
-    /** Where it is on the game's element, in pixels from its top left. */
+    /** Where it is on the game's element, in pixels from its bottom left (`y` increases upward). */
     readonly position: import("./math.js").Vec2;
     readonly delta: import("./math.js").Vec2;
     readonly scroll: import("./math.js").Vec2;
@@ -187,6 +187,16 @@ export function on<E>(_event: abstract new (...args: never[]) => E):
 }
 
 /**
+ * A method that runs when `field` on this simulated class changes value.
+ * Takes `()`, `(newValue)`, or `(oldValue, newValue)`.
+ * Add `@local` (and optionally `@verified`) to run on this machine instead of in the match.
+ */
+export function onChanged(_field: string):
+    (method: Function, context: ClassMethodDecoratorContext) => void {
+    return () => {};
+}
+
+/**
  * A player's action, which the page calls on an entity (`runner.goTo(at)`): sent to the server and run in the match's
  * tick on every machine. Takes `sender: Sender` (or `sender?: Sender`) or is marked `@withOwnership`.
  */
@@ -203,6 +213,12 @@ export function view(_method: Function, _context: ClassMethodDecoratorContext): 
  * marked `@on(...)`: it runs on this machine as it hears the event (`@on(Hit) @local flash(hit: Hit)`), to show it.
  */
 export function local(_member: undefined | Function, _context: ClassFieldDecoratorContext | ClassMethodDecoratorContext): void {}
+
+/** Ease prediction corrections on a number, Vec2 or Vec3 in views. Simulation reads stay exact. */
+export function position(_member: undefined, _context: ClassFieldDecoratorContext): void {}
+
+/** Ease corrections and interpolate along the shortest arc on a Quat or an angle in radians. */
+export function rotation(_member: undefined, _context: ClassFieldDecoratorContext): void {}
 
 /**
  * With `@on(...) @local`: the method hears the event once the server confirmed the tick it happened in, never a
@@ -318,6 +334,8 @@ export interface HeardInfo {
     readonly isStatic: boolean;
     /** Heard once the server confirmed the tick (the verified record), not as predicted. */
     readonly verified: boolean;
+    /** Present for `@onChanged(field) @local`: number of callback arguments (`0`, `1` for `(newValue)`, or `2` for `(oldValue, newValue)`). */
+    readonly changedParams?: 0 | 1 | 2;
 }
 
 /** @internal What the build binds to an event class: its name in the game, and its fields'. */
@@ -330,9 +348,11 @@ export interface EventInfo {
 /** @internal What an object of a simulated class reads the match through: the running Simulation. */
 export interface SimulatedHost {
     readonly game: Game;
+    matchesGame(game: Game): boolean;
     valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
+    singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     placeOf(entity: object): { position: Vec3; rotation: Quat } | undefined;
     ownerOf(entity: object): number;
     isOwner(entity: object): boolean;
@@ -360,10 +380,13 @@ export interface EntityHandle extends Entity {
     readonly rotation: Quat;
     readonly owner: PlayerID;
     readonly isOwner: boolean;
+    /** Whether the entity is still alive. In simulated code, requires a typed `Simulated` or `defineEntity` reference; on the page, works on any `EntityHandle`. */
     readonly alive: boolean;
     send<E extends MatchEvent>(event: abstract new () => E, values?: EventValues<E>): void;
     giveOwnership(player: PlayerID): void;
     removeOwnership(): void;
+    /** Cuts view interpolation and correction smoothing for this entity on this tick (teleports, respawns). Simulated code's. */
+    snap(): void;
     destroy(): void;
 }
 
@@ -493,6 +516,11 @@ export abstract class Simulated {
     /** Removes ownership of this entity, at the end of the tick. Simulated code's. */
     removeOwnership(): void {
         throw simulatedOnly(`${nameOf(this.constructor)}.removeOwnership()`, "a change to the match");
+    }
+
+    /** Cuts view interpolation and correction smoothing for this entity on this tick (teleports, respawns). Simulated code's. */
+    snap(): void {
+        throw simulatedOnly(`${nameOf(this.constructor)}.snap()`, "a change to the match");
     }
 
     /** Destroys it, at the end of the tick. Simulated code's. */
@@ -639,6 +667,7 @@ export function definedEntityObject<D extends EntityDefinition>(
         send(): never { throw simulatedOnly(`${info.name}.send(...)`, "a change to the match"); },
         giveOwnership(): never { throw simulatedOnly(`${info.name}.giveOwnership(...)`, "a change to the match"); },
         removeOwnership(): never { throw simulatedOnly(`${info.name}.removeOwnership()`, "a change to the match"); },
+        snap(): never { throw simulatedOnly(`${info.name}.snap()`, "a change to the match"); },
         destroy(): never { throw simulatedOnly(`${info.name}.destroy()`, "a change to the match"); },
     };
     for (const slot of info.slots) {
@@ -704,7 +733,7 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
         Object.defineProperty(type, field, {
             configurable: true,
             get() {
-                const host = hosts.find(h => h.game === info.game || h.game.typesHash === info.game.typesHash);
+                const host = hosts.find(h => h.matchesGame(info.game));
                 const val = host && info.statics ? host.singleValues(info.statics)?.[purr] : undefined;
                 return val !== undefined ? host!.pageValue(val) : fallback;
             },
@@ -734,5 +763,53 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
                 this[HOST].sendCommand(command, sent, this[ENTITY]);
             },
         });
+    }
+}
+
+/**
+ * @internal After a live hot reload changes a component or static singleton's layout, define getters on existing
+ * bound classes for any fields added in the reloaded schema so page code can read them without a full page reload.
+ */
+export function refreshSimulatedBindings(
+    host: SimulatedHost,
+    schemaTypes: readonly { readonly name: string; readonly fields: readonly { readonly name: string }[] }[],
+): void {
+    for (const { type, info } of boundClasses) {
+        if (!host.matchesGame(info.game)) continue;
+        const compSchema = schemaTypes.find(t => t.name === info.component.name);
+        if (compSchema) {
+            const proto = type.prototype as Record<string, unknown>;
+            for (const f of compSchema.fields) {
+                if (f.name.startsWith("_")) continue;
+                if (f.name in proto) continue;
+                const purrName = f.name;
+                Object.defineProperty(proto, purrName, {
+                    configurable: true,
+                    get(this: Simulated) { return this[HOST].pageValue(this[HOST].valuesOf(this[ENTITY], info.component)?.[purrName]); },
+                    set(this: Simulated, _: unknown) { throw pageWrites(this, purrName); },
+                });
+            }
+        }
+        const staticsName = info.statics?.name ?? `${info.name}Statics`;
+        const staticsSchema = schemaTypes.find(t => t.name === staticsName);
+        if (staticsSchema) {
+            for (const f of staticsSchema.fields) {
+                if (f.name.startsWith("_")) continue;
+                if (f.name in type) continue;
+                const purrName = f.name;
+                Object.defineProperty(type, purrName, {
+                    configurable: true,
+                    get() {
+                        const active = hosts.find(h => h.matchesGame(info.game));
+                        const val = active ? active.singleValuesByName(staticsName)?.[purrName] : undefined;
+                        return val !== undefined ? active!.pageValue(val) : undefined;
+                    },
+                    set(_: unknown) {
+                        throw new PurrError("PWB0015", `the page set ${info.name}.${purrName}, which is the match's: change it in ` +
+                            "simulated code, as a @command method the page calls");
+                    },
+                });
+            }
+        }
     }
 }

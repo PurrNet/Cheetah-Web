@@ -1,6 +1,6 @@
 {
   "name": "create-purr",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "npm create purr: a new Vite + TypeScript + Three.js project with a PurrNet Framework game in it, which runs with npm run dev.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

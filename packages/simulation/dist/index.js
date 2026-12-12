@@ -4,11 +4,13 @@
 export { Session, Simulation } from "./simulation.js";
 export { PurrError } from "./errors.js";
 export { Quat, Vec2, Vec3 } from "./math.js";
-export { after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, simulate, Simulated, Stages, verified, view, View, withOwnership, } from "./authoring.js";
+export { after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, onChanged, position, rotation, simulate, Simulated, Stages, verified, view, View, withOwnership, } from "./authoring.js";
 export { Physics3D } from "./physics3d.js";
 export { Physics2D } from "./physics2d.js";
 export { Geometry, PurrMeshCollider } from "./geometry.js";
+export { Navigation, PathStatus } from "./navigation.js";
 export { Chunk, Chunks, Int3 } from "./chunks.js";
+export { Audience, Visibility, VisibilityGroup } from "./visibility.js";
 export { BehaviorStatus, BehaviorTree } from "./behavior-trees.js";
-export { PurrAnimator } from "./animator.js";
+export { AnimatorController, PurrAnimator } from "./animator.js";
 //# sourceMappingURL=index.js.map

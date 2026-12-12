@@ -12,6 +12,8 @@ export interface BuildServerOptions {
     readonly maxPlayers?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
+    /** Hand the match over to another peer when the host leaves. */
+    readonly hostMigration?: boolean;
     /** Explicit path to the `purr` executable (otherwise `PURR_COMMAND`, package toolchain, or `PATH`). */
     readonly purr?: string;
     /**

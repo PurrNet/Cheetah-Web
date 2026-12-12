@@ -10,7 +10,7 @@ export type { Command, Component, Entity, Game, GameFile, Rotation, Singleton, V
 export { Quat, Vec2, Vec3 } from "./math.js";
 export type { f32, i32 } from "./math.js";
 export {
-    after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, simulate, Simulated, Stages,
+    after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, onChanged, position, rotation, simulate, Simulated, Stages,
     verified, view, View, withOwnership,
 } from "./authoring.js";
 export type {
@@ -44,8 +44,25 @@ export { Physics3D } from "./physics3d.js";
 export type { BodyType } from "./physics3d.js";
 export { Physics2D } from "./physics2d.js";
 export { Geometry, PurrMeshCollider } from "./geometry.js";
+export { Navigation, PathStatus } from "./navigation.js";
 export { Chunk, Chunks, Int3 } from "./chunks.js";
+export { Audience, Visibility, VisibilityGroup } from "./visibility.js";
 export { BehaviorStatus, BehaviorTree } from "./behavior-trees.js";
 export type { BehaviorNode } from "./behavior-trees.js";
-export { PurrAnimator } from "./animator.js";
-export type { AnimatorStateInfo, AnimatorTransitionInfo, PurrAnimatorOptions } from "./animator.js";
+export { AnimatorController, PurrAnimator } from "./animator.js";
+export type {
+    AnimatorBlend1DChildDef,
+    AnimatorBlend1DDef,
+    AnimatorClipEventDef,
+    AnimatorConditionDef,
+    AnimatorConditionOp,
+    AnimatorControllerDef,
+    AnimatorLayerDef,
+    AnimatorParamDef,
+    AnimatorParamKind,
+    AnimatorStateDef,
+    AnimatorStateInfo,
+    AnimatorTransitionDef,
+    AnimatorTransitionInfo,
+    PurrAnimatorOptions,
+} from "./animator.js";

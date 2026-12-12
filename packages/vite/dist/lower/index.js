@@ -1,10 +1,12 @@
 // The TypeScript front end (notes/three/typescript.md): a project's simulated classes, read through TypeScript's own
 // checker, lowered to one Purr file that purr builds. Each Purr line knows the TypeScript it came from, and what the
 // lowering refuses is said at its TypeScript place. Also what the page's bundle keeps of each class (Binding).
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import ts from "@typescript/typescript6";
+import { collectAnimatorAssets, emitAnimatorControllers } from "./animator.js";
 import { Classes, ownName } from "./classes.js";
-import { anyNeeds, Code, componentName, componentsOf, floatText, mergeNeeds, Needs, purrText, sortedStatics, SUPPORT, textOf, zeroOf, } from "./code.js";
+import { anyNeeds, Code, componentName, componentsOf, floatText, intText, mergeNeeds, Needs, purrText, sortedStatics, SUPPORT, textOf, zeroOf, } from "./code.js";
 import { problemAt, purrLocal, purrType, } from "./model.js";
 import { Out } from "./out.js";
 import { Tree } from "./tree.js";
@@ -75,19 +77,36 @@ export class Frontend {
             packages.push("box2d");
         if (classes.usesGeometry)
             packages.push("geometry");
+        if (classes.usesNavigation)
+            packages.push("navigation");
         if (classes.usesChunks)
             packages.push("chunks");
         if (classes.usesBehaviorTrees)
             packages.push("behaviortrees");
         if (classes.usesAnimator)
             packages.push("animator");
-        return { purr: out.text(), packages, origins: out.origins, problems, files: bindings, texts,
+        const assets = collectAnimatorAssets(classes.animatorControllers);
+        const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
+        return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, files: bindings, texts,
             empty: classes.all.length === 0 && classes.entities.length === 0 };
     }
 }
 function failed(file, code, message) {
-    return { purr: "", packages: [], origins: [], problems: [{ code, file, line: 1, column: 1, message }], files: new Map(),
+    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line: 1, column: 1, message }], files: new Map(),
         texts: new Map(), empty: true };
+}
+/** Both the page and the native server need every clip referenced by the lowered program. */
+export function writeAssets(folder, lowered) {
+    let changed = false;
+    for (const [path, bytes] of lowered.assets) {
+        const target = join(folder, path);
+        if (existsSync(target) && readFileSync(target).equals(bytes))
+            continue;
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, bytes);
+        changed = true;
+    }
+    return changed;
 }
 function flatten(text) {
     return ts.flattenDiagnosticMessageText(text, "\n");
@@ -110,6 +129,8 @@ class Writer {
     shownIndex = new Map();
     /** The functions of SUPPORT the game's code calls, written once after it. */
     support = new Set();
+    /** Generated per-type support helpers (e.g. Visibility component wrappers), written once after SUPPORT. */
+    customSupport = new Map();
     /** Defined entities with compound parts / tilemaps that need a `purrAttachParts_<Name>` helper. */
     attachParts = new Set();
     /** The Views, as their methods were lowered. */
@@ -123,23 +144,25 @@ class Writer {
     }
     write() {
         const out = this.out;
-        out.line(0, "// Written by @purrnet/vite from the game's simulated TypeScript. Don't edit it: it's written again", null);
-        out.line(0, "// each time the TypeScript changes, and purr's errors in it are said at the TypeScript's lines.", null);
+        out.raw(0, "// Written by @purrnet/vite from the game's simulated TypeScript. Don't edit it: it's written again");
+        out.raw(0, "// each time the TypeScript changes, and purr's errors in it are said at the TypeScript's lines.");
         if (this.classes.physics) {
             out.line(0, `using Box${this.classes.physics}D;`, this.classes.physicsOrigin);
         }
-        out.line(0, "settings", null);
-        out.line(0, "{", null);
-        out.line(1, `title = ${JSON.stringify(this.settings.title)};`, null);
+        out.raw(0, "settings");
+        out.raw(0, "{");
+        out.raw(1, `title = ${JSON.stringify(this.settings.title)};`);
         if (this.settings.tickRate !== undefined)
-            out.line(1, `tickRate = ${this.settings.tickRate};`, null);
+            out.raw(1, `tickRate = ${this.settings.tickRate};`);
         if (this.settings.maxPlayers !== undefined)
-            out.line(1, `maxPlayers = ${this.settings.maxPlayers};`, null);
+            out.raw(1, `maxPlayers = ${this.settings.maxPlayers};`);
         if (this.settings.maxRewind !== undefined && this.settings.maxRewind > 0)
-            out.line(1, `maxRewind = ${this.settings.maxRewind};`, null);
-        out.line(0, "}", null);
+            out.raw(1, `maxRewind = ${this.settings.maxRewind};`);
+        if (this.settings.hostMigration)
+            out.raw(1, "hostMigration = true;");
+        out.raw(0, "}");
         out.blank();
-        out.line(0, "scene Main { }", null);
+        out.raw(0, "scene Main { }");
         for (const cls of this.classes.all) {
             this.numberViews(cls);
             this.declare(cls);
@@ -147,6 +170,7 @@ class Writer {
         for (const ent of this.classes.entities) {
             this.declareEntity(ent);
         }
+        emitAnimatorControllers(out, this.classes.animatorControllers);
         if (this.classes.timeScaled)
             this.writeMatchTime();
         this.settleHelpers();
@@ -217,6 +241,11 @@ class Writer {
             for (const line of SUPPORT[name])
                 out.line(0, line, null);
         }
+        for (const name of [...this.customSupport.keys()].sort()) {
+            out.blank();
+            for (const line of this.customSupport.get(name))
+                out.line(0, line, null);
+        }
         return out;
     }
     /** A defined entity's marker component (`component Crate { }`). */
@@ -240,7 +269,7 @@ class Writer {
         };
         const helper = new Code({
             checker: this.checker, classes: this.classes, tree: this.tree, helperNeeds: this.helperNeeds,
-            shownIndex: this.shownIndex, support: this.support, use: () => { }, useAny: () => { },
+            shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport, use: () => { }, useAny: () => { },
         }, dummyMethod, new Out(), this.problems);
         const lines = helper.compileEntityParts(ent);
         if (!lines.length)
@@ -408,7 +437,8 @@ class Writer {
     field(field, withDefault) {
         this.out.doc(1, field.doc, field.node);
         const value = withDefault && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
-        this.out.line(1, `${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
+        const mark = field.correction ? `[${field.correction}] ` : "";
+        this.out.line(1, `${mark}${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
     }
     /** A field's initializer, as Purr's default: a constant. null for the type's zero. */
     constant(node, type) {
@@ -433,8 +463,29 @@ class Writer {
                 const n = number(e.operand);
                 return n === null ? null : -n;
             }
+            if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.TildeToken) {
+                const n = number(e.operand);
+                return n !== null && Number.isInteger(n) ? ~n : null;
+            }
             if (ts.isParenthesizedExpression(e))
                 return number(e.expression);
+            if (ts.isBinaryExpression(e)) {
+                const l = number(e.left);
+                const r = number(e.right);
+                if (l === null || r === null)
+                    return null;
+                switch (e.operatorToken.kind) {
+                    case ts.SyntaxKind.PlusToken: return l + r;
+                    case ts.SyntaxKind.MinusToken: return l - r;
+                    case ts.SyntaxKind.AsteriskToken: return l * r;
+                    case ts.SyntaxKind.LessThanLessThanToken: return Number.isInteger(l) && Number.isInteger(r) ? (l << r) : null;
+                    case ts.SyntaxKind.GreaterThanGreaterThanToken: return Number.isInteger(l) && Number.isInteger(r) ? (l >> r) : null;
+                    case ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken: return Number.isInteger(l) && Number.isInteger(r) ? (l >>> r) : null;
+                    case ts.SyntaxKind.BarToken: return Number.isInteger(l) && Number.isInteger(r) ? (l | r) : null;
+                    case ts.SyntaxKind.AmpersandToken: return Number.isInteger(l) && Number.isInteger(r) ? (l & r) : null;
+                    case ts.SyntaxKind.CaretToken: return Number.isInteger(l) && Number.isInteger(r) ? (l ^ r) : null;
+                }
+            }
             return null;
         };
         const refuse = (why) => {
@@ -452,9 +503,15 @@ class Writer {
                     this.problems.push(problemAt("PTS0005", node, `this field is an i32, and ${node.getText()} is a fraction`));
                     return null;
                 }
+                if (type.k === "int" && (n < -2147483648 || n > 2147483647)) {
+                    this.problems.push(problemAt("PTS0005", node, "an i32 field needs a value between -2147483648 and 2147483647"));
+                    return null;
+                }
+                if (!Number.isFinite(Math.fround(n)))
+                    return refuse("a finite f32 number");
                 if (n === 0)
                     return null;
-                return type.k === "int" ? String(n) : floatText(n);
+                return type.k === "int" ? intText(n) : floatText(n);
             }
             case "bool": {
                 const expr = resolveConst(node) ?? node;
@@ -551,6 +608,52 @@ class Writer {
                 return refuse(`${type.k === "quat" ? "Quat.identity" : "Vec3.zero"}, or new ${type.k === "vec2" ? "Vec2"
                     : type.k === "vec3" ? "Vec3" : "Quat"}(...) of numbers written there`);
             }
+            case "geoMesh":
+                if (ts.isNewExpression(node) && node.getText().replace(/\s+/g, "") === "newGeometry.Mesh()")
+                    return null;
+                return refuse("new Geometry.Mesh()");
+            case "geoBounds":
+                if (ts.isNewExpression(node) && node.getText().replace(/\s+/g, "") === "newGeometry.Bounds()")
+                    return null;
+                return refuse("new Geometry.Bounds()");
+            case "navMesh":
+                if (ts.isNewExpression(node) && node.getText().replace(/\s+/g, "") === "newNavigation.NavMesh()")
+                    return null;
+                return refuse("new Navigation.NavMesh()");
+            case "audience": {
+                const text = node.getText().replace(/\s+/g, "");
+                if (text === "Audience.none")
+                    return null;
+                if (text === "Audience.all")
+                    return "Audience.All";
+                return refuse("Audience.none or Audience.all");
+            }
+            case "visibilityGroup": {
+                const text = node.getText().replace(/\s+/g, "");
+                if (text === "VisibilityGroup.none")
+                    return null;
+                return refuse("VisibilityGroup.none");
+            }
+            case "navPathStatus": {
+                const text = node.getText().replace(/\s+/g, "");
+                if (text === "PathStatus.Complete" || text === "Navigation.PathStatus.Complete")
+                    return null;
+                if (text === "PathStatus.Partial" || text === "Navigation.PathStatus.Partial")
+                    return "Navigation.PathStatus.Partial";
+                if (text === "PathStatus.Invalid" || text === "Navigation.PathStatus.Invalid")
+                    return "Navigation.PathStatus.Invalid";
+                return refuse("PathStatus.Complete, PathStatus.Partial or PathStatus.Invalid");
+            }
+            case "behaviorStatus": {
+                const text = node.getText().replace(/\s+/g, "");
+                if (text === "BehaviorStatus.Running")
+                    return null;
+                if (text === "BehaviorStatus.Success")
+                    return "BehaviorTrees.Status.Success";
+                if (text === "BehaviorStatus.Failure")
+                    return "BehaviorTrees.Status.Failure";
+                return refuse("BehaviorStatus.Running, BehaviorStatus.Success or BehaviorStatus.Failure");
+            }
             default:
                 return refuse("a value written there");
         }
@@ -606,7 +709,7 @@ class Writer {
     code(method, out, problems = this.problems, as, writing = true) {
         const context = {
             checker: this.checker, classes: this.classes, tree: this.tree, helperNeeds: this.helperNeeds,
-            shownIndex: this.shownIndex, support: this.support,
+            shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport,
             use: v => { if (writing && !this.written.has(v.key))
                 this.pending.push(v); },
             useAny: d => { if (writing && !this.written.has(d.key))
@@ -913,8 +1016,13 @@ class Writer {
         }
         else if (method.kind === "on") {
             const event = method.event === "Started" ? "EarlySpawned" : method.event;
-            const param = method.params.find(p => p.type.k === "event");
-            out.line(0, `${method.isAsync ? "async " : ""}event(${event}${param ? ` ${name(param.name)}` : ""}) ${purr}(${params.join(", ")})`, method.node.name);
+            if (method.changedField) {
+                out.line(0, `${method.isAsync ? "async " : ""}event(${event} purrChange) ${purr}(${params.join(", ")})`, method.node.name);
+            }
+            else {
+                const param = method.params.find(p => p.type.k === "event");
+                out.line(0, `${method.isAsync ? "async " : ""}event(${event}${param ? ` ${name(param.name)}` : ""}) ${purr}(${params.join(", ")})`, method.node.name);
+            }
         }
         else {
             const values = method.params.filter(p => !p.component).map(p => `${purrType(p.type)} ${name(p.name)}`);
@@ -947,6 +1055,14 @@ class Writer {
     writeBehaviorTrees() {
         const out = this.out;
         for (const cls of this.classes.all) {
+            const usedTrees = cls.behaviorTrees.filter(b => b.used);
+            if (usedTrees.length > 1) {
+                for (const extra of usedTrees.slice(1)) {
+                    this.problems.push(problemAt("PTS0002", extra.node.name, `${cls.name} runs more than one BehaviorTree (${usedTrees[0].name} and ${extra.name}), ` +
+                        `and each Simulated class holds one BehaviorTrees.Agent (running a second tree in the same tick would be skipped): ` +
+                        `combine them into a single BehaviorTree (for example with BehaviorTree.sequence / BehaviorTree.succeeder)`));
+                }
+            }
             for (const bt of cls.behaviorTrees) {
                 if (!bt.used)
                     continue;
@@ -1059,7 +1175,7 @@ class Writer {
                 const calledName = node.expression.name.text;
                 const called = this.tree.method(calledName, cls);
                 if ((called && called.kind !== "view" && called.kind !== "local" && called.kind !== "command")
-                    || calledName === "giveOwnership" || calledName === "removeOwnership") {
+                    || calledName === "giveOwnership" || calledName === "removeOwnership" || calledName === "snap") {
                     this.problems.push(problemAt("PTS0007", node, `${method.name} is ${what}, this machine's, and ` +
                         `${calledName} is the match's code, which the page doesn't have: compute what the view needs ` +
                         "in the view, or keep it in a field the view reads"));
@@ -1110,6 +1226,7 @@ function bindingOf(cls, all, shown) {
         views: [...new Set([cls, ...ancestors(cls)].flatMap(c => c.methods.filter(m => m.kind === "view").map(m => m.name)))],
         heard: cls.methods.filter(m => m.kind === "local").map(m => ({
             event: m.event, method: m.name, isStatic: m.isStatic, verified: m.verified,
+            ...(m.changedField ? { changedParams: m.changedField.paramCount } : {}),
         })),
         shown: shown.map(s => ({
             event: s.event, method: s.method, isStatic: s.in.isStatic, verified: s.verified,

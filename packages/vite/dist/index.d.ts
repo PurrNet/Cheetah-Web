@@ -18,6 +18,8 @@ export interface PurrOptions {
     readonly maxPlayers?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
+    /** Hand the match over to another peer when the host leaves (requires a room/signaling transport; incompatible with state hiding). */
+    readonly hostMigration?: boolean;
 }
 export default function purr(options?: PurrOptions): Plugin;
 //# sourceMappingURL=index.d.ts.map

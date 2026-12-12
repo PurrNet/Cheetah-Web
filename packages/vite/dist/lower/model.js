@@ -14,7 +14,14 @@ export const TEXT = { k: "text" };
 export const BODY_TYPE = { k: "bodyType" };
 export const GEO_MESH = { k: "geoMesh" };
 export const GEO_BOUNDS = { k: "geoBounds" };
+export const NAV_MESH = { k: "navMesh" };
+export const NAV_PATH_STATUS = { k: "navPathStatus" };
+export const NAV_PATH = { k: "navPath" };
+export const NAV_HIT = { k: "navHit" };
+export const NAV_NEAREST = { k: "navNearest" };
 export const CHUNK = { k: "chunk" };
+export const AUDIENCE = { k: "audience" };
+export const VISIBILITY_GROUP = { k: "visibilityGroup" };
 export const BEHAVIOR_STATUS = { k: "behaviorStatus" };
 export const ANIMATOR = { k: "animator" };
 export const ANIM_STATE_INFO = { k: "animStateInfo" };
@@ -37,7 +44,14 @@ export function purrType(type) {
         case "void": return "void";
         case "geoMesh": return "Geometry.Mesh";
         case "geoBounds": return "Geometry.Bounds";
+        case "navMesh": return "Navigation.NavMesh";
+        case "navPathStatus": return "Navigation.PathStatus";
+        case "navPath": return "PurrNavPath";
+        case "navHit": return "PurrNavHit";
+        case "navNearest": return "PurrNavNearest";
         case "chunk": return "Chunks.Chunk";
+        case "audience": return "Audience";
+        case "visibilityGroup": return "VisibilityGroup";
         case "behaviorStatus": return "BehaviorTrees.Status";
         case "animator": return "Animator.Animated";
         case "animStateInfo": return "Animator.StateInfo";
@@ -70,7 +84,14 @@ export function spoken(type) {
         case "void": return "nothing";
         case "geoMesh": return "a Geometry.Mesh";
         case "geoBounds": return "a Geometry.Bounds";
+        case "navMesh": return "a Navigation.NavMesh";
+        case "navPathStatus": return "a PathStatus";
+        case "navPath": return "a Navigation.Path";
+        case "navHit": return "a Navigation.Hit";
+        case "navNearest": return "a Navigation.NearestPoint";
         case "chunk": return "a Chunk";
+        case "audience": return "an Audience";
+        case "visibilityGroup": return "a VisibilityGroup";
         case "behaviorStatus": return "a BehaviorStatus";
         case "animator": return "a PurrAnimator";
         case "animStateInfo": return "an AnimatorStateInfo";
@@ -126,7 +147,7 @@ export function docOf(node) {
 }
 /** Purr's words a TypeScript name may be: a name that is one gets a _ in Purr. */
 export const KEYWORDS = new Set([
-    "var", "mut", "foreach", "in", "system", "component", "singleton", "event", "command", "input", "struct", "enum",
+    "fail", "try", "var", "mut", "foreach", "in", "system", "component", "singleton", "event", "command", "input", "struct", "enum",
     "query", "with", "without", "default", "this", "scene", "settings", "string", "float", "int", "bool", "double",
     "long", "byte", "out", "ref", "switch", "case", "break", "continue", "return", "if", "else", "while", "for",
     "parallel", "indexed", "by", "offset", "true", "false", "null", "new", "async", "await", "void", "Entity", "World",
@@ -137,10 +158,21 @@ export const KEYWORDS = new Set([
 ]);
 /** A name of the TypeScript in Purr: a Purr keyword gets a _. */
 export function purrWord(name) {
+    // Encode the escape prefix itself and the spelling of an escaped keyword too:
+    // "fail", "fail_" and a user-supplied encoded spelling must stay distinct.
+    if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || name.startsWith("purr_") || name.startsWith("PurrEsc_")
+        || (name.endsWith("_") && KEYWORDS.has(name.slice(0, -1)))) {
+        return encodedName(name);
+    }
     return KEYWORDS.has(name) ? `${name}_` : name;
+}
+function encodedName(name) {
+    return "PurrEsc_" + Array.from(name, c => c.codePointAt(0).toString(16)).join("_");
 }
 /** A local's or a parameter's name in Purr: a Purr keyword or a class's name gets a _. */
 export function purrLocal(name, classes) {
-    return KEYWORDS.has(name) || classes.some(c => c.name === name) ? `${name}_` : name;
+    if (name.endsWith("_") && classes.some(c => c.name === name.slice(0, -1)))
+        return encodedName(name);
+    return classes.some(c => c.name === name) ? `${purrWord(name)}_` : purrWord(name);
 }
 //# sourceMappingURL=model.js.map

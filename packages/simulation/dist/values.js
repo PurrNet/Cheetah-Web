@@ -161,6 +161,9 @@ export class Values {
                 return e && i >= 0 ? e.members[i] : number;
             }
             default: {
+                if (field.type === "quaternion" && field.size === 16) {
+                    return new Quat(view.getFloat32(at, true), view.getFloat32(at + 4, true), view.getFloat32(at + 8, true), view.getFloat32(at + 12, true));
+                }
                 const dim = Math.max(1, field.dim);
                 const scalar = scalarOf(field.kind, field.type, field.size / dim);
                 if (!scalar)
@@ -339,8 +342,9 @@ export class Values {
                 return;
             }
             default: {
-                const dim = Math.max(1, field.dim);
-                const scalar = scalarOf(field.kind, field.type, field.size / dim);
+                const isQuat = field.type === "quaternion" && field.size === 16;
+                const dim = isQuat ? 4 : Math.max(1, field.dim);
+                const scalar = isQuat ? scalarOf("float", "float", 4) : scalarOf(field.kind, field.type, field.size / dim);
                 if (!scalar)
                     throw new PurrError("PWB0013", `${what} is a ${field.type}, which a page can't send yet`);
                 const one = (v, place, part) => {

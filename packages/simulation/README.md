@@ -16,8 +16,6 @@ Simulated code runs identically on every machine and inside rollback. Visuals, a
   - `View(() => { ... })` — inline one-shot visual/audio effect inside a simulated method; outer simulated values read inside are copied automatically when the tick runs (pass `View({ verified: true }, () => { ... })` to fire only after server confirmation).
   - `@on(Event) @local` (and `@verified`) — reacts to match events on this machine only.
 
-See also [`docs/views.md`](docs/views.md) and [`docs/time-scale.md`](docs/time-scale.md).
-
 ## Quick example
 
 ```ts
@@ -100,6 +98,12 @@ Session.join(roomCode);  // join an existing room
 Session.leave();         // leave the current match
 ```
 
+## Returning players and level changes
+
+Keep inventory and the current level in simulated state. For a level change within one match, advance the level there and let each view rebuild its scenery from that value. Changing a local scene alone cannot advance the other peers.
+
+Treat a returning connection as a new claim on the saved inventory. Have the host verify the returning account before transferring control. A client-supplied seat number or display name alone lets someone else claim that inventory. The quick start does not provide account authentication.
+
 ## TypeScript subset rules in simulated methods
 
 - `for (const x of Foo.findAll())` works directly inside `@simulate`, `@on`, and `@command` methods (not inside unmarked helper methods or `BehaviorTree` leaves). Writes to `x.field = ...` inside the loop lower to deferred end-of-tick edits, so a later read of `x.field` in the same loop sees its pre-edit value; when you need immediate read-after-write on another entity, send it a targeted event (`x.send(MyEvent, ...)`).
@@ -136,7 +140,16 @@ Session.leave();         // leave the current match
   - Layer-masked shape overlaps: `Physics3D.overlap(new Physics3D.SphereCollider({ radius }), origin, { mask })` (`BodyOptions` sets `layer` & `mask`; `QueryOptions` / `OverlapOptions` filter by `category` & `mask`).
   - Lag compensation (physics rewind): set `purr({ maxRewind: 0.5 })` in `vite.config.ts`, mark target bodies with `new Physics3D.Body({ ..., rewind: true })` (or `Physics2D.Body`), and pass `{ rewind: true }` to `Physics3D.raycast` / `cast` / `overlap` (or `Physics2D.*`) from an owned entity's `@simulate` / `@command`.
   - Build deterministic meshes with `const m = new Geometry.Mesh(); m.addBox(...); m.addGrid(cellsX, cellsZ, size, heights); m.weld(0.001); m.recalculateNormals();` and update static colliders via `PurrMeshCollider.set(this, m)` or `PurrMeshCollider.set(this, verts, indices)`.
-  - Stream endless worlds with `Chunks.size`, `Chunks.linger`, `Chunks.setViewer(player, e.player, new Int3(1, 0, 1))` (works on both `Transform` entities and physics/CharacterController entities), `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`, and `MyEntity.spawn({ position, inChunk: chunk })` (or `Chunks.attach(e, chunk)`). Note: when `Chunks` (state hiding) is active, avoid `View(() => ...)` inside `@command` (commands run on the server alone); use a synced counter watched in `@view` instead.
+  - Stream endless worlds with `Chunks.size`, `Chunks.linger`, `Chunks.setViewer(player, e.player, new Int3(1, 0, 1))` (works on both `Transform` entities and physics/CharacterController entities), `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`, and `MyEntity.spawn({ position, inChunk: chunk })` (or `Chunks.attach(e, chunk)` — scopes network visibility only; destroy chunk entities explicitly inside `@on(Chunks.Unloading)` to despawn them). Note: when `Chunks` (state hiding) is active, avoid `View(() => ...)` inside `@command` (commands run on the server alone); queue state changes to `@simulate` or watch a synced counter in `@view` instead.
+  - **Direct State Hiding (`Visibility`, `Audience`, `VisibilityGroup`)**: hide individual `Simulated` classes or whole entities per player (`Audience.all`, `Audience.none`, `Audience.only(this.ownerId)`, `Audience.from(players)`, `aud.add(p)` / `remove(p)` / `contains(p)`). Initialize fields cleanly under strict TypeScript with `Audience.none`, `VisibilityGroup.none`, `new Navigation.NavMesh()`, and `PathStatus.Invalid`. Manage shared groups with `Visibility.createGroup(aud)` / `Visibility.set(group, aud)` / `Visibility.destroyGroup(group)`, attach entity visibility with `Visibility.setGroup(this, group)`, or hide one simulated component with `Visibility.setComponent(this, SecretState, Audience.only(this.ownerId))` / `Visibility.resetComponent(this, SecretState)`. Note: `Audience` is a value type (after mutating a copied local `const aud = State.aud; aud.add(p);`, assign it back `State.aud = aud;`), and listen-server hosts see the full authoritative world locally while remote clients and dedicated-server clients receive wire-filtered streams (`@on(Events.Shown) @local` / `@on(Events.Hidden) @local`).
+  - **Deterministic Navigation (`Navigation.NavMesh`, `PathStatus`)**: build walkable triangle meshes (`const nav = new Navigation.NavMesh()` or `Navigation.NavMesh.fromMesh(geoMesh)`, populate `vertices`/`indices`/`areas`/`costs` and call `nav.build()`), then query deterministic A* + funnel paths (`const path = nav.findPath(from, to, mask?)` -> `path.status === PathStatus.Complete`, `path.corners`), surface raycasts (`const ray = nav.raycast(from, to, mask?)` -> `ray.hit`, `ray.point`), and nearest walkable points (`const near = nav.nearest(pos, mask?)` -> `near.found`, `near.triangle`, `near.point`). Note: `findPath` snaps `to` via `nearest(to, mask)` before A*, so `PathStatus.Partial` is returned when `to` lies in an allowed area separated from `from` by an excluded barrier.
+
+  - Author deterministic animation state machines with `AnimatorController.define({ parameters, states, transitions, clips: "./rig.glb" })`, drive them via `PurrAnimator` (`setFloat`, `setTrigger`, `getCurrentAnimatorStateInfo`), dispatch clip events to `@on(MyEvent)`, and sync sampled bone poses automatically to Three.js `SkinnedMesh` / named `Object3D` bones in `@purrnet/three`.
+  - Save and restore deterministic match state at runtime with `sim.saveCheckpoint()` / `sim.loadCheckpoint(bytes)`, record & replay with `sim.recording()` / `sim.replay(bytes)` / `sim.endReplay()` (note: `endReplay()` leaves the match paused — call `sim.resume()` to continue live ticks), and enable continuous rollback/determinism verification via `start(sim, { ..., desyncCheck: true })`.
+  - Send events via `target.send(MyEvent, { ... })` (targeted to an entity) or `Match.send(GlobalEvent, { ... })` (match-wide); use distinct `MatchEvent` classes for targeted vs. global sends whenever an instance `@on(Ev)` handler exists.
+  - Note: continuous numeric/vector fields (`f32`, `Vec2`, `Vec3`, `Quat`) on `Simulated` classes are render-interpolated between simulation ticks when read on the page; call `this.snap()` (or `entity.snap()`) in simulated code when teleporting so views jump immediately without sliding, and use `i32`/`boolean` flags, `@on` / `Events`, `@onChanged("field")` (`@local` / `@verified`), or `View(() => ...)` for discrete transitions.
+  - **Animator 1D Blend Spaces**: in `AnimatorController.define(...)`, pass `blend1D: { parameter: "speed", children: [{ clip: "Idle", threshold: 0 }, { clip: "Run", threshold: 1 }] }` on a state instead of `clip` to blend linearly between clips by a float parameter.
+  - **HMR & Vite builds**: editing simulated TypeScript hot-reloads WASM in place (preserving instance & static state and binding newly-added fields) and dispatches `window` event `"purr:reloaded"` (`detail: { typesHash, restored }`). For `vite build` with top-level `await`, set `build: { target: "esnext" }` in `vite.config.ts` or wrap startup in an `async function main()`.
 
 ## Physics (`Physics2D` / `Physics3D` & `defineEntity`)
 
@@ -150,7 +163,7 @@ export class Player extends Simulated {
 
   @simulate step(controls: Controls, body: Physics2D.Body) {
     body.velocity = new Vec2(controls.move.x * 6, body.velocity.y);
-    const hit = Physics2D.raycast(body.position, new Vec2(0, -1), 0.7, { ignore: this });
+    const hit = Physics2D.raycast(body.position, body.position.add(new Vec2(0, -0.7)), { ignore: this });
     if (hit && controls.jump) body.impulse = new Vec2(0, 12);
     this.bodyPos = body.position; // mirror if other entities read carrier.bodyPos
   }
@@ -164,7 +177,9 @@ export const PlayerEntity = defineEntity({
 ```
 
 - `BoxCollider` `size` is **full width & height** (or full width/height/depth in 3D, not half-extents).
-- Raycast signatures: `Physics2D.raycast(origin, dir, maxDist, opts)` (direction + distance) vs `Physics3D.raycast(from, to, opts)` (start point to end point).
+- **Breakable 3D joints**: pass `breakForce` / `breakTorque` to `Physics3D.fixedJoint`, `hingeJoint`, `distanceJoint`, etc. and handle `@on(Physics3D.JointBroke)` on the connected simulated class.
+- **Host migration & dedicated servers**: pass `hostMigration: true` to `purr({ tickRate: 60, hostMigration: true })` (and `buildDedicatedServer`) for PurrLay room handover when the host leaves (mutually exclusive with `Visibility` / `Chunks` state hiding — use a dedicated server for matches that hide state); `@purrnet/vite` automatically sets `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers on `vite dev` and `vite preview` for threaded WASM. To join a dedicated server from multiple web clients, client 1 calls `Session.join(`${serverCode}/0`)` to allocate a match, reads `sim.status.room` (`"${serverCode}/${matchId}"`), and client 2 calls `Session.join(matchRoom)`.
+- Raycast signatures: both `Physics2D.raycast(from, to, opts?)` and `Physics3D.raycast(from, to, opts?)` cast from start point `from` to end point `to`.
 - Spawn with `PlayerEntity.spawn({ body: { position: new Vec2(0, 2) }, owner: e.player })`.
 - Render with `sim.models(PlayerEntity, (e) => ...)` in `@purrnet/three`, and read via `sim.entities(PlayerEntity)` or `sim.entities(Player)`.
 - See `dist/physics2d.d.ts` and `dist/physics3d.d.ts` for full body, collider, joint, raycast, and world-gravity APIs.

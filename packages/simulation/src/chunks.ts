@@ -3,6 +3,7 @@
 import type { EntityTarget, PlayerID } from "./authoring.js";
 import type { f32, i32 } from "./math.js";
 import { Vec3 } from "./math.js";
+import type { Audience, VisibilityGroup } from "./visibility.js";
 
 function simulatedOnly(what: string): Error {
     return new Error(`${what} runs inside the match (compiled by @purrnet/vite)`);
@@ -27,6 +28,8 @@ export class Int3 {
 export class Chunk {
     readonly at: Int3 = Int3.zero;
     readonly dimension: i32 = 0;
+    readonly group!: VisibilityGroup;
+    readonly audience!: Audience;
     readonly seen: i32 = 0;
     readonly unloading: boolean = false;
     readonly center: Vec3 = Vec3.zero;

@@ -48,6 +48,8 @@ export interface Context {
     readonly shownIndex: ReadonlyMap<ts.CallExpression, number>;
     /** The functions of SUPPORT the game's code calls, which the writer adds once. */
     readonly support: Set<string>;
+    /** Generated per-type support helpers written once after SUPPORT. */
+    readonly customSupport: Map<string, readonly string[]>;
     /** A function the code calls: the writer writes it once. */
     use(variant: Variant): void;
     /** A call through a reference that tests the entity's class: the writer writes its function once. */
@@ -96,6 +98,7 @@ export declare class Code {
     private readonly helperNeeds;
     private readonly shownIndex;
     private readonly support;
+    private readonly customSupport;
     /** The method's class: its component is purrSelf. */
     private readonly owner;
     /** The class the code is compiled for: its calls on `this` run that class's overrides. */
@@ -251,6 +254,10 @@ export declare class Code {
     private handed;
     private meshColliderCall;
     private chunksCall;
+    private audienceStaticCall;
+    private audienceMethod;
+    private visibilityCall;
+    private navMeshMethod;
     private animParamCode;
     private animStateCode;
     private animatorMethod;
@@ -315,4 +322,5 @@ export declare function purrText(text: string): string | null;
 export declare function zeroOf(type: PType): string;
 /** Functions the lowering's code calls where TypeScript's meaning takes more than one of Purr's: written once. */
 export declare const SUPPORT: Readonly<Record<string, readonly string[]>>;
+export declare function intText(h: number): string;
 //# sourceMappingURL=code.d.ts.map

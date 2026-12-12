@@ -6,15 +6,28 @@ import { PurrError } from "./errors.js";
 function simulatedOnly(what) {
     return new PurrError("PWB0015", `${what} is simulated code's, and the page called it: drive PurrAnimator inside @simulate, @on or @command methods`);
 }
+/** Deterministic animator controller baked at build time by `@purrnet/vite` into `Animator.Controller`. */
+export class AnimatorController {
+    definition;
+    constructor(definition) {
+        this.definition = definition;
+    }
+    /** Declares a deterministic state machine controller to pass into `new PurrAnimator({ controller })`. */
+    static define(definition) {
+        return new AnimatorController(definition);
+    }
+}
 /** Deterministic match animator (`Animator.Animated`). */
 export class PurrAnimator {
     [PHYSICS_COMPONENT] = "Animator.Animated";
+    controller;
     applyRootMotion;
     speed;
     layerCount = 0;
     parameterCount = 0;
     isInitialized = true;
     constructor(options = {}) {
+        this.controller = options.controller;
         this.applyRootMotion = options.applyRootMotion ?? false;
         this.speed = options.speed ?? 1;
     }
