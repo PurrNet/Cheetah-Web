@@ -13,8 +13,7 @@ import { Vec2, type f32, type i32 } from "./math.js";
 import type { BodyType } from "./physics3d.js";
 
 function simulatedOnly(what: string): PurrError {
-    return new PurrError("PWB0015", `${what} is simulated code's, and the page called it: run physics queries, joints ` +
-        "and world settings inside @simulate, @on or @command methods");
+    return new PurrError("PWB0015", `${what} only works in simulated code. Call it in a @simulate, @on or @command method.`);
 }
 
 /** 2D deterministic physics (Box2D). */
@@ -49,7 +48,7 @@ export namespace Physics2D {
         readonly paused?: boolean;
         /** Collision layer bitmask this body belongs to (default `1`). */
         readonly layer?: i32;
-        /** Collision mask of layers this body collides with and accepts queries from (default `-1`, all bits). Note: Box2D filtering is symmetric (`(body.layer & query.mask) !== 0 && (query.category & body.mask) !== 0`), so setting `mask: 0` also excludes the body from raycasts/overlaps. */
+        /** Layers this body collides with and can be found by queries from (default `-1`, all). `0` also hides it from raycasts and overlaps. */
         readonly mask?: i32;
         readonly group?: i32;
     }
@@ -292,9 +291,8 @@ export namespace Physics2D {
     }
 
     /**
-     * A 2D grid of solid tiles lowered at compile time into greedy-merged axis-aligned `Box2D.Box` + `Box2D.Part`
-     * colliders. Cell `(col, row)` is at index `row * columns + col` and occupies
-     * `[offset.x + col * tileSize.x, offset.x + (col + 1) * tileSize.x] x [offset.y + row * tileSize.y, offset.y + (row + 1) * tileSize.y]`.
+     * A grid of solid tiles, merged into as few box colliders as possible at build time. Cell `(col, row)` is at index
+     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`.
      */
     export class TilemapCollider implements PhysicsComponent<Partial<TilemapColliderOptions>> {
         readonly [PHYSICS_COMPONENT] = "Box2D.Tilemap";
@@ -363,11 +361,11 @@ export namespace Physics2D {
     export interface QueryOptions {
         readonly ignore?: EntityTarget | null;
         readonly includeSensors?: boolean;
-        /** Query category bitmask checked symmetrically against each body's `mask` (default `-1`). */
+        /** The query's category bits, checked against each body's `mask` (default `-1`). */
         readonly category?: i32;
-        /** Bitmask of body `layer` bits this query can hit (default `-1`, all layers). */
+        /** Body `layer` bits this query can hit (default `-1`, all layers). */
         readonly mask?: i32;
-        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        /** Test against where colliders were on the owning player's screen. Needs `purr({ maxRewind })`. */
         readonly rewind?: boolean;
     }
 
@@ -379,11 +377,11 @@ export namespace Physics2D {
     export interface OverlapOptions {
         readonly angle?: f32;
         readonly includeSensors?: boolean;
-        /** Query category bitmask checked symmetrically against each body's `mask` (default `-1`). */
+        /** The query's category bits, checked against each body's `mask` (default `-1`). */
         readonly category?: i32;
-        /** Bitmask of body `layer` bits this query can hit (default `-1`, all layers). */
+        /** Body `layer` bits this query can hit (default `-1`, all layers). */
         readonly mask?: i32;
-        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        /** Test against where colliders were on the owning player's screen. Needs `purr({ maxRewind })`. */
         readonly rewind?: boolean;
     }
 
@@ -391,41 +389,41 @@ export namespace Physics2D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
-        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        /** Test against where colliders were on the owning player's screen. Needs `purr({ maxRewind })`. */
         readonly rewind?: boolean;
     }
 
-    /** Casts a 2D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Casts a 2D ray from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     export function raycast(_from: Vec2, _to: Vec2, _options?: QueryOptions): RayHit | null {
         throw simulatedOnly("Physics2D.raycast(...)");
     }
 
-    /** Casts a 2D ray from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Casts a 2D ray from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     export function raycastAll(_from: Vec2, _to: Vec2, _options?: QueryOptions): RayHit[] {
         throw simulatedOnly("Physics2D.raycastAll(...)");
     }
 
-    /** Sweeps a 2D shape from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Sweeps a 2D shape from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     export function cast(_shape: CastShape, _from: Vec2, _to: Vec2, _options?: CastOptions): RayHit | null {
         throw simulatedOnly("Physics2D.cast(...)");
     }
 
-    /** Sweeps a 2D shape from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Sweeps a 2D shape from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     export function castAll(_shape: CastShape, _from: Vec2, _to: Vec2, _options?: CastOptions): RayHit[] {
         throw simulatedOnly("Physics2D.castAll(...)");
     }
 
-    /** Returns every entity whose body overlaps `shape` at `at`. Simulated code's. */
+    /** Returns every entity whose body overlaps `shape` at `at`. Only in simulated code. */
     export function overlap(_shape: OverlapShape, _at: Vec2, _options?: OverlapOptions): Simulated[] {
         throw simulatedOnly("Physics2D.overlap(...)");
     }
 
-    /** Returns every entity whose body contains the point `at`. Simulated code's. */
+    /** Returns every entity whose body contains the point `at`. Only in simulated code. */
     export function overlapPoint(_at: Vec2, _options?: OverlapPointOptions): Simulated[] {
         throw simulatedOnly("Physics2D.overlapPoint(...)");
     }
 
-    /** Returns every entity currently inside `sensor`'s sensor shapes. Simulated code's. */
+    /** Returns every entity currently inside `sensor`'s sensor shapes. Only in simulated code. */
     export function inside(_sensor: EntityTarget): Simulated[] {
         throw simulatedOnly("Physics2D.inside(...)");
     }
@@ -445,7 +443,7 @@ export namespace Physics2D {
         readonly length?: f32;
         readonly lowerSpringForce?: f32;
         readonly upperSpringForce?: f32;
-        /** Spring stiffness frequency in Hz. Passing `hertz` automatically enables the spring unless `enableSpring: false` is set. */
+        /** Spring stiffness in Hz. Turns the spring on unless `enableSpring` is `false`. */
         readonly hertz?: f32;
         /** Spring damping ratio (`0` = undamped, `1` = critically damped). */
         readonly dampingRatio?: f32;
@@ -453,7 +451,7 @@ export namespace Physics2D {
         readonly maxLength?: f32;
         readonly maxMotorForce?: f32;
         readonly motorSpeed?: f32;
-        /** Enable spring softness (inferred `true` when `hertz` is provided). */
+        /** Turns the spring on. Default: `true` when `hertz` is set. */
         readonly enableSpring?: boolean;
         readonly enableLimit?: boolean;
         readonly enableMotor?: boolean;
@@ -519,37 +517,37 @@ export namespace Physics2D {
 
     export interface IgnoreCollisionOptions extends JointOptions {}
 
-    /** Spawns a 2D distance joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D distance joint between bodies `a` and `b`. Only in simulated code. */
     export function distanceJoint(_a: EntityTarget, _b: EntityTarget, _options?: DistanceJointOptions): EntityHandle {
         throw simulatedOnly("Physics2D.distanceJoint(...)");
     }
 
-    /** Spawns a 2D hinge joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D hinge joint between bodies `a` and `b`. Only in simulated code. */
     export function hingeJoint(_a: EntityTarget, _b: EntityTarget, _options?: HingeJointOptions): EntityHandle {
         throw simulatedOnly("Physics2D.hingeJoint(...)");
     }
 
-    /** Spawns a 2D slider joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D slider joint between bodies `a` and `b`. Only in simulated code. */
     export function sliderJoint(_a: EntityTarget, _b: EntityTarget, _options?: SliderJointOptions): EntityHandle {
         throw simulatedOnly("Physics2D.sliderJoint(...)");
     }
 
-    /** Spawns a 2D fixed joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D fixed joint between bodies `a` and `b`. Only in simulated code. */
     export function fixedJoint(_a: EntityTarget, _b: EntityTarget, _options?: FixedJointOptions): EntityHandle {
         throw simulatedOnly("Physics2D.fixedJoint(...)");
     }
 
-    /** Spawns a 2D wheel joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D wheel joint between bodies `a` and `b`. Only in simulated code. */
     export function wheelJoint(_a: EntityTarget, _b: EntityTarget, _options?: WheelJointOptions): EntityHandle {
         throw simulatedOnly("Physics2D.wheelJoint(...)");
     }
 
-    /** Spawns a 2D motor joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D motor joint between bodies `a` and `b`. Only in simulated code. */
     export function motorJoint(_a: EntityTarget, _b: EntityTarget, _options?: MotorJointOptions): EntityHandle {
         throw simulatedOnly("Physics2D.motorJoint(...)");
     }
 
-    /** Disables collision between bodies `a` and `b`. Simulated code's. */
+    /** Disables collision between bodies `a` and `b`. Only in simulated code. */
     export function ignoreCollision(_a: EntityTarget, _b: EntityTarget, _options?: IgnoreCollisionOptions): EntityHandle {
         throw simulatedOnly("Physics2D.ignoreCollision(...)");
     }

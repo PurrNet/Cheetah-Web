@@ -12,6 +12,8 @@ const HEADER = 48;
 const ROW = 32;
 const SECTION_HEADER = 24;
 const NONE = 0xffffffff;
+/** The header's flag (purr/embed_view.h, PURR_VIEW_PACKET_IN_MATCH). */
+export const IN_MATCH = 1;
 const LOCAL = 4; // An entity row's flag: this machine's own
 const MINE = 1; // ...its Owner is this machine's player
 
@@ -42,7 +44,7 @@ export class PacketEntity implements Entity {
     get localPosition(): Vec3 { return this.#host?.localPlaceOf(this)?.localPosition ?? Vec3.zero; }
     get localRotation(): Quat { return this.#host?.localPlaceOf(this)?.localRotation ?? Quat.identity; }
     get localScale(): Vec3 { return this.#host?.localPlaceOf(this)?.localScale ?? Vec3.one; }
-    setParent(): never { throw new PurrError("PWB0015", "Call setParent in simulated code. Send a command from the page to change the match"); }
+    setParent(): never { throw new PurrError("PWB0015", "setParent only works in simulated code. Send a @command from the page instead."); }
 
     constructor(
         readonly key: string,
@@ -105,6 +107,8 @@ export class FramePacket {
     constructor(private readonly host?: SimulatedHost) {}
     frame = 0;
     view: DataView | null = null;
+    /** What is here is the last build's, until a packet of the one in its place is read (hold). */
+    held = false;
     header: PacketHeader | null = null;
     /** This frame's entities, in row order. */
     entities: PacketEntity[] = [];
@@ -124,9 +128,30 @@ export class FramePacket {
     /** The entities the last parse found that no packet before had. */
     readonly fresh: PacketEntity[] = [];
 
+    /**
+     * The program this is of is going, and another build takes its place. With the same `layout` what the last frame
+     * showed stays here to be read, and its entities stay the same objects; of another, nothing does.
+     */
+    hold(layout: boolean): void {
+        this.gone.length = 0;
+        this.fresh.length = 0;
+        this.heard.length = 0;
+        this.held = layout && this.view !== null;
+        if (this.held) {
+            const { buffer, byteOffset, byteLength } = this.view!;
+            this.view = new DataView(new Uint8Array(buffer, byteOffset, byteLength).slice().buffer);
+            return;
+        }
+        this.view = null;
+        this.sections.clear();
+        this.localSections.clear();
+        this.strings = -1;
+    }
+
     /** Reads the packet at `at` (`size` bytes) of `buffer`. False, saying why in `problem`, for one that isn't one. */
     parse(buffer: ArrayBufferLike, at: number, size: number): string | null {
         this.frame++;
+        this.held = false;
         this.gone.length = 0;
         this.fresh.length = 0;
         this.sections.clear();
@@ -143,13 +168,13 @@ export class FramePacket {
         }
         const view = new DataView(buffer, at, size);
         if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== VERSION) {
-            return `the program's view packet is version ${view.getUint32(4, true)} where this package reads ${VERSION}: ` +
-                "the program and @purrnet/simulation are of two releases; build the game again with the purr this package came with";
+            return `game.js and the game program are from different builds (view packet version ${view.getUint32(4, true)}, ` +
+                `expected ${VERSION}). Build the game again with the purr this package came with.`;
         }
         this.view = view;
         this.header = {
             gameHash: view.getBigUint64(8, true),
-            inMatch: (view.getUint32(20, true) & 2) !== 0,
+            inMatch: (view.getUint32(20, true) & IN_MATCH) !== 0,
             tick: view.getUint32(24, true),
             alpha: view.getFloat32(32, true),
         };
@@ -169,8 +194,8 @@ export class FramePacket {
         if (!at || size < HEADER || !this.view) return this.parse(buffer, at, size);
         const view = new DataView(buffer, at, size);
         if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== VERSION) {
-            return `the program's view packet is version ${view.getUint32(4, true)} where this package reads ${VERSION}: ` +
-                "the program and @purrnet/simulation are of two releases; build the game again with the purr this package came with";
+            return `game.js and the game program are from different builds (view packet version ${view.getUint32(4, true)}, ` +
+                `expected ${VERSION}). Build the game again with the purr this package came with.`;
         }
         const count = view.getUint32(36, true);
         const sectionCount = view.getUint32(40, true);
@@ -181,7 +206,7 @@ export class FramePacket {
         this.view = view;
         this.header = {
             gameHash,
-            inMatch: (view.getUint32(20, true) & 2) !== 0,
+            inMatch: (view.getUint32(20, true) & IN_MATCH) !== 0,
             tick: view.getUint32(24, true),
             alpha: view.getFloat32(32, true),
         };

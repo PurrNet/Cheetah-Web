@@ -221,12 +221,12 @@ export function parseAnimatorController(
     if (clipsExpr) {
         const clipsPath = readString(clipsExpr);
         if (!clipsPath) {
-            problems.push(problemAt("PTS0002", clipsExpr, "AnimatorController `clips` must be a constant string path to a .glb or .gltf file"));
+            problems.push(problemAt("PTS0002", clipsExpr, "AnimatorController `clips` must be a constant path to a .glb or .gltf file"));
         } else {
             const fullPath = resolve(dirname(file.fileName), clipsPath);
             const loaded = loadGlbRig(fullPath);
             if ("error" in loaded) {
-                problems.push(problemAt("PTS0002", clipsExpr, `AnimatorController \`clips\` could not be loaded (${loaded.error})`));
+                problems.push(problemAt("PTS0002", clipsExpr, `Can't load AnimatorController \`clips\`: ${loaded.error}`));
             } else {
                 glbRig = loaded;
             }
@@ -272,7 +272,7 @@ export function parseAnimatorController(
             };
             const kind = kindStr ? kindMap[kindStr] : undefined;
             if (!kind) {
-                problems.push(problemAt("PTS0002", pexpr, `parameter "${pname}" has unknown type: use "float", "int", "bool", or "trigger"`));
+                problems.push(problemAt("PTS0002", pexpr, `parameter "${pname}" has an unknown type. Use "float", "int", "bool" or "trigger"`));
                 continue;
             }
             paramIndex.set(pname, parameters.length);
@@ -639,7 +639,7 @@ export function parseAnimatorController(
                                     };
                                     const mode = op ? opMap[op] : undefined;
                                     if (!mode) {
-                                        problems.push(problemAt("PTS0002", cu.elements[1]!, `unknown condition operator "${op ?? ""}": use >, >=, <, <=, ==, or !=`));
+                                        problems.push(problemAt("PTS0002", cu.elements[1]!, `unknown condition operator "${op ?? ""}". Use >, >=, <, <=, == or !=`));
                                         continue;
                                     }
                                     conditions.push({ mode, parameter: pidx, threshold: thr });

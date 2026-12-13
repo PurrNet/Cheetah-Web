@@ -1,9 +1,9 @@
 // Direct state hiding (`Visibility`, `Audience`, `VisibilityGroup`) in simulated TypeScript.
 // Lowers directly to Purr's built-in Visibility / Audience / VisibilityGroup types.
 function simulatedOnly(what) {
-    return new Error(`${what} runs inside the match (compiled by @purrnet/vite)`);
+    return new Error(`${what} only works in simulated code`);
 }
-/** A set of players permitted to receive simulated state. */
+/** A set of players who receive something. */
 export class Audience {
     /** Every player in the match. */
     static all = new Audience();
@@ -30,41 +30,41 @@ export class Audience {
         throw simulatedOnly("Audience.contains");
     }
 }
-/** A shared visibility audience handle created by `Visibility.createGroup`. */
+/** A group of players that entities can share, made with `Visibility.createGroup`. */
 export class VisibilityGroup {
-    /** An empty/unassigned visibility group handle (suitable for field initializers). */
+    /** No group. Use it as a field's starting value. */
     static none = new VisibilityGroup();
     constructor() { }
 }
-/** Controls which players receive simulated entities and components (server-enforced state hiding). */
+/** Controls which players receive entities and components. The server never sends hidden state. */
 export var Visibility;
 (function (Visibility) {
-    /** Creates a match-owned shared visibility group with the given initial audience. */
+    /** Makes a group with these players. */
     function createGroup(_audience) {
         throw simulatedOnly("Visibility.createGroup");
     }
     Visibility.createGroup = createGroup;
-    /** Updates a shared visibility group's live audience for every entity and component using it. */
+    /** Changes who is in a group, for everything that uses it. */
     function set(_group, _audience) {
         throw simulatedOnly("Visibility.set");
     }
     Visibility.set = set;
-    /** Destroys a shared visibility group. Stale handles remain restricted rather than becoming public. */
+    /** Destroys a group. Anything still using it stays hidden. */
     function destroyGroup(_group) {
         throw simulatedOnly("Visibility.destroyGroup");
     }
     Visibility.destroyGroup = destroyGroup;
-    /** Sets an entity's entity-level visibility group. Only players in the group receive the entity. */
+    /** Sets an entity's group. Only its players receive the entity. */
     function setGroup(_target, _group) {
         throw simulatedOnly("Visibility.setGroup");
     }
     Visibility.setGroup = setGroup;
-    /** Restricts a specific simulated class/component on `target` to an `Audience` or `VisibilityGroup`. */
+    /** Sends one component of `target` only to these players. */
     function setComponent(_target, _component, _audienceOrGroup) {
         throw simulatedOnly("Visibility.setComponent");
     }
     Visibility.setComponent = setComponent;
-    /** Removes a per-component visibility override so it follows the entity's audience again. */
+    /** Removes a component's own setting, so it follows the entity again. */
     function resetComponent(_target, _component) {
         throw simulatedOnly("Visibility.resetComponent");
     }

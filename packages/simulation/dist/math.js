@@ -1,7 +1,7 @@
 // The values simulated TypeScript computes with (notes/three/typescript.md). In simulated code they're lowered to Purr's
 // float2, float3 and quaternion, and Purr's math runs them; here they're the page's own, which a view or the page's code
 // uses, and what the match's vectors are read as.
-/** Two numbers: a point or a direction on a plane. Immutable: each operation gives a new one. */
+/** A 2D point or direction. Immutable, so each operation returns a new one. */
 export class Vec2 {
     static zero = new Vec2(0, 0);
     static one = new Vec2(1, 1);
@@ -14,7 +14,7 @@ export class Vec2 {
     }
     add(v) { return new Vec2(this.x + v.x, this.y + v.y); }
     sub(v) { return new Vec2(this.x - v.x, this.y - v.y); }
-    /** Each part times the other's. */
+    /** Multiplies each component by the other's. */
     mul(v) { return new Vec2(this.x * v.x, this.y * v.y); }
     scale(s) { return new Vec2(this.x * s, this.y * s); }
     div(s) { return new Vec2(this.x / s, this.y / s); }
@@ -23,7 +23,7 @@ export class Vec2 {
     length() { return Math.sqrt(this.dot(this)); }
     lengthSq() { return this.dot(this); }
     distance(v) { return this.sub(v).length(); }
-    /** The same direction, one long; zero for a vector too short to have one. */
+    /** The same direction with length 1, or zero for a vector too short to have one. */
     normalized() {
         const sq = this.dot(this);
         return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec2.zero : this.scale(1 / Math.sqrt(sq));
@@ -32,7 +32,7 @@ export class Vec2 {
     equals(v) { return this.x === v.x && this.y === v.y; }
     toString() { return `(${this.x}, ${this.y})`; }
 }
-/** Three numbers: a point or a direction in space. Immutable: each operation gives a new one. */
+/** A 3D point or direction. Immutable, so each operation returns a new one. */
 export class Vec3 {
     static zero = new Vec3(0, 0, 0);
     static one = new Vec3(1, 1, 1);
@@ -40,7 +40,7 @@ export class Vec3 {
     static down = new Vec3(0, -1, 0);
     static right = new Vec3(1, 0, 0);
     static left = new Vec3(-1, 0, 0);
-    /** +z, the way a rotation's front faces. */
+    /** +z, the direction an unrotated object faces. */
     static forward = new Vec3(0, 0, 1);
     static back = new Vec3(0, 0, -1);
     x;
@@ -54,7 +54,7 @@ export class Vec3 {
     }
     add(v) { return new Vec3(this.x + v.x, this.y + v.y, this.z + v.z); }
     sub(v) { return new Vec3(this.x - v.x, this.y - v.y, this.z - v.z); }
-    /** Each part times the other's. */
+    /** Multiplies each component by the other's. */
     mul(v) { return new Vec3(this.x * v.x, this.y * v.y, this.z * v.z); }
     scale(s) { return new Vec3(this.x * s, this.y * s, this.z * s); }
     div(s) { return new Vec3(this.x / s, this.y / s, this.z / s); }
@@ -66,7 +66,7 @@ export class Vec3 {
     length() { return Math.sqrt(this.dot(this)); }
     lengthSq() { return this.dot(this); }
     distance(v) { return this.sub(v).length(); }
-    /** The same direction, one long; zero for a vector too short to have one. */
+    /** The same direction with length 1, or zero for a vector too short to have one. */
     normalized() {
         const sq = this.dot(this);
         return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec3.zero : this.scale(1 / Math.sqrt(sq));
@@ -74,7 +74,7 @@ export class Vec3 {
     lerp(to, t) {
         return new Vec3(this.x + (to.x - this.x) * t, this.y + (to.y - this.y) * t, this.z + (to.z - this.z) * t);
     }
-    /** At most `step` closer to `to`, never past it. */
+    /** Moves up to `step` toward `to`, without passing it. */
     moveTowards(to, step) {
         const left = to.sub(this);
         const length = left.length();
@@ -83,7 +83,7 @@ export class Vec3 {
     equals(v) { return this.x === v.x && this.y === v.y && this.z === v.z; }
     toString() { return `(${this.x}, ${this.y}, ${this.z})`; }
 }
-/** A rotation. Immutable: each operation gives a new one. */
+/** A rotation. Immutable, so each operation returns a new one. */
 export class Quat {
     static identity = new Quat(0, 0, 0, 1);
     x;
@@ -97,12 +97,12 @@ export class Quat {
         this.w = w;
         Object.freeze(this);
     }
-    /** A turn of `angle` radians about `axis`. */
+    /** A rotation of `angle` radians about `axis`. */
     static axisAngle(axis, angle) {
         const a = axis.normalized(), s = Math.sin(angle / 2);
         return new Quat(a.x * s, a.y * s, a.z * s, Math.cos(angle / 2));
     }
-    /** Turns about z, then x, then y, in radians (Unity's order). */
+    /** Rotates about z, then x, then y, in radians (Unity's order). */
     static euler(x, y, z) {
         return Quat.axisAngle(Vec3.up, y).mul(Quat.axisAngle(Vec3.right, x)).mul(Quat.axisAngle(Vec3.forward, z));
     }
@@ -133,11 +133,11 @@ export class Quat {
         const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
         return new Quat((m02 + m20) / s, (m12 + m21) / s, s / 4, (m10 - m01) / s);
     }
-    /** `q`'s rotation, then this one's. */
+    /** Applies `q`'s rotation, then this one. */
     mul(q) {
         return new Quat(this.w * q.x + this.x * q.w + this.y * q.z - this.z * q.y, this.w * q.y - this.x * q.z + this.y * q.w + this.z * q.x, this.w * q.z + this.x * q.y - this.y * q.x + this.z * q.w, this.w * q.w - this.x * q.x - this.y * q.y - this.z * q.z);
     }
-    /** `v` turned by this rotation. */
+    /** `v` rotated by this. */
     rotate(v) {
         const t = new Vec3(this.x, this.y, this.z).cross(v).scale(2);
         return v.add(t.scale(this.w)).add(new Vec3(this.x, this.y, this.z).cross(t));
@@ -146,7 +146,7 @@ export class Quat {
         const sq = this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
         return sq === 0 ? Quat.identity : new Quat(-this.x / sq, -this.y / sq, -this.z / sq, this.w / sq);
     }
-    /** The way this rotation's front (+z) faces. */
+    /** The direction this rotation faces (+z). */
     forward() { return this.rotate(Vec3.forward); }
     equals(q) { return this.x === q.x && this.y === q.y && this.z === q.z && this.w === q.w; }
     toString() { return `(${this.x}, ${this.y}, ${this.z}, ${this.w})`; }

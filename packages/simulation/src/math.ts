@@ -2,12 +2,12 @@
 // float2, float3 and quaternion, and Purr's math runs them; here they're the page's own, which a view or the page's code
 // uses, and what the match's vectors are read as.
 
-/** A 32-bit float in the match: what `number` is in simulated code. */
+/** A 32-bit float. `number` means this in simulated code. */
 export type f32 = number;
-/** A 32-bit integer in the match (`hp: i32 = 3`): a `number` in TypeScript, a whole one. */
+/** A 32-bit whole number, like `hp: i32 = 3`. */
 export type i32 = number;
 
-/** Two numbers: a point or a direction on a plane. Immutable: each operation gives a new one. */
+/** A 2D point or direction. Immutable, so each operation returns a new one. */
 export class Vec2 {
     static readonly zero = new Vec2(0, 0);
     static readonly one = new Vec2(1, 1);
@@ -23,7 +23,7 @@ export class Vec2 {
 
     add(v: Vec2): Vec2 { return new Vec2(this.x + v.x, this.y + v.y); }
     sub(v: Vec2): Vec2 { return new Vec2(this.x - v.x, this.y - v.y); }
-    /** Each part times the other's. */
+    /** Multiplies each component by the other's. */
     mul(v: Vec2): Vec2 { return new Vec2(this.x * v.x, this.y * v.y); }
     scale(s: f32): Vec2 { return new Vec2(this.x * s, this.y * s); }
     div(s: f32): Vec2 { return new Vec2(this.x / s, this.y / s); }
@@ -32,7 +32,7 @@ export class Vec2 {
     length(): f32 { return Math.sqrt(this.dot(this)); }
     lengthSq(): f32 { return this.dot(this); }
     distance(v: Vec2): f32 { return this.sub(v).length(); }
-    /** The same direction, one long; zero for a vector too short to have one. */
+    /** The same direction with length 1, or zero for a vector too short to have one. */
     normalized(): Vec2 {
         const sq = this.dot(this);
         return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec2.zero : this.scale(1 / Math.sqrt(sq));
@@ -42,7 +42,7 @@ export class Vec2 {
     toString(): string { return `(${this.x}, ${this.y})`; }
 }
 
-/** Three numbers: a point or a direction in space. Immutable: each operation gives a new one. */
+/** A 3D point or direction. Immutable, so each operation returns a new one. */
 export class Vec3 {
     static readonly zero = new Vec3(0, 0, 0);
     static readonly one = new Vec3(1, 1, 1);
@@ -50,7 +50,7 @@ export class Vec3 {
     static readonly down = new Vec3(0, -1, 0);
     static readonly right = new Vec3(1, 0, 0);
     static readonly left = new Vec3(-1, 0, 0);
-    /** +z, the way a rotation's front faces. */
+    /** +z, the direction an unrotated object faces. */
     static readonly forward = new Vec3(0, 0, 1);
     static readonly back = new Vec3(0, 0, -1);
 
@@ -67,7 +67,7 @@ export class Vec3 {
 
     add(v: Vec3): Vec3 { return new Vec3(this.x + v.x, this.y + v.y, this.z + v.z); }
     sub(v: Vec3): Vec3 { return new Vec3(this.x - v.x, this.y - v.y, this.z - v.z); }
-    /** Each part times the other's. */
+    /** Multiplies each component by the other's. */
     mul(v: Vec3): Vec3 { return new Vec3(this.x * v.x, this.y * v.y, this.z * v.z); }
     scale(s: f32): Vec3 { return new Vec3(this.x * s, this.y * s, this.z * s); }
     div(s: f32): Vec3 { return new Vec3(this.x / s, this.y / s, this.z / s); }
@@ -79,7 +79,7 @@ export class Vec3 {
     length(): f32 { return Math.sqrt(this.dot(this)); }
     lengthSq(): f32 { return this.dot(this); }
     distance(v: Vec3): f32 { return this.sub(v).length(); }
-    /** The same direction, one long; zero for a vector too short to have one. */
+    /** The same direction with length 1, or zero for a vector too short to have one. */
     normalized(): Vec3 {
         const sq = this.dot(this);
         return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec3.zero : this.scale(1 / Math.sqrt(sq));
@@ -87,7 +87,7 @@ export class Vec3 {
     lerp(to: Vec3, t: f32): Vec3 {
         return new Vec3(this.x + (to.x - this.x) * t, this.y + (to.y - this.y) * t, this.z + (to.z - this.z) * t);
     }
-    /** At most `step` closer to `to`, never past it. */
+    /** Moves up to `step` toward `to`, without passing it. */
     moveTowards(to: Vec3, step: f32): Vec3 {
         const left = to.sub(this);
         const length = left.length();
@@ -97,7 +97,7 @@ export class Vec3 {
     toString(): string { return `(${this.x}, ${this.y}, ${this.z})`; }
 }
 
-/** A rotation. Immutable: each operation gives a new one. */
+/** A rotation. Immutable, so each operation returns a new one. */
 export class Quat {
     static readonly identity = new Quat(0, 0, 0, 1);
 
@@ -114,13 +114,13 @@ export class Quat {
         Object.freeze(this);
     }
 
-    /** A turn of `angle` radians about `axis`. */
+    /** A rotation of `angle` radians about `axis`. */
     static axisAngle(axis: Vec3, angle: f32): Quat {
         const a = axis.normalized(), s = Math.sin(angle / 2);
         return new Quat(a.x * s, a.y * s, a.z * s, Math.cos(angle / 2));
     }
 
-    /** Turns about z, then x, then y, in radians (Unity's order). */
+    /** Rotates about z, then x, then y, in radians (Unity's order). */
     static euler(x: f32, y: f32, z: f32): Quat {
         return Quat.axisAngle(Vec3.up, y).mul(Quat.axisAngle(Vec3.right, x)).mul(Quat.axisAngle(Vec3.forward, z));
     }
@@ -151,7 +151,7 @@ export class Quat {
         return new Quat((m02 + m20) / s, (m12 + m21) / s, s / 4, (m10 - m01) / s);
     }
 
-    /** `q`'s rotation, then this one's. */
+    /** Applies `q`'s rotation, then this one. */
     mul(q: Quat): Quat {
         return new Quat(
             this.w * q.x + this.x * q.w + this.y * q.z - this.z * q.y,
@@ -160,7 +160,7 @@ export class Quat {
             this.w * q.w - this.x * q.x - this.y * q.y - this.z * q.z);
     }
 
-    /** `v` turned by this rotation. */
+    /** `v` rotated by this. */
     rotate(v: Vec3): Vec3 {
         const t = new Vec3(this.x, this.y, this.z).cross(v).scale(2);
         return v.add(t.scale(this.w)).add(new Vec3(this.x, this.y, this.z).cross(t));
@@ -171,7 +171,7 @@ export class Quat {
         return sq === 0 ? Quat.identity : new Quat(-this.x / sq, -this.y / sq, -this.z / sq, this.w / sq);
     }
 
-    /** The way this rotation's front (+z) faces. */
+    /** The direction this rotation faces (+z). */
     forward(): Vec3 { return this.rotate(Vec3.forward); }
 
     equals(q: Quat): boolean { return this.x === q.x && this.y === q.y && this.z === q.z && this.w === q.w; }

@@ -3,39 +3,39 @@
 // Purr by @purrnet/vite), and on the page an object of the class is one entity of the match, its fields read live.
 import { described, PurrError } from "./errors.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
-/** No player: an entity no player owns, the server. */
+/** No player. The owner of an entity that belongs to the server. */
 export const noPlayer = 0;
-/** The match's clock, waits, and match-wide events, in simulated code. */
+/** The match's clock, waits and match-wide events. Only in simulated code. */
 export const Match = Object.freeze({
     send(_event, _values) {
-        throw simulatedOnly("Match.send(...)", "a change to the match");
+        throw simulatedOnly("Match.send(...)");
     },
-    get deltaTime() { throw simulatedOnly("Match.deltaTime", "the length of a tick, read in simulated code"); },
-    get fixedDeltaTime() { throw simulatedOnly("Match.fixedDeltaTime", "the length of a fixed step, read in simulated code"); },
-    get time() { throw simulatedOnly("Match.time", "the match's time, read in simulated code"); },
-    get fixedTime() { throw simulatedOnly("Match.fixedTime", "the match's time at the last fixed step, read in simulated code"); },
-    get unscaledDeltaTime() { throw simulatedOnly("Match.unscaledDeltaTime", "the tick's unscaled length, read in simulated code"); },
-    get unscaledTime() { throw simulatedOnly("Match.unscaledTime", "the match's unscaled time, read in simulated code"); },
-    get timeScale() { throw simulatedOnly("Match.timeScale", "the match's time scale, read in simulated code"); },
-    set timeScale(_value) { throw simulatedOnly("Match.timeScale", "the match's time scale, set in simulated code"); },
-    get tick() { throw simulatedOnly("Match.tick", "the match's tick, read in simulated code"); },
-    get dt() { throw simulatedOnly("Match.dt", "the length of a tick, read in simulated code"); },
-    get t() { throw simulatedOnly("Match.t", "the seconds since the match started, read in simulated code"); },
-    wait(_seconds) { throw simulatedOnly("Match.wait(...)", "a wait in an async simulated method"); },
-    nextTick() { throw simulatedOnly("Match.nextTick()", "a wait in an async simulated method"); },
+    get deltaTime() { throw simulatedOnly("Match.deltaTime", "Read it in a simulated method."); },
+    get fixedDeltaTime() { throw simulatedOnly("Match.fixedDeltaTime", "Read it in a simulated method."); },
+    get time() { throw simulatedOnly("Match.time", "Read it in a simulated method."); },
+    get fixedTime() { throw simulatedOnly("Match.fixedTime", "Read it in a simulated method."); },
+    get unscaledDeltaTime() { throw simulatedOnly("Match.unscaledDeltaTime", "Read it in a simulated method."); },
+    get unscaledTime() { throw simulatedOnly("Match.unscaledTime", "Read it in a simulated method."); },
+    get timeScale() { throw simulatedOnly("Match.timeScale", "Read it in a simulated method."); },
+    set timeScale(_value) { throw simulatedOnly("Match.timeScale", "Set it in a simulated method."); },
+    get tick() { throw simulatedOnly("Match.tick", "Read it in a simulated method."); },
+    get dt() { throw simulatedOnly("Match.dt", "Read it in a simulated method."); },
+    get t() { throw simulatedOnly("Match.t", "Read it in a simulated method."); },
+    wait(_seconds) { throw simulatedOnly("Match.wait(...)", "Await it in an async simulated method."); },
+    nextTick() { throw simulatedOnly("Match.nextTick()", "Await it in an async simulated method."); },
 });
-/** The match's moments a method hears with `@on(Events.X)`. */
+/** Built-in events to hear with `@on(Events.X)`. */
 export var Events;
 (function (Events) {
-    /** The match began: before any player joined. Heard by a static method (`@on(Events.Started) static start()`). */
+    /** The match started, before any player joined. Needs a static method: `@on(Events.Started) static start()`. */
     class Started {
     }
     Events.Started = Started;
-    /** The entity was made, and the rest made with it may not be set up yet. */
+    /** The entity spawned. Others spawned with it may not be ready yet. */
     class EarlySpawned {
     }
     Events.EarlySpawned = EarlySpawned;
-    /** The entity was made, after every EarlySpawned of what was made with it. */
+    /** The entity spawned, after `EarlySpawned` ran on everything spawned with it. */
     class Spawned {
     }
     Events.Spawned = Spawned;
@@ -52,95 +52,93 @@ export var Events;
     }
     Events.PlayerLeft = PlayerLeft;
     /**
-     * This machine starts showing the entity: it was made, or this machine joined late, or a rollback brought it back.
-     * Heard by `@on(Events.Shown) @local shown()`.
+     * This machine started showing the entity, because it spawned, this machine joined late or a rollback brought it back.
+     * Use it with `@local`: `@on(Events.Shown) @local shown()`.
      */
     class Shown {
     }
     Events.Shown = Shown;
-    /** This machine stops showing the entity: it was destroyed, or a rollback took it back. `@on(Events.Hidden) @local`. */
+    /** This machine stopped showing the entity, because it was destroyed or rolled back. Use it with `@local`. */
     class Hidden {
     }
     Events.Hidden = Hidden;
 })(Events || (Events = {}));
 /**
- * A player's input: its fields are what `sample` reads of the player's devices each tick, on their machine, and a
- * simulated method that takes it (`@simulate run(controls: Controls)`) runs with the input of the entity's owner.
+ * A player's input. `sample` fills its fields from the player's devices each tick, on their machine. A method like
+ * `@simulate run(controls: Controls)` gets the input of the entity's owner.
  */
 export class Input {
 }
-/** A method that runs in each tick of the match, on every machine, for each matching entity, or once for a static method without components. */
+/** Runs every tick on every machine, for each matching entity. A static method without component parameters runs once. */
 export function simulate(_method, _context) { }
-/** A method that runs when the match hears `event`: static methods can select entities by component. */
+/** Runs when the match hears `event`. Static methods can pick entities with component parameters. */
 export function on(_event) {
     return () => { };
 }
 /**
- * A method that runs when `field` on this simulated class changes value.
- * Takes `()`, `(newValue)`, or `(oldValue, newValue)`.
- * Add `@local` (and optionally `@verified`) to run on this machine instead of in the match.
+ * Runs when `field` changes. Takes `()`, `(newValue)` or `(oldValue, newValue)`.
+ * Add `@local` to run on this machine only, and `@verified` to wait for the server.
  */
 export function onChanged(_field) {
     return () => { };
 }
 /**
- * A player's action, which the page calls on an entity (`runner.goTo(at)`): sent to the server and run in the match's
- * tick on every machine. Takes `sender: Sender` (or `sender?: Sender`) or is marked `@withOwnership`.
+ * An action the page calls on an entity, like `runner.goTo(at)`. It's sent to the server and runs in the match on every
+ * machine. Needs `sender: Sender`, `sender?: Sender` or `@withOwnership`.
  */
 export function command(_method, _context) { }
-/** With `@command`: only the player who owns the entity may send this command. */
+/** With `@command`: only the entity's owner may send it. */
 export function withOwnership(_method, _context) { }
-/** Instance views receive the model. Static views receive matching components once per entity each frame. */
+/** Runs every frame on this machine. Instance methods get the entity's model. Static methods get matching components. */
 export function view(_method, _context) { }
 /**
- * This machine's alone. On a field: never in the match, sent, rolled back or hashed; a view may write it. On a method
- * marked `@on(...)`: it runs on this machine as it hears the event (`@on(Hit) @local flash(hit: Hit)`), to show it.
+ * Only on this machine. A `@local` field is never sent, rolled back or hashed. With `@on(...)`, the method runs on this
+ * machine when it hears the event: `@on(Hit) @local flash(hit: Hit)`.
  */
 export function local(_member, _context) { }
-/** Ease prediction corrections on a number, Vec2 or Vec3 in views. Simulation reads stay exact. */
+/** Smooths prediction corrections on a number, Vec2 or Vec3 in views. Simulated code still reads the exact value. */
 export function position(_member, _context) { }
-/** Ease corrections and interpolate along the shortest arc on a Quat or an angle in radians. */
+/** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
 export function rotation(_member, _context) { }
 /**
- * With `@on(...) @local`: the method hears the event once the server confirmed the tick it happened in, never a
- * prediction a rollback takes back (`@on(Died) @local @verified showDeath(d: Died)`).
+ * With `@on(...) @local`: waits until the server confirms the event, so it never runs for a wrong prediction.
+ * `@on(Died) @local @verified showDeath(d: Died)`
  */
 export function verified(_method, _context) { }
-/** The tick's parts, which `@before(Stages.Tick)` and `@after(Stages.Tick)` order a method against. */
+/** Parts of the tick to use with `@before` and `@after`. */
 export var Stages;
 (function (Stages) {
-    /** Every @simulate method: `@before(Stages.Tick)` runs before all of them, `@after(Stages.Tick)` after. */
+    /** All @simulate methods. `@before(Stages.Tick)` runs before them and `@after(Stages.Tick)` after. */
     Stages.Tick = Object.freeze({});
-    /** The physics step (Box3D or Box2D): `@before(Stages.Physics)` runs before it, `@after(Stages.Physics)` after. */
+    /** The physics step. `@before(Stages.Physics)` runs before it and `@after(Stages.Physics)` after. */
     Stages.Physics = Object.freeze({});
 })(Stages || (Stages = {}));
 /**
- * The method runs after each it names, in the tick: a @simulate method after another (`Wolf.prototype.move`, or
- * `() => Ball.prototype.first` for one of its own class), after every @simulate method of a class (`Sheep`), or after
- * every other one (`Stages.Tick`); an `@on(X)` method after another of X. Where it isn't said, two methods run in the
- * order they're written.
+ * Runs this method after others in the tick. Give it a method (`Wolf.prototype.move`), a class for all its @simulate
+ * methods (`Sheep`), or `Stages.Tick` for every other one. An `@on(X)` method can only be ordered against others for X.
+ * Without it, methods run in the order they're written.
  */
 export function after(..._what) {
     return () => { };
 }
-/** The method runs before each it names, as `@after` says. */
+/** Runs this method before others in the tick. Takes the same targets as `@after`. */
 export function before(..._what) {
     return () => { };
 }
 export function View(_first, _second) {
-    throw simulatedOnly("View(() => ...)", "a line of simulated code that this machine shows");
+    throw simulatedOnly("View(() => ...)", "Page code can call the function directly.");
 }
 /**
- * Something that happened in the match, which code hears with `@on(Hit)`: a class that extends MatchEvent, its fields
- * what it carries. Simulated code sends it (`target.send(Hit, { damage: 2 })`, or `Match.send(Hit, { ... })` to the
- * whole match), and each machine shows it with an `@on(Hit) @local` method.
+ * An event in the match. Extend it and add fields for its values. Simulated code sends it with
+ * `target.send(Hit, { damage: 2 })` or `Match.send(Hit, { ... })`. Handle it with `@on(Hit)` in the match, or
+ * `@on(Hit) @local` to show it on each machine.
  */
 export class MatchEvent {
     constructor() {
         if (!making) {
             const name = new.target ? nameOf(new.target) : "An event";
-            throw new PurrError("PWB0015", `${name} is one of the match's events, which simulated code sends ` +
-                `(target.send(${name}, { ... }) or Match.send(${name}, { ... })); the page hears it in an @on(${name}) @local method`);
+            throw new PurrError("PWB0015", `${name} is an event, so only simulated code can send it: Match.send(${name}, { ... }). ` +
+                `To show it on the page, use @on(${name}) @local.`);
         }
     }
 }
@@ -157,22 +155,21 @@ const HOST = Symbol("purr.host");
 let making = false;
 let hosts = [];
 /**
- * One of the match's kinds of entity. Its fields are the match's state: the same on every machine, rolled back and
- * hashed. Methods marked `@simulate`, `@on(...)` and `@command` run in the match; `@view` methods and `@local` fields
- * are this machine's. On the page, an object of the class is one of the match's entities (`sim.entities(Runner)`), its
- * fields read as the last frame showed them.
+ * Base class for the match's entities. Its fields are match state: the same on every machine, rolled back and hashed.
+ * `@simulate`, `@on(...)` and `@command` methods run in the match. `@view` methods and `@local` fields are only on this
+ * machine. The page gets its objects from `sim.entities(Runner)`, with fields as of the last frame.
  */
 export class Simulated {
     constructor() {
         if (!making) {
             const name = new.target ? nameOf(new.target) : "A simulated class";
-            throw new PurrError("PWB0015", `${name} is one of the match's entities, which the match makes: spawn one ` +
-                `in simulated code (${name}.spawn({ ... })), and read the page's with sim.entities(${name})`);
+            throw new PurrError("PWB0015", `${name} is an entity, so it can't be made with new. Use ${name}.spawn({ ... }) in simulated code, ` +
+                `and sim.entities(${name}) on the page.`);
         }
     }
     get parent() { return this[HOST].parentOf(this[ENTITY]); }
     setParent(_parent, _worldPositionStays = true) {
-        throw simulatedOnly("setParent(...)", "a change to the match");
+        throw simulatedOnly("setParent(...)");
     }
     get localPosition() { return this[HOST].localPlaceOf(this[ENTITY])?.localPosition ?? Vec3.zero; }
     set localPosition(_) { throw pageWrites(this, "localPosition"); }
@@ -180,45 +177,45 @@ export class Simulated {
     set localRotation(_) { throw pageWrites(this, "localRotation"); }
     get localScale() { return this[HOST].localPlaceOf(this[ENTITY])?.localScale ?? Vec3.one; }
     set localScale(_) { throw pageWrites(this, "localScale"); }
-    /** Where it is. In simulated code it's set (`this.position = ...`); on the page it's where the last frame showed it. */
+    /** World position. Set it in simulated code (`this.position = ...`). The page reads the last frame's. */
     get position() { return this[HOST].placeOf(this[ENTITY])?.position ?? Vec3.zero; }
     set position(_) { throw pageWrites(this, "position"); }
-    /** How it's turned. */
+    /** World rotation. Set it in simulated code. */
     get rotation() { return this[HOST].placeOf(this[ENTITY])?.rotation ?? Quat.identity; }
     set rotation(_) { throw pageWrites(this, "rotation"); }
-    /** The player who owns it, `noPlayer` for none. */
+    /** The player who owns it, or `noPlayer`. */
     get owner() { return this[HOST].ownerOf(this[ENTITY]); }
-    /** It's this machine's player's. */
+    /** True if this machine's player owns it. */
     get isOwner() { return this[HOST].isOwner(this[ENTITY]); }
-    /** It was in the last frame: false once it's destroyed. */
+    /** False once it's destroyed. */
     get alive() { return this[HOST].isAlive(this[ENTITY]); }
     /** @internal Simulation's Entity: never a local entity. */
     get local() { return false; }
-    /** Sends it `event`, heard at the end of the tick by its class's `@on(...)` methods. Simulated code's. */
+    /** Sends it `event`. Its class's `@on(...)` methods run at the end of the tick. Only in simulated code. */
     send(_event, _values) {
-        throw simulatedOnly(`${nameOf(this.constructor)}.send(...)`, "a change to the match");
+        throw simulatedOnly(`${nameOf(this.constructor)}.send(...)`);
     }
-    /** Gives ownership of this entity to `player`, at the end of the tick. Simulated code's. */
+    /** Makes `player` the owner at the end of the tick. Only in simulated code. */
     giveOwnership(_player) {
-        throw simulatedOnly(`${nameOf(this.constructor)}.giveOwnership(...)`, "a change to the match");
+        throw simulatedOnly(`${nameOf(this.constructor)}.giveOwnership(...)`);
     }
-    /** Removes ownership of this entity, at the end of the tick. Simulated code's. */
+    /** Removes its owner at the end of the tick. Only in simulated code. */
     removeOwnership() {
-        throw simulatedOnly(`${nameOf(this.constructor)}.removeOwnership()`, "a change to the match");
+        throw simulatedOnly(`${nameOf(this.constructor)}.removeOwnership()`);
     }
-    /** Cuts view interpolation and correction smoothing for this entity on this tick (teleports, respawns). Simulated code's. */
+    /** Skips view smoothing for this tick, for teleports and respawns. Only in simulated code. */
     snap() {
-        throw simulatedOnly(`${nameOf(this.constructor)}.snap()`, "a change to the match");
+        throw simulatedOnly(`${nameOf(this.constructor)}.snap()`);
     }
-    /** Destroys it, at the end of the tick. Simulated code's. */
-    destroy() { throw simulatedOnly(`${nameOf(this.constructor)}.destroy()`, "a change to the match"); }
-    /** Makes one in the match, at the end of the tick, with these fields and place. Simulated code's. */
+    /** Destroys it at the end of the tick. Only in simulated code. */
+    destroy() { throw simulatedOnly(`${nameOf(this.constructor)}.destroy()`); }
+    /** Spawns one at the end of the tick with these fields. Only in simulated code. */
     static spawn(_values) {
-        throw simulatedOnly(`${nameOf(this)}.spawn(...)`, "a change to the match");
+        throw simulatedOnly(`${nameOf(this)}.spawn(...)`);
     }
-    /** Every one of this class in the match. Simulated code's; the page reads `sim.entities(Runner)`. */
+    /** Every entity of this class. Only in simulated code. The page uses `sim.entities(Runner)`. */
     static findAll() {
-        throw simulatedOnly(`${nameOf(this)}.findAll()`, `the page reads sim.entities(${nameOf(this)})`);
+        throw simulatedOnly(`${nameOf(this)}.findAll()`, `On the page, use sim.entities(${nameOf(this)}).`);
     }
 }
 /**
@@ -229,14 +226,13 @@ function nameOf(type) {
     const bound = type;
     return bound[SIMULATED]?.name ?? bound[EVENT]?.name ?? type.name;
 }
-function simulatedOnly(what, why) {
-    return new PurrError("PWB0015", `${what} is simulated code's (${why}), and the page called it: the page reads the ` +
-        "match and sends commands (`runner.goTo(at)`, a method marked @command), and the match changes itself");
+function simulatedOnly(what, fix = "Send a @command from the page instead.") {
+    return new PurrError("PWB0015", `${what} only works in simulated code. ${fix}`);
 }
 function pageWrites(object, field) {
     const name = nameOf(object.constructor);
-    return new PurrError("PWB0015", `the page set ${name}'s ${field}, which is the match's: change it in simulated ` +
-        `code, as a @command method the page calls; a model's own place is the page's to set (a child of the model)`);
+    return new PurrError("PWB0015", `The page can't set ${name}'s ${field}. Change it in a @command method the page calls.` +
+        (/osition|otation|Scale/.test(field) ? " To move only the model, move a child of it." : ""));
 }
 /** @internal The class's info, or a refusal that says why it has none. */
 export function simulatedInfo(type, asking) {
@@ -244,9 +240,8 @@ export function simulatedInfo(type, asking) {
         return null;
     const info = type[SIMULATED];
     if (!info) {
-        throw new PurrError("PWB0016", `${asking} was given ${type.name}, which extends Simulated, and the build bound no ` +
-            `game to it: vite.config.ts's plugins need purr() from @purrnet/vite, which builds the game from the ` +
-            `simulated classes`);
+        throw new PurrError("PWB0016", `${asking}: ${type.name} isn't part of the built game. Add purr() from @purrnet/vite to vite.config, ` +
+            "and include its file in tsconfig.json.");
     }
     return info;
 }
@@ -272,8 +267,8 @@ export function entityOfObject(value) {
     return undefined;
 }
 /**
- * Defines a reusable entity as a bundle of components: pure `Simulated` state classes and built-in physics components
- * (`Physics3D.Body`, `Physics3D.BoxCollider`, `Physics2D.Body`, etc.). Declare at the top level of a module:
+ * Declares an entity made of components: `Simulated` classes and physics components like `Physics3D.Body`. Declare it at
+ * the top level of a module:
  *
  *   export const Crate = defineEntity({
  *       crate: CrateBehavior,
@@ -287,12 +282,12 @@ export function defineEntity(components) {
         components: Object.freeze({ ...components }),
         spawn(_values) {
             const info = def[DEFINED_ENTITY];
-            throw simulatedOnly(`${info?.name ?? "Entity"}.spawn(...)`, "a change to the match");
+            throw simulatedOnly(`${info?.name ?? "Entity"}.spawn(...)`);
         },
         findAll() {
             const info = def[DEFINED_ENTITY];
             const name = info?.name ?? "Entity";
-            throw simulatedOnly(`${name}.findAll()`, `the page reads sim.entities(${name})`);
+            throw simulatedOnly(`${name}.findAll()`, `On the page, use sim.entities(${name}).`);
         },
     };
     return def;
@@ -310,8 +305,8 @@ export function entityInfo(value, asking) {
         return null;
     const info = value[DEFINED_ENTITY];
     if (!info) {
-        throw new PurrError("PWB0016", `${asking} was given a defineEntity bundle, and the build bound no game to it: ` +
-            "vite.config.ts's plugins need purr() from @purrnet/vite, which builds the game from the simulated TypeScript");
+        throw new PurrError("PWB0016", `${asking}: this defineEntity isn't part of the built game. Add purr() from @purrnet/vite to vite.config, ` +
+            "and include its file in tsconfig.json.");
     }
     return info;
 }
@@ -336,7 +331,7 @@ export function definedEntityObject(info, entity, host) {
         [ENTITY]: entity,
         [HOST]: host,
         get parent() { return host.parentOf(entity); },
-        setParent() { throw simulatedOnly("setParent(...)", "a change to the match"); },
+        setParent() { throw simulatedOnly("setParent(...)"); },
         get localPosition() { return host.localPlaceOf(entity)?.localPosition ?? Vec3.zero; },
         get localRotation() { return host.localPlaceOf(entity)?.localRotation ?? Quat.identity; },
         get localScale() { return host.localPlaceOf(entity)?.localScale ?? Vec3.one; },
@@ -346,11 +341,11 @@ export function definedEntityObject(info, entity, host) {
         get isOwner() { return host.isOwner(entity); },
         get alive() { return host.isAlive(entity); },
         get local() { return false; },
-        send() { throw simulatedOnly(`${info.name}.send(...)`, "a change to the match"); },
-        giveOwnership() { throw simulatedOnly(`${info.name}.giveOwnership(...)`, "a change to the match"); },
-        removeOwnership() { throw simulatedOnly(`${info.name}.removeOwnership()`, "a change to the match"); },
-        snap() { throw simulatedOnly(`${info.name}.snap()`, "a change to the match"); },
-        destroy() { throw simulatedOnly(`${info.name}.destroy()`, "a change to the match"); },
+        send() { throw simulatedOnly(`${info.name}.send(...)`); },
+        giveOwnership() { throw simulatedOnly(`${info.name}.giveOwnership(...)`); },
+        removeOwnership() { throw simulatedOnly(`${info.name}.removeOwnership()`); },
+        snap() { throw simulatedOnly(`${info.name}.snap()`); },
+        destroy() { throw simulatedOnly(`${info.name}.destroy()`); },
     };
     for (const slot of info.slots) {
         if (slot.kind === "simulated" && slot.simulated) {
@@ -417,8 +412,7 @@ export function bindSimulated(type, info) {
                 return val !== undefined ? host.pageValue(val) : fallback;
             },
             set(_) {
-                throw new PurrError("PWB0015", `the page set ${info.name}.${field}, which is the match's: change it in ` +
-                    "simulated code, as a @command method the page calls");
+                throw new PurrError("PWB0015", `The page can't set ${info.name}.${field}. Change it in a @command method the page calls.`);
             },
         });
     }
@@ -429,13 +423,11 @@ export function bindSimulated(type, info) {
             writable: true,
             value(...given) {
                 if (!(this instanceof Simulated) || !this[HOST]) {
-                    throw new PurrError("PWB0013", `${info.name}.${name} is a command, sent for one of the match's ` +
-                        `entities: call it on one (\`runner.${name}(...)\`, from sim.entities(${info.name})), and it ` +
-                        `was called on ${described(this)}`);
+                    throw new PurrError("PWB0013", `${info.name}.${name} must be called on an entity from sim.entities(${info.name}), not ${described(this)}`);
                 }
                 if (given.length > values.length) {
-                    throw new PurrError("PWB0013", `${info.name}.${name} takes ${values.length ? values.join(", ") : "nothing"}` +
-                        `, and was given ${given.length} values: injected parameters (such as Sender or component parameters like Physics3D.Body) are supplied by the match, not the page (mark them optional in TypeScript, e.g. \`sender?: Sender\`, \`body?: Physics3D.Body\`)`);
+                    throw new PurrError("PWB0013", `${info.name}.${name} takes ${values.length ? values.join(", ") : "nothing"}, not ${given.length} values. ` +
+                        "The match fills in Sender and component parameters. Mark them optional, like `sender?: Sender`, to leave them out.");
                 }
                 const sent = {};
                 sentAs.forEach((value, i) => { if (given[i] !== undefined)
@@ -486,8 +478,7 @@ export function refreshSimulatedBindings(host, schemaTypes) {
                         return val !== undefined ? active.pageValue(val) : undefined;
                     },
                     set(_) {
-                        throw new PurrError("PWB0015", `the page set ${info.name}.${purrName}, which is the match's: change it in ` +
-                            "simulated code, as a @command method the page calls");
+                        throw new PurrError("PWB0015", `The page can't set ${info.name}.${purrName}. Change it in a @command method the page calls.`);
                     },
                 });
             }

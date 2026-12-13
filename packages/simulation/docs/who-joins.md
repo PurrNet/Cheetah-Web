@@ -1,0 +1,104 @@
+<!-- Written by the framework's docs tool from its shared page who-joins.md: edit that page and write it again, not this file. -->
+
+# Who may join a match
+
+Out of the box anyone who has your game can join a match. To let in only people you know (a Steam account, a login, a
+password), write one class with two halves. The **joining machine** makes a proof, and the **machine that hosts** checks
+it and returns the player's account, or why they can't join.
+
+```ts
+import { AuthenticationResult, MatchAuthenticator } from "@purrnet/simulation";
+
+export class LoginAuth extends MatchAuthenticator<string> {
+    // On the page that joins: a browser has no Steam, so your site's own login
+    getClientPayload(): string {
+        const token = localStorage.getItem("login");
+        if (!token) throw new Error("Sign in, then join.");      // what the player reads
+        return token;
+    }
+
+    // On the machine that hosts
+    async validateClientPayload(token: string): Promise<AuthenticationResult> {
+        const answer = await fetch("https://login.example.com/me", { headers: { authorization: `Bearer ${token}` } });
+        if (!answer.ok) return AuthenticationResult.deny("Sign in again.");
+        return AuthenticationResult.accept((await answer.json()).id);
+    }
+}
+```
+
+Name the module in `vite.config.ts`:
+
+```ts
+export default defineConfig({ plugins: [purr({ authenticator: "./src/auth.ts" })] });
+```
+
+You join matches the same way as before. The proof is sent for you, and a player is in the match only once the check
+accepts them.
+
+- **The account is who the player is.** It must be unique to the player and never change, like a Steam ID. Someone who
+  leaves and joins again with the same account gets their place back.
+- **Don't trust the proof** until you've checked it. Anyone can send anything.
+- **Each half may take its time**, up to 30 seconds. The proof is up to 4,096 bytes, and travels encrypted.
+- If the check throws, the player is refused and the error is in the host's log.
+- The player who hosts isn't asked, as it's their own match.
+
+## What the host can see
+
+The check runs on the machine that hosts. **When a player hosts, they have your check's code and everything in it**, so a
+key that must stay secret (Steam's publisher key above) belongs on a server you run. Set it in the server's environment,
+and never write it in the script. For matches that players host, use a check that needs no key.
+
+## On a dedicated server
+
+A dedicated server runs the same class. It has no engine in it, so the build puts a small program beside it that does, and
+the server starts that program by itself:
+
+```
+my-server(.exe)
+my-server.auth/            the program: ship it with the server
+my-server.authenticator    names it
+```
+
+A server built for Linux has Linux' own program beside it, whatever system you build on: the first build downloads it
+once. On the Linux machine, `chmod +x my-server` is still all you do.
+
+Environment variables you give the server reach your check. A server built without an authenticator says so and stops,
+unless you start it with `--anonymous` to let anyone in.
+
+The program is Node (about 90 MB) and your module as one file. `npx purr-server build` reads the authenticator from
+`vite.config.ts`. There's no page there, so keep `window` and `document` inside `getClientPayload`. Code under
+`if (import.meta.env.SSR)` is only in the server's copy, so a page never carries it.
+
+## Show why a join failed
+
+When a machine leaves a match, is removed from one or can't join one, you can show why:
+
+```ts
+import { Session } from "@purrnet/simulation";
+
+Session.onDisconnected(({ reason, message }) => {
+    if (reason === "denied") document.querySelector("#why")!.textContent = message;    // "Sign in again."
+});
+```
+
+| C# | GDScript | TypeScript | What happened |
+|---|---|---|---|
+| `Left` | `LEFT` | `"left"` | This machine left |
+| `TimedOut` | `TIMED_OUT` | `"timed-out"` | The host stopped answering |
+| `WrongBuild` | `WRONG_BUILD` | `"wrong-build"` | The host runs another build of the game. `message` says what differs |
+| `ServerLeft` | `SERVER_LEFT` | `"server-left"` | The host left |
+| `Failed` | `FAILED` | `"failed"` | The match couldn't start or be found |
+| `Ended` | `ENDED` | `"ended"` | The match ended for everyone |
+| `Kicked`, `Banned` | `KICKED`, `BANNED` | `"kicked"`, `"banned"` | The host removed this player. `message` is what it said |
+| `Full` | `FULL` | `"full"` | The match is full |
+| `Closed` | `CLOSED` | `"closed"` | The host closed the match to new players |
+| `Denied` | `DENIED` | `"denied"` | The check refused the player. `message` is what it said |
+
+Joining from a match this machine plays by itself leaves that one first, which is heard as a leave of its own.
+
+## Good to know
+
+- **One account in one run of the game.** A game that was in a match as one account, and tries that same match as
+  another, is denied until the game starts again.
+- Only the proof is encrypted on a plain UDP connection, not the match. The check proves the player to the host, and
+  doesn't prove the host to the player.

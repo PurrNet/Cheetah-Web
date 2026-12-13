@@ -1,68 +1,64 @@
 // What the module purr web writes (game.js, game.d.ts) is typed by: the game, its components and singletons, and the
 // values their fields hold.
 
-/** A file of the game's build, beside the module that names it. */
+/** A file of the game's build. */
 export interface GameFile {
     readonly url: string;
     readonly size: number;
 }
 
-/** The game, as the module purr web wrote exports it (`import { game } from "./game/game.js"`). */
+/** The built game: `import { game } from "./game/game.js"`. */
 export interface Game {
     readonly name: string;
-    /** The build's types, which the program it names must have: a module and a program of two builds are refused. */
+    /** Identifies the build. game.js and the game program must match. */
     readonly typesHash: string;
-    /** purr.js, which runs the program in the page. */
+    /** purr.js, which runs the game in the page. */
     readonly runtime: string;
     readonly program: GameFile;
     readonly pack: GameFile | null;
-    /** The flags enums, by name, whose values are numbers (their members' bits) where another enum's are names. */
+    /** Names of flags enums, whose values are numbers. Other enums use their members' names. */
     readonly flags: readonly string[];
 }
 
-/** One of the game's components, as its module exports it (`import { Runner } from "./game/game.js"`). */
+/** One of the game's components: `import { Runner } from "./game/game.js"`. */
 export interface Component<Value = unknown> {
     readonly kind: "component";
-    /** Its name in the game, qualified by its package's (`Box3D.Body`). */
+    /** Its name in the game, with its package's (`Box3D.Body`). */
     readonly name: string;
     readonly game: Game;
-    /** Never there: what its values are, for TypeScript alone. */
+    /** Never set. Holds its value type for TypeScript. */
     readonly __value?: Value;
 }
 
-/** One of the game's singletons, as its module exports it. */
+/** One of the game's singletons. */
 export interface Singleton<Value = unknown> {
     readonly kind: "singleton";
     readonly name: string;
     readonly game: Game;
-    /** Never there: what its value is, for TypeScript alone. */
+    /** Never set. Holds its value type for TypeScript. */
     readonly __value?: Value;
 }
 
-/**
- * One of the game's commands, as its module exports it (`import { Mark } from "./game/game.js"`): a player's action the
- * page sends (`sim.send(Mark, { at })`), which the match's tick runs on every machine.
- */
+/** One of the game's commands, sent with `sim.send(Mark, { at })`. It runs on every machine. */
 export interface Command<Values = unknown> {
     readonly kind: "command";
     readonly name: string;
     readonly game: Game;
-    /** Its code takes an entity's components: a send names the entity it's for. */
+    /** True if it runs on an entity, so `sim.send` needs one. */
     readonly perEntity: boolean;
-    /** Its text values' defaults, which a send that leaves them out gets. */
+    /** Defaults for text values left out of a send. */
     readonly texts?: Readonly<Record<string, string>>;
-    /** Never there: what it's sent with, for TypeScript alone. */
+    /** Never set. Holds its value type for TypeScript. */
     readonly __values?: Values;
 }
 
-/** Two numbers as the game's module types a float2 or int2: a Vec2 when read, and anything with x and y when sent. */
+/** A float2 or int2. Reads as a Vec2. Send anything with x and y. */
 export interface Vector2<T = number> {
     readonly x: T;
     readonly y: T;
 }
 
-/** A float3 or int3 as the game's module types it: a Vec3 when read, and anything with x, y and z (a THREE.Vector3)
- * when sent. */
+/** A float3 or int3. Reads as a Vec3. Send anything with x, y and z, like a THREE.Vector3. */
 export interface Vector3<T = number> {
     readonly x: T;
     readonly y: T;
@@ -76,7 +72,7 @@ export interface Vector4<T = number> {
     readonly w: T;
 }
 
-/** A quaternion as the game's module types it: a Quat when read, and anything with x, y, z and w when sent. */
+/** A quaternion. Reads as a Quat. Send anything with x, y, z and w. */
 export interface Rotation {
     readonly x: number;
     readonly y: number;
@@ -84,18 +80,18 @@ export interface Rotation {
     readonly w: number;
 }
 
-/** One of the match's entities (or this machine's own, `local`), for as long as it lives. */
+/** An entity of the match, or a `local` one that only this machine has. */
 export interface Entity {
     readonly parent: Entity | null;
     localPosition: import("./math.js").Vec3;
     localRotation: import("./math.js").Quat;
     localScale: import("./math.js").Vec3;
-    /** Change parent at tick end. Pass false to keep the local transform. */
+    /** Changes the parent at the end of the tick. Pass false to keep the local transform. */
     setParent(parent: Entity | null, worldPositionStays?: boolean): void;
-    /** It's this machine's player's (its Owner is this machine's player). */
+    /** True if this machine's player owns it. */
     readonly isOwner: boolean;
-    /** It's this machine's alone: a local entity, never sent, rolled back or hashed. */
+    /** True if only this machine has it. Never sent, rolled back or hashed. */
     readonly local: boolean;
-    /** It was in the last frame: false once it's destroyed. */
+    /** False once it's destroyed. */
     readonly alive: boolean;
 }

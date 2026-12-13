@@ -2,7 +2,7 @@
 
 Deterministic, server-authoritative, predicted, and rolled-back multiplayer simulation for web games, written in TypeScript and compiled to WebAssembly by `@purrnet/vite`.
 
-Draws nothing by itself — pair with [`@purrnet/three`](../three/README.md) to render with Three.js, or drive `Simulation` directly from your own renderer.
+Draws nothing by itself. Pair with [`@purrnet/three`](../three/README.md) to render with Three.js, or drive `Simulation` directly from your own renderer.
 
 ## Mental model: simulation vs. view
 
@@ -11,10 +11,10 @@ Simulated code runs identically on every machine and inside rollback. Visuals, a
 - **Simulated state**: fields on a class extending `Simulated` (`f32` / `number`, `i32`, `bool`, `string`, `Vec2`, `Vec3`, `Quat`, `PlayerID`, entity refs, arrays, `Map`, `Set`) and `static` fields on it.
 - **Simulated methods**: `@simulate` (runs every tick), `@on(Event)` (runs when an event is sent), `@command` (sent from the page or UI; add `@withOwnership` so only the owner can invoke it).
 - **View / local-only code** (never simulated, runs in the browser):
-  - `@local` fields — per-machine state (animation timers, flash counters).
-  - `@view` methods — run once per rendered frame on the entity's Three.js model.
-  - `View(() => { ... })` — inline one-shot visual/audio effect inside a simulated method; outer simulated values read inside are copied automatically when the tick runs (pass `View({ verified: true }, () => { ... })` to fire only after server confirmation).
-  - `@on(Event) @local` (and `@verified`) — reacts to match events on this machine only.
+  - `@local` fields: per-machine state (animation timers, flash counters).
+  - `@view` methods: run once per rendered frame on the entity's Three.js model.
+  - `View(() => { ... })`: inline one-shot visual/audio effect inside a simulated method; outer simulated values read inside are copied automatically when the tick runs (pass `View({ verified: true }, () => { ... })` to fire only after server confirmation).
+  - `@on(Event) @local` (and `@verified`): reacts to match events on this machine only.
 
 ## Quick example
 
@@ -107,7 +107,7 @@ when detached. Send a command to change the hierarchy from the page.
 ## Events: `entity.send` vs. `Match.send`
 
 - `target.send(Hit, { attacker, at })` reaches the **instance** `@on(Hit)` methods on the target's components. With `defineEntity({ pilot: Pilot, vault: Vault })`, both components can listen with `@on(Hit) @local`. Add `@verified` to wait for server confirmation.
-- `Match.send(RoundOver, { winner })` — match-wide event heard by **static** `@on(RoundOver)` methods.
+- `Match.send(RoundOver, { winner })`: match-wide event heard by **static** `@on(RoundOver)` methods.
 
 ## Input devices
 
@@ -122,18 +122,19 @@ import { Session } from "@purrnet/simulation";
 Session.open();          // host a match and get a room code on sim.status.room
 Session.join(roomCode);  // join an existing room
 Session.leave();         // leave the current match
+Session.onDisconnected(({ reason, message }) => menu.say(message));  // why a match ended, or a join failed
 ```
 
 ## Returning players and level changes
 
 Keep inventory and the current level in simulated state. For a level change within one match, advance the level there and let each view rebuild its scenery from that value. Changing a local scene alone cannot advance the other peers.
 
-Treat a returning connection as a new claim on the saved inventory. Have the host verify the returning account before transferring control. A client-supplied seat number or display name alone lets someone else claim that inventory. The quick start does not provide account authentication.
+Treat a returning connection as a new claim on the saved inventory. Have the host verify the returning account before transferring control. A client-supplied seat number or display name alone lets someone else claim that inventory. Name an authenticator for that: one account is one player of the match ([Who may join a match](docs/who-joins.md)).
 
 ## TypeScript subset rules in simulated methods
 
 - `for (const x of Foo.findAll())` works directly inside `@simulate`, `@on`, and `@command` methods (not inside unmarked helper methods or `BehaviorTree` leaves). Writes to `x.field = ...` inside the loop lower to deferred end-of-tick edits, so a later read of `x.field` in the same loop sees its pre-edit value; when you need immediate read-after-write on another entity, send it a targeted event (`x.send(MyEvent, ...)`).
-- Compile-time literal constants (`const SPEED = 8;` — in the same file or imported) are folded into both method bodies and class field initializers. Non-constant page variables and DOM/Three.js calls are refused (`PTS0003`) — move them into `View(() => ...)`, `@on(...) @local`, or `@view`.
+- Compile-time literal constants (`const SPEED = 8;`, in the same file or imported) are folded into both method bodies and class field initializers. Non-constant page variables and DOM/Three.js calls are refused (`PTS0003`). Move them into `View(() => ...)`, `@on(...) @local`, or `@view`.
 - Reusable simulated helper functions must be instance or `static` methods on a `Simulated` class (not free module-level functions).
 - Conditions must be explicit booleans (for example `if (hit !== null)` or `if (count !== 0)` rather than `if (hit)`).
 - On `@command` methods that also take injected match parameters (`body?: Physics3D.Body`, `sender?: Sender`), mark injected parameters optional so page callers only pass payload arguments (`entity.myCmd(arg)`), put `sender?: Sender` **last**, and access them with `sender!` / `body!` inside the simulated body.
@@ -145,12 +146,12 @@ Treat a returning connection as a new claim on the saved inventory. Have the hos
 
 - **Async coroutines**: mark `@on(...)` handlers or helper methods `async` and `await Match.wait(seconds)` or `await Match.nextTick()` (deterministic, rolled back, and paused when `Match.timeScale === 0`).
 - **Standalone systems & execution ordering**: write `static @simulate` methods on any `Simulated` class and decorate with `@before(Stages.Physics)`, `@after(Stages.Physics)`, `@before(OtherClass)`, or `@after(OtherClass)` (imported from `@purrnet/simulation`).
-- **Behavior trees (`BehaviorTree`)**: declare `static readonly brain = BehaviorTree.selector<Guard>(g => g.stunned(), g => g.chase(), g => g.patrol())` and call `Guard.brain.run(this)` in `@simulate` (works on both `Guard.spawn(...)` and `defineEntity({ guard: Guard, ... })`). Note that `selector` and `sequence` resume a `BehaviorStatus.Running` leaf directly on the next tick without re-checking higher-priority branches — return `BehaviorStatus.Success` from per-tick priority leaves (or call `Guard.brain.reset(this)` on interrupts). Populate perception fields in `@simulate` before `brain.run(this)` if leaves need `findAll()` results.
+- **Behavior trees (`BehaviorTree`)**: declare `static readonly brain = BehaviorTree.selector<Guard>(g => g.stunned(), g => g.chase(), g => g.patrol())` and call `Guard.brain.run(this)` in `@simulate` (works on both `Guard.spawn(...)` and `defineEntity({ guard: Guard, ... })`). Note that `selector` and `sequence` resume a `BehaviorStatus.Running` leaf directly on the next tick without re-checking higher-priority branches. Return `BehaviorStatus.Success` from per-tick priority leaves (or call `Guard.brain.reset(this)` on interrupts). Populate perception fields in `@simulate` before `brain.run(this)` if leaves need `findAll()` results.
 - **`Map<K, V>` and `Set<K>`**: keys may be `i32`, numeric enums, `string`, `PlayerID`, or entity references. Use `map.get(key) ?? fallback` for lookups, `map.set(k, v)`, `map.has(k)`, `map.delete(k)`, `map.clear()`, `map.size`, and `set.add(k)`, `set.has(k)`, `set.delete(k)`, `set.clear()`, `set.size`. On the page, they deserialize into standard JavaScript `Map` and `Set` instances.
 
 ## Deterministic random & math
 
-- **`Math.random()`** inside simulated code (`@simulate`, `@on`, `@command`) is automatically lowered to Purr's deterministic, rollback-safe PRNG — identical across all machines and replays.
+- **`Math.random()`** inside simulated code (`@simulate`, `@on`, `@command`) is automatically lowered to Purr's deterministic, rollback-safe PRNG, identical across all machines and replays.
 - Standard `Math.*` functions (`abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `sin`, `cos`, `tan`, `atan2`, `pow`, `sign`, `clz32`, etc.) are lowered to Purr's deterministic cross-platform math.
 
 ## Inheritance, entity references, strings & collections
@@ -167,7 +168,7 @@ Treat a returning connection as a new claim on the saved inventory. Have the hos
   - Layer-masked shape overlaps: `Physics3D.overlap(new Physics3D.SphereCollider({ radius }), origin, { mask })` (`BodyOptions` sets `layer` & `mask`; `QueryOptions` / `OverlapOptions` filter by `category` & `mask`).
   - Lag compensation (physics rewind): set `purr({ maxRewind: 0.5 })` in `vite.config.ts`, mark target bodies with `new Physics3D.Body({ ..., rewind: true })` (or `Physics2D.Body`), and pass `{ rewind: true }` to `Physics3D.raycast` / `cast` / `overlap` (or `Physics2D.*`) from an owned entity's `@simulate` / `@command`.
   - Build deterministic meshes with `const m = new Geometry.Mesh(); m.addBox(...); m.addGrid(cellsX, cellsZ, size, heights); m.weld(0.001); m.recalculateNormals();` and update static colliders via `PurrMeshCollider.set(this, m)` or `PurrMeshCollider.set(this, verts, indices)`.
-  - Stream endless worlds with `Chunks.size`, `Chunks.linger`, `Chunks.setViewer(player, e.player, new Int3(1, 0, 1))` (works on both `Transform` entities and physics/CharacterController entities), `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`, and `MyEntity.spawn({ position, inChunk: chunk })` (or `Chunks.attach(e, chunk)` — scopes network visibility only; destroy chunk entities explicitly inside `@on(Chunks.Unloading)` to despawn them). Note: when `Chunks` (state hiding) is active, avoid `View(() => ...)` inside `@command` (commands run on the server alone); queue state changes to `@simulate` or watch a synced counter in `@view` instead.
+  - Stream endless worlds with `Chunks.size`, `Chunks.linger`, `Chunks.setViewer(player, e.player, new Int3(1, 0, 1))` (works on both `Transform` entities and physics/CharacterController entities), `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`, and `MyEntity.spawn({ position, inChunk: chunk })` (or `Chunks.attach(e, chunk)`, which scopes network visibility only; destroy chunk entities explicitly inside `@on(Chunks.Unloading)` to despawn them). Note: when `Chunks` (state hiding) is active, avoid `View(() => ...)` inside `@command` (commands run on the server alone); queue state changes to `@simulate` or watch a synced counter in `@view` instead.
   - **Direct State Hiding (`Visibility`, `Audience`, `VisibilityGroup`)**: hide individual `Simulated` classes or whole entities per player (`Audience.all`, `Audience.none`, `Audience.only(this.owner)`, `Audience.from(players)`, `aud.add(p)` / `remove(p)` / `contains(p)`). Initialize fields cleanly under strict TypeScript with `Audience.none`, `VisibilityGroup.none`, `new Navigation.NavMesh()`, and `PathStatus.Invalid`. Manage shared groups with `Visibility.createGroup(aud)` / `Visibility.set(group, aud)` / `Visibility.destroyGroup(group)`, attach entity visibility with `Visibility.setGroup(this, group)`, or hide one simulated component with `Visibility.setComponent(this, SecretState, Audience.only(this.owner))` / `Visibility.resetComponent(this, SecretState)`. Note: `Audience` is a value type (after mutating a copied local `const aud = State.aud; aud.add(p);`, assign it back `State.aud = aud;`), and listen-server hosts see the full authoritative world locally while remote clients and dedicated-server clients receive wire-filtered streams (`@on(Events.Shown) @local` / `@on(Events.Hidden) @local`).
   - **Deterministic Navigation (`Navigation.NavMesh`, `PathStatus`)**: build walkable triangle meshes (`const nav = new Navigation.NavMesh()` or `Navigation.NavMesh.fromMesh(geoMesh)`, populate `vertices`/`indices`/`areas`/`costs` and call `nav.build()`), then query deterministic A* + funnel paths (`const path = nav.findPath(from, to, mask?)` -> `path.status === PathStatus.Complete`, `path.corners`), surface raycasts (`const ray = nav.raycast(from, to, mask?)` -> `ray.hit`, `ray.point`), and nearest walkable points (`const near = nav.nearest(pos, mask?)` -> `near.found`, `near.triangle`, `near.point`). Note: `findPath` snaps `to` via `nearest(to, mask)` before A*, so `PathStatus.Partial` is returned when `to` lies in an allowed area separated from `from` by an excluded barrier.
 
@@ -222,7 +223,7 @@ export const PlayerEntity = defineEntity({
 
 - `BoxCollider` `size` is **full width & height** (or full width/height/depth in 3D, not half-extents).
 - **Breakable 3D joints**: pass `breakForce` / `breakTorque` to `Physics3D.fixedJoint`, `hingeJoint`, `distanceJoint`, etc. and handle `@on(Physics3D.JointBroke)` on the connected simulated class.
-- **Host migration & dedicated servers**: pass `hostMigration: true` to `purr({ tickRate: 60, hostMigration: true })` (and `buildDedicatedServer`) for PurrLay room handover when the host leaves (mutually exclusive with `Visibility` / `Chunks` state hiding — use a dedicated server for matches that hide state); `@purrnet/vite` automatically sets `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers on `vite dev` and `vite preview` for threaded WASM. To join a dedicated server from multiple web clients, client 1 calls `Session.join(`${serverCode}/0`)` to allocate a match, reads `sim.status.room` (`"${serverCode}/${matchId}"`), and client 2 calls `Session.join(matchRoom)`.
+- **Host migration & dedicated servers**: pass `hostMigration: true` to `purr({ tickRate: 60, hostMigration: true })` (and `buildDedicatedServer`) for PurrLay room handover when the host leaves (mutually exclusive with `Visibility` / `Chunks` state hiding. Use a dedicated server for matches that hide state); `@purrnet/vite` automatically sets `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers on `vite dev` and `vite preview` for threaded WASM. To join a dedicated server from multiple web clients, client 1 calls `Session.join(`${serverCode}/0`)` to allocate a match, reads `sim.status.room` (`"${serverCode}/${matchId}"`), and client 2 calls `Session.join(matchRoom)`.
 - Raycast signatures: both `Physics2D.raycast(from, to, opts?)` and `Physics3D.raycast(from, to, opts?)` cast from start point `from` to end point `to`.
 - Spawn with `PlayerEntity.spawn({ body: { position: new Vec2(0, 2) }, owner: e.player })`.
 - Render with `sim.models(PlayerEntity, (e) => ...)` in `@purrnet/three`, and read via `sim.entities(PlayerEntity)` or `sim.entities(Player)`.

@@ -200,11 +200,11 @@ export declare namespace Physics3D {
         readonly stepOffset?: f32;
         /** Distance kept from surfaces in meters (default `0.08`). */
         readonly skinWidth?: f32;
-        /** Motions shorter than this are ignored in meters (default `0.001`). */
+        /** Motions shorter than this, in meters, are ignored (default `0.001`). */
         readonly minMoveDistance?: f32;
-        /** Off, `move`/`simpleMove` do nothing and nothing collides with it (default `true`). */
+        /** When off, `move` and `simpleMove` do nothing and nothing collides with it (default `true`). */
         readonly enabled?: boolean;
-        /** Off, other bodies pass through it while its own moves still collide (default `true`). */
+        /** When off, other bodies pass through it, but its own moves still collide (default `true`). */
         readonly detectCollisions?: boolean;
     }
     /** A 3D kinematic character controller (`Box3D.CharacterController` + kinematic `Box3D.Body` + `Box3D.Capsule`). */
@@ -223,11 +223,11 @@ export declare namespace Physics3D {
         readonly velocity: Vec3;
         readonly collisionFlags: i32;
         constructor(options?: CharacterControllerOptions);
-        /** True when the last `move` / `simpleMove` touched ground below (`(collisionFlags & 4) !== 0`). */
+        /** True when the last `move` or `simpleMove` touched ground below. */
         get isGrounded(): boolean;
-        /** Moves the character by `motion` (meters this tick) with slide and step-up; returns collision flags (1 sides, 2 above, 4 below). Simulated code's. */
+        /** Moves by `motion` meters this tick, sliding and climbing steps. Returns collision flags: 1 sides, 2 above, 4 below. Only in simulated code. */
         move(_motion: Vec3): i32;
-        /** Moves horizontally at `speed` (m/s) while applying gravity; returns whether the character is grounded. Simulated code's. */
+        /** Moves horizontally at `speed` (m/s) with gravity. Returns whether it's on the ground. Only in simulated code. */
         simpleMove(_speed: Vec3): boolean;
     }
     /** Shapes supported by 3D `cast`, `castAll` and `overlap` queries. */
@@ -273,7 +273,7 @@ export declare namespace Physics3D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
-        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        /** Test against where colliders were on the owning player's screen. Needs `purr({ maxRewind })`. */
         readonly rewind?: boolean;
     }
     interface CastOptions extends QueryOptions {
@@ -285,20 +285,20 @@ export declare namespace Physics3D {
         readonly includeSensors?: boolean;
         readonly category?: i32;
         readonly mask?: i32;
-        /** Query lag-compensated historical collider state at the owning player's view time (requires `purr({ maxRewind })`). */
+        /** Test against where colliders were on the owning player's screen. Needs `purr({ maxRewind })`. */
         readonly rewind?: boolean;
     }
-    /** Casts a 3D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Casts a 3D ray from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     function raycast(_from: Vec3, _to: Vec3, _options?: QueryOptions): RayHit | null;
-    /** Casts a 3D ray from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Casts a 3D ray from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function raycastAll(_from: Vec3, _to: Vec3, _options?: QueryOptions): RayHit[];
-    /** Sweeps a 3D shape from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Sweeps a 3D shape from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     function cast(_shape: CastShape, _from: Vec3, _to: Vec3, _options?: CastOptions): RayHit | null;
-    /** Sweeps a 3D shape from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Sweeps a 3D shape from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function castAll(_shape: CastShape, _from: Vec3, _to: Vec3, _options?: CastOptions): RayHit[];
-    /** Returns every entity whose body overlaps `shape` at `at`. Simulated code's. */
+    /** Returns every entity whose body overlaps `shape` at `at`. Only in simulated code. */
     function overlap(_shape: CastShape, _at: Vec3, _options?: OverlapOptions): Simulated[];
-    /** Returns every entity currently inside `sensor`'s sensor shapes. Simulated code's. */
+    /** Returns every entity currently inside `sensor`'s sensor shapes. Only in simulated code. */
     function inside(_sensor: EntityTarget): Simulated[];
     interface JointOptions {
         readonly anchorA?: Vec3;
@@ -309,9 +309,9 @@ export declare namespace Physics3D {
         readonly constraintDampingRatio?: f32;
         readonly enabled?: boolean;
         readonly collideConnected?: boolean;
-        /** Force threshold (N) above which the joint breaks and fires `@on(Physics3D.JointBroke)` (0 = unbreakable). */
+        /** Force in N that breaks the joint and fires `@on(Physics3D.JointBroke)`. 0 means unbreakable. */
         readonly breakForce?: f32;
-        /** Torque threshold (N·m) above which the joint breaks and fires `@on(Physics3D.JointBroke)` (0 = unbreakable). */
+        /** Torque in N·m that breaks the joint and fires `@on(Physics3D.JointBroke)`. 0 means unbreakable. */
         readonly breakTorque?: f32;
     }
     interface DistanceJointOptions extends JointOptions {
@@ -393,19 +393,19 @@ export declare namespace Physics3D {
     }
     interface IgnoreCollisionOptions extends JointOptions {
     }
-    /** Spawns a 3D distance joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D distance joint between bodies `a` and `b`. Only in simulated code. */
     function distanceJoint(_a: EntityTarget, _b: EntityTarget, _options?: DistanceJointOptions): EntityHandle;
-    /** Spawns a 3D hinge joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D hinge joint between bodies `a` and `b`. Only in simulated code. */
     function hingeJoint(_a: EntityTarget, _b: EntityTarget, _options?: HingeJointOptions): EntityHandle;
-    /** Spawns a 3D slider joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D slider joint between bodies `a` and `b`. Only in simulated code. */
     function sliderJoint(_a: EntityTarget, _b: EntityTarget, _options?: SliderJointOptions): EntityHandle;
-    /** Spawns a 3D ball-and-socket joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D ball-and-socket joint between bodies `a` and `b`. Only in simulated code. */
     function ballJoint(_a: EntityTarget, _b: EntityTarget, _options?: BallJointOptions): EntityHandle;
-    /** Spawns a 3D fixed joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D fixed joint between bodies `a` and `b`. Only in simulated code. */
     function fixedJoint(_a: EntityTarget, _b: EntityTarget, _options?: FixedJointOptions): EntityHandle;
-    /** Spawns a 3D wheel joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D wheel joint between bodies `a` and `b`. Only in simulated code. */
     function wheelJoint(_a: EntityTarget, _b: EntityTarget, _options?: WheelJointOptions): EntityHandle;
-    /** Disables collision between bodies `a` and `b`. Simulated code's. */
+    /** Disables collision between bodies `a` and `b`. Only in simulated code. */
     function ignoreCollision(_a: EntityTarget, _b: EntityTarget, _options?: IgnoreCollisionOptions): EntityHandle;
 }
 //# sourceMappingURL=physics3d.d.ts.map

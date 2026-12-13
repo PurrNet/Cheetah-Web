@@ -2,7 +2,7 @@
 // Lowers to packages/navigation (`Navigation.NavMesh`, `Navigation.PathStatus`).
 import { Vec3 } from "./math.js";
 function simulatedOnly(what) {
-    return new Error(`${what} runs inside the match (compiled by @purrnet/vite)`);
+    return new Error(`${what} only works in simulated code`);
 }
 /** Result status of a navigation pathfinding query. */
 var NavPathStatus;

@@ -87,7 +87,7 @@ For a teleport, call `this.snap()` (or `entity.snap()`) in the match to clear th
 
 ## Reacting when a field changes
 
-To run code automatically whenever a simulated field changes — either in the match or on this machine when it hears the change — bind a field-change handler directly instead of polling the previous value yourself.
+To run code when a simulated field changes, bind a field-change handler instead of polling the previous value. It runs in the match, or on this machine when it hears the change.
 
 ```ts
 import { local, onChanged, Simulated, verified, type f32, type i32 } from "@purrnet/simulation";

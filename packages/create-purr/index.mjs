@@ -21,20 +21,20 @@ let packages = null;
 for (let i = 0; i < args.length; i++) {
     if (args[i] === "--packages") packages = args[++i];
     else if (args[i] === "--help" || args[i] === "-h") {
-        console.log("npm create purr [folder]: a new project with a PurrNet Framework game in it (Vite, TypeScript, Three.js)");
+        console.log("npm create purr [folder]: creates a PurrNet Framework game (Vite, TypeScript, Three.js)");
         process.exit(0);
     } else if (args[i].startsWith("-")) {
-        fail(`there's no option ${args[i]}: give the new project's folder, like \`npm create purr my-game\``);
+        fail(`unknown option ${args[i]}. Pass a folder name, like \`npm create purr my-game\`.`);
     } else if (folder === null) folder = args[i];
-    else fail(`give one folder, and was given ${folder} and ${args[i]}`);
+    else fail(`pass one folder, not both ${folder} and ${args[i]}`);
 }
 folder = resolve(folder ?? "purr-game");
 const name = basename(folder).toLowerCase().replace(/[^a-z0-9-~._]+/g, "-").replace(/^[-._]+/, "") || "purr-game";
 if (existsSync(folder) && readdirSync(folder).length) {
-    fail(`${folder} has files in it already: give a folder that's new or empty, like \`npm create purr ${name}-2\``);
+    fail(`${folder} isn't empty. Pick a new folder, like \`npm create purr ${name}-2\`.`);
 }
 if (packages !== null && !existsSync(join(packages, "packages", "three", "package.json"))) {
-    fail(`--packages names the web/ folder of a PurrNet Framework checkout, and ${resolve(packages)} isn't one`);
+    fail(`--packages needs the web/ folder of a PurrNet Framework checkout, and ${resolve(packages)} isn't one`);
 }
 
 cpSync(join(here, "template"), folder, { recursive: true });
@@ -73,8 +73,8 @@ writeFileSync(join(folder, "package.json"), JSON.stringify({
 }, null, 2) + "\n");
 
 const shownFolder = relative(process.cwd(), folder) || ".";
-console.log(`A PurrNet Framework game is in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install${packages === null ? "" : " --install-links"}\n  npm run dev\n\n` +
-    "The game is src/runner.ts (and the classes beside it that extend Simulated), and the page that shows it src/main.ts.");
+console.log(`Created a PurrNet Framework game in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install${packages === null ? "" : " --install-links"}\n  npm run dev\n\n` +
+    "The game is in src/runner.ts. The page that shows it is src/main.ts.");
 
 function fail(message) {
     console.error(`create-purr: ${message}`);

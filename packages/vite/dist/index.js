@@ -12,13 +12,15 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import MagicString from "magic-string";
+import { authenticatorFile, namedInPage } from "./authenticator.js";
+import { Edits } from "./edits.js";
 import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
 import { prepareShared, projectPaths, sharedFile } from "./shared.js";
 import { findPurr } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
-const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind", "hostMigration"];
+const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind", "hostMigration", "authenticator"];
 // The dev server's page hears its game's program fail (@purrnet/simulation's `purr:failure` event, PWB0005) and says
 // so to the server, which puts it in the terminal and the overlay, as a build's error is; and receives `purr:reload`
 // custom HMR events to live-migrate the running simulation via in-memory checkpoints without a full browser refresh.
@@ -49,30 +51,8 @@ if (import.meta.hot) {
     });
 }
 `;
-// Appended to the generated `game.js` during `vite dev` so direct HMR updates accept and live-migrate the simulation
-// via `Simulation.hotReload` (falling back to a full reload only if the page does not accept or migration fails).
-const GAME_HMR_CLIENT = `if (import.meta.hot) {
-    import.meta.hot.accept(async next => {
-        if (!next?.game) {
-            import.meta.hot.invalidate();
-            return;
-        }
-        const event = new CustomEvent("purr:reload", {
-            detail: { game: next.game, typesHash: next.game.typesHash },
-            cancelable: true,
-        });
-        dispatchEvent(event);
-        if (event.defaultPrevented) return;
-        try {
-            const { Simulation } = await import("@purrnet/simulation");
-            if (await Simulation.hotReload(next.game)) return;
-        } catch (error) {
-            console.error("purr: live reload failed, reloading page:", error);
-        }
-        import.meta.hot.invalidate();
-    });
-}
-`;
+// ...and shares the host's edits with every page of its match (edits.ts, edits-page.js)
+const EDITS = "/@purrnet/vite/edits.js";
 /** A file's path as TypeScript and Vite name it: forward slashes, no query; the drive's letter in one case. */
 function pathKey(path) {
     const plain = path.split("?")[0].replace(/\\/g, "/");
@@ -84,6 +64,8 @@ export default function purr(options = {}) {
     let out = "";
     /** Where the Purr the TypeScript was lowered to is written, for purr web: node_modules/.purr/game. */
     let generated = "";
+    /** What game.js ends with, where the game names an authenticator. */
+    let authenticator = "";
     let frontend;
     let shared;
     let sharedDirty = true;
@@ -104,8 +86,8 @@ export default function purr(options = {}) {
     let assetSources = new Set();
     let started = false;
     let reloadRevision = 0;
-    // Only the interactive purr-play launcher supplies this dev server plugin.
-    let play;
+    /** The dev server's, in a debug build: the others are for players, and have no share of it. */
+    let edits = null;
     async function build() {
         if (building) {
             again = true; // A change while it builds: built once more when it's done
@@ -144,8 +126,6 @@ export default function purr(options = {}) {
         externalPackages = next;
     }
     async function buildOnce() {
-        if (play && started && !play.host && builtPurr)
-            return { ok: true, rebuilt: false };
         try {
             if (sharedDirty || !shared) {
                 sharedDirty = false;
@@ -171,9 +151,8 @@ export default function purr(options = {}) {
             return { ok: false, rebuilt: false };
         }
         if (lowered.empty) {
-            fail([{ kind: "error", text: "the project has no simulated class: the game is the classes that " +
-                        "extend Simulated (export class Player extends Simulated { ... }), imported from @purrnet/simulation, " +
-                        "in the files tsconfig.json includes" }]);
+            fail([{ kind: "error", text: "the project has no simulated classes. Add one, like export class Player extends Simulated { ... }, " +
+                        "in a file that tsconfig.json includes." }]);
             return { ok: false, rebuilt: false };
         }
         const purrFile = join(generated, "game.purr");
@@ -207,8 +186,6 @@ export default function purr(options = {}) {
             return { ok: true, rebuilt: false };
         }
         const mode = options.mode ?? (config.command === "build" ? "distribution" : "debug");
-        if (play && mode !== "debug")
-            throw Error("Shared Play needs a debug Vite dev server.");
         let command;
         try {
             command = await findPurr(options.purr, config.root); // Waits for the package's own while it's fetched
@@ -218,9 +195,7 @@ export default function purr(options = {}) {
             fail([{ kind: "error", text: e instanceof Error ? e.message : String(e) }]);
             return { ok: false, rebuilt: false };
         }
-        // Keep the module the app imported intact. Vite would navigate when the old hashed wasm disappears.
-        const destination = play && builtPurr ? join(generated, ".purr", "play-out") : out;
-        const args = ["web", generated, "-o", destination, ...shared.packageArgs];
+        const args = ["web", generated, "-o", out, ...shared.packageArgs];
         if (mode !== "debug")
             args.push(`--${mode}`);
         const result = await run(command, args, config.root);
@@ -228,8 +203,7 @@ export default function purr(options = {}) {
         if (result.code !== 0 && !messages.some(m => m.kind === "error")) {
             // It failed without an error of its own (a crash, a compiler that isn't there): everything it said
             const lines = result.output.trim();
-            messages.push({ kind: "error", text: `purr web ended with ${result.code}` +
-                    (lines ? `, having said:\n${lines}` : " and said nothing") });
+            messages.push({ kind: "error", text: `purr web failed with exit code ${result.code}` + (lines ? `:\n${lines}` : " and no output") });
         }
         if (result.code !== 0) {
             fail(messages);
@@ -240,13 +214,13 @@ export default function purr(options = {}) {
         builtPurr = cacheKey;
         ignoreOutput();
         clearFailure();
-        if (play)
-            await play.built(command, generated, destination, shared.packageArgs);
-        else if (started && server)
+        edits?.built({ command, source: generated, out, packageArgs: shared.packageArgs });
+        if (started && server)
             notifyReload();
         return { ok: true, rebuilt: true };
     }
-    function notifyReload() {
+    /** The page (every one, when none is said) takes the project's newest build. */
+    function notifyReload(client) {
         if (!server)
             return;
         const gameJs = join(out, "game.js");
@@ -265,7 +239,7 @@ export default function purr(options = {}) {
         if (mods)
             for (const mod of mods)
                 server.moduleGraph.invalidateModule(mod);
-        server.ws.send({
+        (client ?? server.ws).send({
             type: "custom",
             event: "purr:reload",
             data: { module: moduleUrl, typesHash, revision: ++reloadRevision },
@@ -422,9 +396,18 @@ export default function purr(options = {}) {
     return {
         name: "@purrnet/vite",
         enforce: "pre",
-        config() {
-            // The import is injected after Vite's initial scan. Discovering it later reloads the page mid-fetch.
-            return { optimizeDeps: { include: ["@purrnet/simulation/binding"] } };
+        api: { options }, // For purr-server, whose server asks who joins as the pages do (authenticator.ts)
+        config(user) {
+            const output = resolve(user.root ?? process.cwd(), options.out ?? "src/game");
+            return {
+                // What purr writes is the plugin's to tell the page of, once (notifyReload). Vite watching it would put the
+                // same build in a second time, and load the page again for the last build's program, gone from the folder.
+                ...(user.server?.watch === null ? {} : { server: { watch: { ignored: [(path) => inside(resolve(path), output)] } } }),
+                // The import is injected after Vite's initial scan. Discovering it later reloads the page mid-fetch.
+                // The package with it: of a linked one (a workspace's) Vite bundles only what is named here, and the page would
+                // have the classes bound in one copy and read in another.
+                optimizeDeps: { include: ["@purrnet/simulation", "@purrnet/simulation/binding"] },
+            };
         },
         configResolved(resolved) {
             config = resolved;
@@ -432,8 +415,10 @@ export default function purr(options = {}) {
             out = resolve(resolved.root, options.out ?? "src/game");
             generated = resolve(resolved.root, "node_modules", ".purr", "game");
             if (inside(out, resolve(resolved.root, "node_modules"))) {
-                throw new Error(prefixed(`purr({ out }) is a folder of the page's code, like "src/game", and ` +
-                    `${shown(out, resolved.root)} is in node_modules`));
+                throw new Error(prefixed(`purr({ out }) can't be in node_modules, and ${shown(out, resolved.root)} is. Use a folder like "src/game".`));
+            }
+            if (options.authenticator !== undefined) {
+                authenticator = namedInPage(authenticatorFile(options.authenticator, resolved.root, "purr({ authenticator })"), resolved.root);
             }
             frontend = new Frontend(resolved.root);
             mkdirSync(out, { recursive: true });
@@ -443,14 +428,13 @@ export default function purr(options = {}) {
             started = true;
             // `vite build` stops on it; the dev server serves on, its overlay saying what's wrong
             if (!ok && config.command === "build")
-                throw new Error(prefixed(`the game didn't build: ${failure?.text ?? ""}`));
+                throw new Error(prefixed(`The game didn't build. ${failure?.text ?? ""}`));
         },
         async transform(code, id) {
             if (id.startsWith("\0"))
                 return null;
-            if (!play && config.command === "serve" && pathKey(id) === pathKey(join(out, "game.js"))) {
-                return `${code}\n${GAME_HMR_CLIENT}`;
-            }
+            if (authenticator && pathKey(id) === pathKey(join(out, "game.js")))
+                return `${code}\n${authenticator}`;
             if (!/\.(m|c)?tsx?(\?|$)/.test(id))
                 return null;
             if (building)
@@ -465,8 +449,7 @@ export default function purr(options = {}) {
             if (!classes?.length)
                 return null;
             if (texts.get(key) !== code) {
-                throw new Error(prefixed(`${shown(id.split("?")[0], config.root)} changed as its game was built: save ` +
-                    "it again"));
+                throw new Error(prefixed(`${shown(id.split("?")[0], config.root)} changed during the build. Save it again.`));
             }
             return bound(code, id, classes);
         },
@@ -481,20 +464,21 @@ export default function purr(options = {}) {
             const isSimulated = assetSources.has(key) || bindings.has(key) || /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(await ctx.read());
             if (!isSimulated)
                 return;
-            if (play && !play.host)
-                return [];
             if (timer) {
                 clearTimeout(timer);
                 timer = null;
             }
             const { ok, rebuilt } = await build();
-            if (!ok || rebuilt || play)
+            if (!ok || rebuilt)
                 return [];
             return ctx.modules;
         },
         configureServer(dev) {
             server = dev;
-            play = dev.config.plugins.find(p => p.name === "@purrnet/shared-play")?.api;
+            if ((options.mode ?? "debug") === "debug") {
+                edits = new Edits(dirname(generated), text => logger.warn(prefixed(text), { timestamp: true }));
+                edits.serve(dev, notifyReload);
+            }
             // Threaded WebAssembly (SharedArrayBuffer) requires cross-origin isolation on the dev server.
             dev.middlewares.use((_req, res, next) => {
                 if (!res.getHeader("Cross-Origin-Opener-Policy"))
@@ -565,45 +549,53 @@ export default function purr(options = {}) {
         transformIndexHtml() {
             if (config.command !== "serve")
                 return undefined;
-            return [{ tag: "script", attrs: { type: "module", src: FAILURES }, injectTo: "head" }];
+            return [
+                { tag: "script", attrs: { type: "module", src: FAILURES }, injectTo: "head" },
+                // Before the page's own, whose simulation it hears load
+                ...(edits ? [{ tag: "script", attrs: { type: "module", src: EDITS }, injectTo: "head-prepend" }] : []),
+            ];
         },
         resolveId(id) {
-            return id === FAILURES ? `\0${FAILURES}` : null;
+            return id === FAILURES || id === EDITS ? `\0${id}` : null;
         },
         load(id) {
+            if (id === `\0${EDITS}`)
+                return readFileSync(new URL("../src/edits-page.js", import.meta.url), "utf8");
             return id === `\0${FAILURES}` ? FAILURES_CLIENT : null;
         },
     };
 }
 function check(options) {
     if (!options || typeof options !== "object") {
-        throw new Error(prefixed(`purr() takes its options as an object, like purr({ title: "My game" }), and was given ${String(options)}`));
+        throw new Error(prefixed(`purr() needs an options object, like purr({ title: "My game" }), not ${String(options)}`));
     }
     for (const key of Object.keys(options)) {
         if (key === "game") {
-            throw new Error(prefixed("purr() has no option \"game\": the game is the project's simulated TypeScript " +
-                "(classes that extend Simulated), found through tsconfig.json"));
+            throw new Error(prefixed("purr() has no option \"game\". Remove it. The game is found through tsconfig.json."));
         }
         if (!OPTIONS.includes(key))
-            throw new Error(prefixed(`purr() has no option "${key}"; it takes ${OPTIONS.join(", ")}`));
+            throw new Error(prefixed(`purr() has no option "${key}". Use ${OPTIONS.join(", ")}.`));
     }
     if (options.mode !== undefined && !MODES.includes(options.mode)) {
-        throw new Error(prefixed(`purr({ mode }) is "debug", "release" or "distribution", and was ${JSON.stringify(options.mode)}`));
+        throw new Error(prefixed(`purr({ mode }) must be "debug", "release" or "distribution", not ${JSON.stringify(options.mode)}`));
+    }
+    if (options.authenticator !== undefined && (typeof options.authenticator !== "string" || !options.authenticator.trim())) {
+        throw new Error(prefixed(`purr({ authenticator }) must be the module that checks who joins, like "./src/auth.ts", not ${JSON.stringify(options.authenticator)}`));
     }
     for (const key of ["tickRate", "maxPlayers"]) {
         const value = options[key];
         if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
-            throw new Error(prefixed(`purr({ ${key} }) is a whole number from 1, and was ${JSON.stringify(value)}`));
+            throw new Error(prefixed(`purr({ ${key} }) must be a whole number of at least 1, not ${JSON.stringify(value)}`));
         }
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
-        throw new Error(prefixed(`purr({ maxRewind }) is a finite number >= 0 (seconds), and was ${JSON.stringify(options.maxRewind)}`));
+        throw new Error(prefixed(`purr({ maxRewind }) must be a number of seconds of at least 0, not ${JSON.stringify(options.maxRewind)}`));
     }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
-        throw new Error(prefixed(`purr({ hostMigration }) is a boolean, and was ${JSON.stringify(options.hostMigration)}`));
+        throw new Error(prefixed(`purr({ hostMigration }) must be true or false, not ${JSON.stringify(options.hostMigration)}`));
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
-        throw new Error(prefixed(`purr({ title }) is the game's name, a string, and was ${JSON.stringify(options.title)}`));
+        throw new Error(prefixed(`purr({ title }) must be a non-empty string, not ${JSON.stringify(options.title)}`));
     }
 }
 function prefixed(text) {

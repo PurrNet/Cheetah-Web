@@ -7,7 +7,7 @@ import { PurrError } from "./errors.js";
 import type { f32, i32 } from "./math.js";
 
 function simulatedOnly(what: string): PurrError {
-    return new PurrError("PWB0015", `${what} is simulated code's, and the page called it: drive PurrAnimator inside @simulate, @on or @command methods`);
+    return new PurrError("PWB0015", `${what} only works in simulated code. Use PurrAnimator in a @simulate, @on or @command method.`);
 }
 
 /** Snapshot of a layer's current or next state on a `PurrAnimator` (`Animator.StateInfo`). */

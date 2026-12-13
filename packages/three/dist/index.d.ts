@@ -1,14 +1,14 @@
 import { Object3D } from "three";
 import { Simulation as Core, type Component, type DefinedEntity, type Entity, type EntityDefinition, type EntityInstance, type Game, type LoadOptions, type Simulated } from "@purrnet/simulation";
 import { type PurrPage, type Schema } from "@purrnet/simulation/binding";
-/** Simulation.load's options here: the core's, and where the game's models go. */
+/** Options for `Simulation.load`, with the scene for the game's models. */
 export interface ThreeLoadOptions extends LoadOptions {
-    /** The object the game's models go in, the scene's root or any object in it. */
+    /** Where the game's models go: the scene or any object in it. */
     readonly scene: Object3D;
 }
-/** Makes the model of one entity: called once, when the entity is first seen. */
+/** Makes the model for one entity. Runs once, when the entity first shows. */
 export type ModelFactory = (entity: Entity) => Object3D;
-/** The game, with Three.js showing it: what @purrnet/simulation's Simulation does, and models. */
+/** Runs the game and shows its entities with Three.js models. */
 export declare class Simulation extends Core {
     /** Where the game's models go. */
     readonly scene: Object3D;
@@ -42,13 +42,13 @@ export declare class Simulation extends Core {
     /** @internal */
     static create(game: Game, page: PurrPage, schema: Schema, options: ThreeLoadOptions): Simulation;
     /**
-     * Shows each entity of `component` with a model `create` makes, once, when the entity is first seen. An entity that
-     * has two components the page gives models for gets the model of the one given first.
+     * Shows each entity of `component` with the model `create` returns. `create` runs once per entity. If an entity matches
+     * two calls, the first one wins.
      */
     models<D extends EntityDefinition>(def: DefinedEntity<D>, create: (entity: EntityInstance<D>) => Object3D): void;
     models<T extends Simulated>(type: abstract new () => T, create: (object: T) => Object3D): void;
     models<V>(component: Component<V>, create: ModelFactory): void;
-    /** The model showing `entity`, or undefined while it has none. */
+    /** The model showing `entity`, or undefined. */
     modelOf(entity: Entity): Object3D | undefined;
     close(): void;
     private show;

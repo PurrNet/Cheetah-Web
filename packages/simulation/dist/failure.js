@@ -35,7 +35,7 @@ export function described(error, output, program, ended) {
         reasonFrom = lines.length;
         reason = ended !== undefined ? `it ended with exit code ${ended}`
             : !(error instanceof Error) ? String(error)
-                : error.message === "unreachable" ? "it stopped (the wasm trap `unreachable`) without saying why"
+                : error.message === "unreachable" ? "it stopped without a reason (wasm trap `unreachable`)"
                     : error.name === "RuntimeError" ? `the browser stopped it: ${error.message}`
                         : error.message;
     }
@@ -55,13 +55,10 @@ export function described(error, output, program, ended) {
         message += `\nCalled from ${trace.slice(1, 4).map(place).join(", from ")}.`;
     if (printed.length)
         message += `\nWhat it printed last:\n${printed.map(line => `  ${line}`).join("\n")}`;
-    message += "\n" + (at ? `To go on: change the game's code at ${at.file.replace(/^.*[\\/]/, "")}:${at.line} so it ` +
-        "doesn't stop there, build it again and load it (a page reloaded, or Simulation.load again)"
-        : ended !== undefined ? "The lines above say why; load the game again with Simulation.load to play on"
-            : program && !hasLines(program) ? "To see the game's line it stopped at, build it without --distribution " +
-                "(whose program has no line table), and load it again"
-                : "It stopped outside the game's own code: the lines above say what it was doing. " +
-                    "Load the game again with Simulation.load to play on");
+    message += "\n" + (at ? `Fix ${at.file.replace(/^.*[\\/]/, "")}:${at.line}, then build again and reload the page.`
+        : ended !== undefined ? "Call Simulation.load to start again."
+            : program && !hasLines(program) ? "Build without --distribution to see which line it stopped at."
+                : "It stopped outside the game's own code. Call Simulation.load to start again.");
     return {
         message,
         ...(at ? { at, trace: trace } : {}),
@@ -77,7 +74,7 @@ function hasLines(program) {
 }
 /** The game's calls in a failure's stack, innermost first: each wasm frame through the line table, the .purr ones kept. */
 function gameTrace(stack, program) {
-    // Chrome's "at f (wasm://wasm/…:wasm-function[12]:0x4a2f)", Firefox's "f@…:wasm-function[12]:0x4a2f": the module's offsets
+    // Chrome's "at f (wasm://wasm/...:wasm-function[12]:0x4a2f)", Firefox's "f@...:wasm-function[12]:0x4a2f": the module's offsets
     const offsets = [];
     for (const match of stack.matchAll(/wasm-function\[\d+\]:0x([0-9a-f]+)/gi)) {
         const address = parseInt(match[1], 16) - program.code;

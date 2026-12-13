@@ -1,6 +1,6 @@
 // Deterministic AI behavior trees for simulated TypeScript (packages/behaviortrees).
 function simulatedOnly(what) {
-    return new Error(`${what} runs inside the match (compiled by @purrnet/vite)`);
+    return new Error(`${what} only works in simulated code`);
 }
 /** Result of a behavior tree leaf or tree tick. */
 export const BehaviorStatus = {

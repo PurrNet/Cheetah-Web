@@ -22,7 +22,7 @@ export async function fetchPurr(job) {
     }
     catch (e) {
         const said = e instanceof Error ? e.message : String(e);
-        throw new Error(`purr: purr ${job.version}, which builds the game, wasn't fetched: ${said}. ${job.otherwise}`);
+        throw new Error(`purr: couldn't download purr ${job.version}, which builds the game: ${said}. ${job.otherwise}`);
     }
 }
 async function fetchInto(job) {
@@ -36,14 +36,13 @@ async function fetchInto(job) {
             break;
         await rm(job.part, { force: true });
         if (whole === 1) {
-            throw new Error(`${job.url} isn't the archive this version of @purrnet/vite names: its SHA-256 is ${hash}, ` +
-                `and the package names ${job.sha256}`);
+            throw new Error(`${job.url} has the wrong SHA-256, ${hash} instead of ${job.sha256}`);
         }
     }
     await unpack(job);
     if (!existsSync(join(job.unpacking, "bin", job.executable))) {
         await rm(job.unpacking, { recursive: true, force: true });
-        throw new Error(`${job.url} has no bin/${job.executable} in it, so it isn't purr for this system`);
+        throw new Error(`${job.url} has no bin/${job.executable}, so it isn't purr for this system`);
     }
     await place(job);
     await rm(job.part, { force: true });
@@ -97,14 +96,13 @@ async function more(job, have) {
     };
     if (code === 416) {
         await rm(job.part, { force: true }); // What is kept isn't a start of the file there
-        refuse(new Again(`${url} has no byte ${have}`));
+        refuse(new Again(`${url} can't be resumed from byte ${have}`));
     }
     if (code === 404) {
-        refuse(new Error(`${url} isn't there (404): this version of @purrnet/vite names a purr that wasn't released, ` +
-            "or its release was removed"));
+        refuse(new Error(`${url} isn't there (404), so that release may have been removed`));
     }
     if (code === 401 || code === 403)
-        refuse(new Error(`${url} was refused (${code})`));
+        refuse(new Error(`${url} answered with HTTP ${code}`));
     if (code === 408 || code === 429 || code >= 500)
         refuse(new Again(`${url} answered ${code}`));
     if (code !== 200 && code !== 206)
@@ -112,7 +110,7 @@ async function more(job, have) {
     // A server that sends the whole file again, whatever was asked, is taken from the start
     const append = code === 206 && have > 0 && startsAt(String(response.headers["content-range"] ?? ""), have);
     if (code === 206 && !append && have > 0)
-        refuse(new Again(`${url} answered with another part of the file than asked`));
+        refuse(new Again(`${url} sent the wrong part of the file`));
     const file = await open(job.part, append ? "a" : "w");
     let written = append ? have : 0;
     let longer = false;
@@ -133,7 +131,7 @@ async function more(job, have) {
         await file.close();
     }
     if (longer)
-        throw new Error(`${url} is longer than the ${job.bytes} bytes this version of @purrnet/vite names`);
+        throw new Error(`${url} is longer than the expected ${job.bytes} bytes`);
     if (written < job.bytes)
         throw new Again(`${url} ended after ${written} of ${job.bytes} bytes`);
 }
@@ -143,7 +141,7 @@ async function follow(url, have) {
     let at = url;
     for (let hop = 0; hop < 9; hop++) {
         if (!at.startsWith("https://") && (secure || !at.startsWith("http://"))) {
-            throw new Error(`${url} sends to ${at}, which isn't https`);
+            throw new Error(`${url} redirects to ${at}, which isn't https`);
         }
         const answer = await ask(at, have, url);
         const code = answer.statusCode ?? 0;
@@ -152,10 +150,10 @@ async function follow(url, have) {
         answer.resume();
         const to = answer.headers.location;
         if (!to)
-            throw new Error(`${url} sends elsewhere (${code}) without saying where`);
+            throw new Error(`${url} redirects (${code}) without an address`);
         at = new URL(to, at).href;
     }
-    throw new Error(`${url} sends from place to place without end`);
+    throw new Error(`${url} redirects too many times`);
 }
 // One GET, answered: its headers, the body still to read
 function ask(at, have, url) {
@@ -165,9 +163,9 @@ function ask(at, have, url) {
             headers.Range = `bytes=${have}-`;
         const request = (at.startsWith("https://") ? getHttps : getHttp)(at, { headers }, done);
         // 30 seconds of nothing, in the connect, the answer or the body
-        request.setTimeout(TIMEOUT_MS, () => request.destroy(new Again(`${url} didn't answer in ${TIMEOUT_MS / 1000} seconds`)));
+        request.setTimeout(TIMEOUT_MS, () => request.destroy(new Again(`${url} didn't answer within ${TIMEOUT_MS / 1000} seconds`)));
         request.on("error", error => fail(error instanceof Again ? error
-            : new Again(`${url} couldn't be reached: ${error.message}`)));
+            : new Again(`can't reach ${url}: ${error.message}`)));
     });
 }
 // "bytes 1000-1999/2000" starts at 1000
@@ -193,7 +191,7 @@ async function unpack(job) {
         for (const entry of entries) {
             const parts = entry.name.replace(/\\/g, "/").split("/");
             if (entry.name.startsWith("/") || entry.name.startsWith("\\") || entry.name.includes(":") || parts.includes("..")) {
-                throw new Error(`${job.url} has a file that goes outside its folder (${entry.name})`);
+                throw new Error(`${job.url} has a file that would land outside its folder (${entry.name})`);
             }
         }
         for (const entry of entries) {
@@ -219,7 +217,7 @@ async function unpack(job) {
     }
 }
 function centralDirectory(zip, url) {
-    const broken = (why) => new Error(`${url} isn't a zip archive that can be read: ${why}`);
+    const broken = (why) => new Error(`${url} isn't a readable zip file: ${why}`);
     let end = -1;
     for (let i = zip.length - 22; i >= Math.max(0, zip.length - 22 - 0xffff); i--) {
         if (zip.readUInt32LE(i) === 0x06054b50) {
@@ -228,17 +226,17 @@ function centralDirectory(zip, url) {
         }
     }
     if (end < 0)
-        throw broken("it has no end of its central directory");
+        throw broken("it has no central directory");
     let count = zip.readUInt16LE(end + 10);
     let at = zip.readUInt32LE(end + 16);
     if (count === 0xffff || at === 0xffffffff) {
         // Zip64: the locator before the end names the zip64 end, which has the counts
         const locator = end - 20;
         if (locator < 0 || zip.readUInt32LE(locator) !== 0x07064b50)
-            throw broken("its zip64 end can't be found");
+            throw broken("its zip64 directory is missing");
         const record = Number(zip.readBigUInt64LE(locator + 8));
         if (record + 56 > zip.length || zip.readUInt32LE(record) !== 0x06064b50)
-            throw broken("its zip64 end can't be read");
+            throw broken("its zip64 directory can't be read");
         count = Number(zip.readBigUInt64LE(record + 32));
         at = Number(zip.readBigUInt64LE(record + 48));
     }
@@ -283,7 +281,7 @@ function centralDirectory(zip, url) {
     return entries;
 }
 function contents(zip, entry, url) {
-    const broken = (why) => new Error(`${url} isn't a zip archive that can be read: ${entry.name} ${why}`);
+    const broken = (why) => new Error(`${url} isn't a readable zip file: ${entry.name} ${why}`);
     if (entry.flags & 1)
         throw broken("is encrypted");
     if (entry.offset + 30 > zip.length || zip.readUInt32LE(entry.offset) !== 0x04034b50)
@@ -291,7 +289,7 @@ function contents(zip, entry, url) {
     const start = entry.offset + 30 + zip.readUInt16LE(entry.offset + 26) + zip.readUInt16LE(entry.offset + 28);
     const data = zip.subarray(start, start + entry.compressed);
     if (data.length !== entry.compressed)
-        throw broken("ends before its data does");
+        throw broken("is cut short");
     let out;
     if (entry.method === 0)
         out = data;
@@ -304,11 +302,10 @@ function contents(zip, entry, url) {
         }
     }
     else {
-        throw broken(`is compressed with method ${entry.method}, and only stored and deflated files are read: ` +
-            "the release's archive is made with deflate");
+        throw broken(`uses compression method ${entry.method}, and only stored and deflated files are supported`);
     }
     if (out.length !== entry.size)
-        throw broken(`is ${out.length} bytes, and the archive says ${entry.size}`);
+        throw broken(`is ${out.length} bytes instead of ${entry.size}`);
     return out;
 }
 // The unpacked folder becomes the purr's, in one step: a folder of that name is whole. Another build may have made it
@@ -330,6 +327,6 @@ async function place(job) {
             await sleep(250);
         }
     }
-    throw new Error(`it was fetched and unpacked, and ${job.unpacking} couldn't be made ${job.folder}`);
+    throw new Error(`can't rename ${job.unpacking} to ${job.folder}`);
 }
 //# sourceMappingURL=fetch.js.map

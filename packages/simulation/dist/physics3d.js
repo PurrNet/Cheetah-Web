@@ -6,8 +6,7 @@ import { PHYSICS_COMPONENT, } from "./authoring.js";
 import { PurrError } from "./errors.js";
 import { Quat, Vec3 } from "./math.js";
 function simulatedOnly(what) {
-    return new PurrError("PWB0015", `${what} is simulated code's, and the page called it: run physics queries, joints ` +
-        "and world settings inside @simulate, @on or @command methods");
+    return new PurrError("PWB0015", `${what} only works in simulated code. Call it in a @simulate, @on or @command method.`);
 }
 /** 3D deterministic physics (Box3D). */
 export var Physics3D;
@@ -219,15 +218,15 @@ export var Physics3D;
             this.velocity = Vec3.zero;
             this.collisionFlags = 0;
         }
-        /** True when the last `move` / `simpleMove` touched ground below (`(collisionFlags & 4) !== 0`). */
+        /** True when the last `move` or `simpleMove` touched ground below. */
         get isGrounded() {
             return (this.collisionFlags & 4) !== 0;
         }
-        /** Moves the character by `motion` (meters this tick) with slide and step-up; returns collision flags (1 sides, 2 above, 4 below). Simulated code's. */
+        /** Moves by `motion` meters this tick, sliding and climbing steps. Returns collision flags: 1 sides, 2 above, 4 below. Only in simulated code. */
         move(_motion) {
             throw simulatedOnly("Physics3D.CharacterController.move(...)");
         }
-        /** Moves horizontally at `speed` (m/s) while applying gravity; returns whether the character is grounded. Simulated code's. */
+        /** Moves horizontally at `speed` (m/s) with gravity. Returns whether it's on the ground. Only in simulated code. */
         simpleMove(_speed) {
             throw simulatedOnly("Physics3D.CharacterController.simpleMove(...)");
         }
@@ -249,67 +248,67 @@ export var Physics3D;
     class JointBroke {
     }
     Physics3D.JointBroke = JointBroke;
-    /** Casts a 3D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Casts a 3D ray from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     function raycast(_from, _to, _options) {
         throw simulatedOnly("Physics3D.raycast(...)");
     }
     Physics3D.raycast = raycast;
-    /** Casts a 3D ray from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Casts a 3D ray from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function raycastAll(_from, _to, _options) {
         throw simulatedOnly("Physics3D.raycastAll(...)");
     }
     Physics3D.raycastAll = raycastAll;
-    /** Sweeps a 3D shape from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Sweeps a 3D shape from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     function cast(_shape, _from, _to, _options) {
         throw simulatedOnly("Physics3D.cast(...)");
     }
     Physics3D.cast = cast;
-    /** Sweeps a 3D shape from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Sweeps a 3D shape from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function castAll(_shape, _from, _to, _options) {
         throw simulatedOnly("Physics3D.castAll(...)");
     }
     Physics3D.castAll = castAll;
-    /** Returns every entity whose body overlaps `shape` at `at`. Simulated code's. */
+    /** Returns every entity whose body overlaps `shape` at `at`. Only in simulated code. */
     function overlap(_shape, _at, _options) {
         throw simulatedOnly("Physics3D.overlap(...)");
     }
     Physics3D.overlap = overlap;
-    /** Returns every entity currently inside `sensor`'s sensor shapes. Simulated code's. */
+    /** Returns every entity currently inside `sensor`'s sensor shapes. Only in simulated code. */
     function inside(_sensor) {
         throw simulatedOnly("Physics3D.inside(...)");
     }
     Physics3D.inside = inside;
-    /** Spawns a 3D distance joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D distance joint between bodies `a` and `b`. Only in simulated code. */
     function distanceJoint(_a, _b, _options) {
         throw simulatedOnly("Physics3D.distanceJoint(...)");
     }
     Physics3D.distanceJoint = distanceJoint;
-    /** Spawns a 3D hinge joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D hinge joint between bodies `a` and `b`. Only in simulated code. */
     function hingeJoint(_a, _b, _options) {
         throw simulatedOnly("Physics3D.hingeJoint(...)");
     }
     Physics3D.hingeJoint = hingeJoint;
-    /** Spawns a 3D slider joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D slider joint between bodies `a` and `b`. Only in simulated code. */
     function sliderJoint(_a, _b, _options) {
         throw simulatedOnly("Physics3D.sliderJoint(...)");
     }
     Physics3D.sliderJoint = sliderJoint;
-    /** Spawns a 3D ball-and-socket joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D ball-and-socket joint between bodies `a` and `b`. Only in simulated code. */
     function ballJoint(_a, _b, _options) {
         throw simulatedOnly("Physics3D.ballJoint(...)");
     }
     Physics3D.ballJoint = ballJoint;
-    /** Spawns a 3D fixed joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D fixed joint between bodies `a` and `b`. Only in simulated code. */
     function fixedJoint(_a, _b, _options) {
         throw simulatedOnly("Physics3D.fixedJoint(...)");
     }
     Physics3D.fixedJoint = fixedJoint;
-    /** Spawns a 3D wheel joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 3D wheel joint between bodies `a` and `b`. Only in simulated code. */
     function wheelJoint(_a, _b, _options) {
         throw simulatedOnly("Physics3D.wheelJoint(...)");
     }
     Physics3D.wheelJoint = wheelJoint;
-    /** Disables collision between bodies `a` and `b`. Simulated code's. */
+    /** Disables collision between bodies `a` and `b`. Only in simulated code. */
     function ignoreCollision(_a, _b, _options) {
         throw simulatedOnly("Physics3D.ignoreCollision(...)");
     }

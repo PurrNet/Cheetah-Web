@@ -1,6 +1,6 @@
 import { Input, Vec2, type Devices } from "@purrnet/simulation";
 
-/** What a player's keys say each tick: WASD or the arrows. Read on their machine, sent to the match. */
+/** A player's input each tick, from WASD or the arrow keys. Read on their machine and sent to the match. */
 export class Controls extends Input {
     move = Vec2.zero;
 

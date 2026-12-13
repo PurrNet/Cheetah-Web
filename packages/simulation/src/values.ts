@@ -289,8 +289,7 @@ export class Values {
         const known = new Set(schema.fields.map(f => f.name));
         for (const key of Object.keys(values)) {
             if (!known.has(key)) {
-                throw new PurrError("PWB0013", `${name} has no value "${key}"; it's sent with ` +
-                    `${[...known].join(", ") || "nothing"}`);
+                throw new PurrError("PWB0013", `${name} has no value "${key}". It takes ${[...known].join(", ") || "nothing"}.`);
             }
         }
         for (const field of schema.fields) {
@@ -323,10 +322,10 @@ export class Values {
     }
 
     private writeField(view: DataView, field: SchemaField, at: number, given: unknown, what: string, tail: Uint8Array[]): void {
-        const wrong = (expected: string) => new PurrError("PWB0013", `${what} is ${expected}, and was ${described(given)}`);
+        const wrong = (expected: string) => new PurrError("PWB0013", `${what} must be ${expected}, not ${described(given)}`);
         switch (field.kind) {
         case "struct": {
-            if (!given || typeof given !== "object") throw wrong(`an object of ${field.type}'s fields`);
+            if (!given || typeof given !== "object") throw wrong(`an object with ${field.type}'s fields`);
             const struct = this.types[field.ref];
             for (const f of struct?.fields ?? []) {
                 const v = (given as Record<string, unknown>)[f.name];
@@ -360,7 +359,7 @@ export class Values {
             const resolved = entityOfObject(given) ?? given;
             const words = (resolved as Partial<PacketEntity>).words;
             if (!words || (resolved as PacketEntity).local) {
-                throw wrong("one of the match's entities, as sim.entities or sim.get gave it, or null");
+                throw wrong("an entity from sim.entities or sim.get, or null");
             }
             words.forEach((word, i) => view.setUint32(at + i * 4, word, true));
             return;
@@ -368,7 +367,7 @@ export class Values {
         case "enum": {
             const scalar = scalarOf("int", "int", field.size)!;
             if (this.flags.has(field.type)) {
-                if (typeof given !== "number") throw wrong(`a number (${field.type} is a flags enum: its members' bits)`);
+                if (typeof given !== "number") throw wrong(`a number, because ${field.type} is a flags enum`);
                 scalar.set(view, at, given);
                 return;
             }
@@ -389,11 +388,11 @@ export class Values {
             const isQuat = field.type === "quaternion" && field.size === 16;
             const dim = isQuat ? 4 : Math.max(1, field.dim);
             const scalar = isQuat ? scalarOf("float", "float", 4) : scalarOf(field.kind, field.type, field.size / dim);
-            if (!scalar) throw new PurrError("PWB0013", `${what} is a ${field.type}, which a page can't send yet`);
+            if (!scalar) throw new PurrError("PWB0013", `${what} is a ${field.type}, which the page can't send`);
             const one = (v: unknown, place: number, part: string) => {
                 const expected = typeof scalar.get(view, place);
                 if (typeof v !== expected || (expected === "number" && !Number.isFinite(v))) {
-                    throw new PurrError("PWB0013", `${what}${part} is a ${expected === "bigint" ? "bigint" : expected === "boolean" ? "boolean" : "finite number"}, and was ${described(v)}`);
+                    throw new PurrError("PWB0013", `${what}${part} must be a ${expected === "bigint" ? "bigint" : expected === "boolean" ? "boolean" : "finite number"}, not ${described(v)}`);
                 }
                 scalar.set(view, place, v as number);
             };
@@ -402,7 +401,7 @@ export class Values {
                 return;
             }
             if (!given || typeof given !== "object") {
-                throw wrong(`a ${field.type}, an object with ${VECTOR.slice(0, dim).join(", ")} (a THREE.Vector${dim} is one)`);
+                throw wrong(`an object with ${VECTOR.slice(0, dim).join(", ")}${dim > 3 ? "" : `, like a THREE.Vector${dim}`}`);
             }
             for (let i = 0; i < dim && i < 4; i++) {
                 one((given as Record<string, unknown>)[VECTOR[i]!], at + i * scalar.size, `.${VECTOR[i]}`);

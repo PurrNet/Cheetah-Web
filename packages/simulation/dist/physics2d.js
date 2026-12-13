@@ -4,8 +4,7 @@ import { PHYSICS_COMPONENT, } from "./authoring.js";
 import { PurrError } from "./errors.js";
 import { Vec2 } from "./math.js";
 function simulatedOnly(what) {
-    return new PurrError("PWB0015", `${what} is simulated code's, and the page called it: run physics queries, joints ` +
-        "and world settings inside @simulate, @on or @command methods");
+    return new PurrError("PWB0015", `${what} only works in simulated code. Call it in a @simulate, @on or @command method.`);
 }
 /** 2D deterministic physics (Box2D). */
 export var Physics2D;
@@ -180,9 +179,8 @@ export var Physics2D;
     }
     Physics2D.ChainCollider = ChainCollider;
     /**
-     * A 2D grid of solid tiles lowered at compile time into greedy-merged axis-aligned `Box2D.Box` + `Box2D.Part`
-     * colliders. Cell `(col, row)` is at index `row * columns + col` and occupies
-     * `[offset.x + col * tileSize.x, offset.x + (col + 1) * tileSize.x] x [offset.y + row * tileSize.y, offset.y + (row + 1) * tileSize.y]`.
+     * A grid of solid tiles, merged into as few box colliders as possible at build time. Cell `(col, row)` is at index
+     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`.
      */
     class TilemapCollider {
         [PHYSICS_COMPONENT] = "Box2D.Tilemap";
@@ -218,72 +216,72 @@ export var Physics2D;
     class Hit {
     }
     Physics2D.Hit = Hit;
-    /** Casts a 2D ray from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Casts a 2D ray from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     function raycast(_from, _to, _options) {
         throw simulatedOnly("Physics2D.raycast(...)");
     }
     Physics2D.raycast = raycast;
-    /** Casts a 2D ray from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Casts a 2D ray from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function raycastAll(_from, _to, _options) {
         throw simulatedOnly("Physics2D.raycastAll(...)");
     }
     Physics2D.raycastAll = raycastAll;
-    /** Sweeps a 2D shape from `from` to `to`, returning the first hit or `null`. Simulated code's. */
+    /** Sweeps a 2D shape from `from` to `to`, returning the first hit or `null`. Only in simulated code. */
     function cast(_shape, _from, _to, _options) {
         throw simulatedOnly("Physics2D.cast(...)");
     }
     Physics2D.cast = cast;
-    /** Sweeps a 2D shape from `from` to `to`, returning all hits nearest-first. Simulated code's. */
+    /** Sweeps a 2D shape from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function castAll(_shape, _from, _to, _options) {
         throw simulatedOnly("Physics2D.castAll(...)");
     }
     Physics2D.castAll = castAll;
-    /** Returns every entity whose body overlaps `shape` at `at`. Simulated code's. */
+    /** Returns every entity whose body overlaps `shape` at `at`. Only in simulated code. */
     function overlap(_shape, _at, _options) {
         throw simulatedOnly("Physics2D.overlap(...)");
     }
     Physics2D.overlap = overlap;
-    /** Returns every entity whose body contains the point `at`. Simulated code's. */
+    /** Returns every entity whose body contains the point `at`. Only in simulated code. */
     function overlapPoint(_at, _options) {
         throw simulatedOnly("Physics2D.overlapPoint(...)");
     }
     Physics2D.overlapPoint = overlapPoint;
-    /** Returns every entity currently inside `sensor`'s sensor shapes. Simulated code's. */
+    /** Returns every entity currently inside `sensor`'s sensor shapes. Only in simulated code. */
     function inside(_sensor) {
         throw simulatedOnly("Physics2D.inside(...)");
     }
     Physics2D.inside = inside;
-    /** Spawns a 2D distance joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D distance joint between bodies `a` and `b`. Only in simulated code. */
     function distanceJoint(_a, _b, _options) {
         throw simulatedOnly("Physics2D.distanceJoint(...)");
     }
     Physics2D.distanceJoint = distanceJoint;
-    /** Spawns a 2D hinge joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D hinge joint between bodies `a` and `b`. Only in simulated code. */
     function hingeJoint(_a, _b, _options) {
         throw simulatedOnly("Physics2D.hingeJoint(...)");
     }
     Physics2D.hingeJoint = hingeJoint;
-    /** Spawns a 2D slider joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D slider joint between bodies `a` and `b`. Only in simulated code. */
     function sliderJoint(_a, _b, _options) {
         throw simulatedOnly("Physics2D.sliderJoint(...)");
     }
     Physics2D.sliderJoint = sliderJoint;
-    /** Spawns a 2D fixed joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D fixed joint between bodies `a` and `b`. Only in simulated code. */
     function fixedJoint(_a, _b, _options) {
         throw simulatedOnly("Physics2D.fixedJoint(...)");
     }
     Physics2D.fixedJoint = fixedJoint;
-    /** Spawns a 2D wheel joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D wheel joint between bodies `a` and `b`. Only in simulated code. */
     function wheelJoint(_a, _b, _options) {
         throw simulatedOnly("Physics2D.wheelJoint(...)");
     }
     Physics2D.wheelJoint = wheelJoint;
-    /** Spawns a 2D motor joint between bodies `a` and `b`. Simulated code's. */
+    /** Spawns a 2D motor joint between bodies `a` and `b`. Only in simulated code. */
     function motorJoint(_a, _b, _options) {
         throw simulatedOnly("Physics2D.motorJoint(...)");
     }
     Physics2D.motorJoint = motorJoint;
-    /** Disables collision between bodies `a` and `b`. Simulated code's. */
+    /** Disables collision between bodies `a` and `b`. Only in simulated code. */
     function ignoreCollision(_a, _b, _options) {
         throw simulatedOnly("Physics2D.ignoreCollision(...)");
     }

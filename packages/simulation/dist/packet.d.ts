@@ -1,6 +1,8 @@
 import type { SimulatedHost } from "./authoring.js";
 import { Quat, Vec3 } from "./math.js";
 import type { Entity } from "./types.js";
+/** The header's flag (purr/embed_view.h, PURR_VIEW_PACKET_IN_MATCH). */
+export declare const IN_MATCH = 1;
 export declare const SectionKind: {
     readonly Component: 1;
     readonly Singleton: 2;
@@ -78,6 +80,8 @@ export declare class FramePacket {
     constructor(host?: SimulatedHost | undefined);
     frame: number;
     view: DataView | null;
+    /** What is here is the last build's, until a packet of the one in its place is read (hold). */
+    held: boolean;
     header: PacketHeader | null;
     /** This frame's entities, in row order. */
     entities: PacketEntity[];
@@ -96,6 +100,11 @@ export declare class FramePacket {
     gone: PacketEntity[];
     /** The entities the last parse found that no packet before had. */
     readonly fresh: PacketEntity[];
+    /**
+     * The program this is of is going, and another build takes its place. With the same `layout` what the last frame
+     * showed stays here to be read, and its entities stay the same objects; of another, nothing does.
+     */
+    hold(layout: boolean): void;
     /** Reads the packet at `at` (`size` bytes) of `buffer`. False, saying why in `problem`, for one that isn't one. */
     parse(buffer: ArrayBufferLike, at: number, size: number): string | null;
     /**

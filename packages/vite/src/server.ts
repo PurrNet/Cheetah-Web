@@ -5,34 +5,43 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { authenticatorFile, hasAuthenticator, namedInConfig, publishAuthenticator } from "./authenticator.js";
 import { Frontend, writeAssets, type Lowered, type Origin } from "./lower/index.js";
 import { said, type Said } from "./output.js";
 import { prepareShared, projectPaths } from "./shared.js";
+import { serverTargets } from "./targets.js";
 import { findPurr } from "./toolchain.js";
 
 export interface BuildServerOptions {
-    /** Project root folder containing `tsconfig.json`. */
+    /** Project folder with `tsconfig.json`. */
     readonly root: string;
-    /** Output directory for the server executable and lowered source (default: `<root>/dist/server`). */
+    /** Folder for the server executable and generated source. Default: `<root>/dist/server`. */
     readonly outDir?: string;
-    /** Game title written into Purr `settings` (default: `package.json`'s name, or `"game"`). */
+    /** The game's name. Default: the name in `package.json`, or `"game"`. */
     readonly title?: string;
-    /** Match ticks per second (60 when omitted). */
+    /** Match ticks per second. Default: 60. */
     readonly tickRate?: number;
-    /** Players a match takes (16 when omitted). */
+    /** Most players in a match. Default: 16. */
     readonly maxPlayers?: number;
-    /** Lag-compensation collider history window in seconds (`0` disables history). */
+    /** Seconds of collider history for lag compensation. `0` turns it off. */
     readonly maxRewind?: number;
-    /** Hand the match over to another peer when the host leaves. */
+    /** Move the match to another player when the host leaves. */
     readonly hostMigration?: boolean;
-    /** Explicit path to the `purr` executable (otherwise `PURR_COMMAND`, package toolchain, or `PATH`). */
-    readonly purr?: string;
     /**
-     * Build mode: `"debug"` (default, matches `vite dev`), `"release"` (optimized, symbols kept),
-     * or `"distribution"` (optimized and stripped; matches `vite build`).
+     * The module that checks who joins, like "./src/auth.ts". It runs in its own program beside the server.
+     * Default: the `authenticator` in vite.config. `false` builds a server with no check.
      */
+    readonly authenticator?: string | false;
+    /** Path to `purr`. Default: `PURR_COMMAND`, the version this package downloads, or `PATH`. */
+    readonly purr?: string;
+    /** Build mode: `"debug"` (default), `"release"` (optimized, keeps symbols) or `"distribution"` (optimized and stripped). */
     readonly mode?: "debug" | "release" | "distribution";
-    /** When true, lowers TypeScript to `<outDir>/source/game.purr` without invoking `purr build`. */
+    /**
+     * The system the server runs on (default: this machine's). `"linux"` builds on any system, for x86-64 with
+     * glibc 2.31 or newer (Ubuntu 20.04, Debian 11). `"windows"` and `"macos"` build only on that system.
+     */
+    readonly system?: "windows" | "linux" | "macos";
+    /** Only write `<outDir>/source/game.purr`, without building the server. */
     readonly dryRun?: boolean;
 }
 
@@ -41,35 +50,37 @@ export interface BuiltServer {
     readonly purrFile: string;
     readonly packages: readonly string[];
     readonly outDir: string;
+    /** The module the server checks who joins with, "" for none. */
+    readonly authenticator: string;
 }
 
 export interface RunServerOptions {
-    /** Path to the built dedicated server executable. */
+    /** Path to the server built by `buildDedicatedServer`. */
     readonly executable: string;
-    /** UDP port the dedicated server listens on (1–65535; server default: 7777). */
+    /** UDP port to listen on, from 1 to 65535. Default: 7777. */
     readonly port?: number;
     /**
-     * Optional room label. The dedicated server allocates its live room code through PurrLay / `PURR_RELAY`
-     * and prints `purr: server room <CODE>; join <CODE>/0 to request a match` on stderr.
+     * Room label. The server gets its room code from PurrLay or `relay` and prints
+     * `purr: server room <CODE>; join <CODE>/0 to request a match` on stderr.
      */
     readonly room?: string;
-    /** PurrLay balancer (`https://...`) or signaling relay (`ws://`/`wss://`), passed as `PURR_RELAY`. */
+    /** PurrLay balancer (`https://...`) or relay (`ws://` or `wss://`), passed as `PURR_RELAY`. */
     readonly relay?: string;
     /** PurrLay project key, passed as `PURR_PROJECT_KEY`. */
     readonly projectKey?: string;
-    /** Maximum concurrent player connections (`--max-connections`, 1–65536). */
+    /** Most players connected at once (`--max-connections`), from 1 to 65536. */
     readonly maxPlayers?: number;
-    /** Maximum concurrent matches hosted by this process (`--max-matches`, 1–4096). */
+    /** Most matches running at once (`--max-matches`), from 1 to 4096. */
     readonly maxMatches?: number;
-    /** Allow anonymous match creation and joins (`--anonymous`, default: true). */
+    /** Let players create and join matches without signing in (`--anonymous`). Default: true, unless the server was built with an authenticator. */
     readonly anonymous?: boolean;
-    /** Listen on UDP only without opening a relay room (`--udp-only`). */
+    /** Listen on UDP only, without opening a relay room (`--udp-only`). */
     readonly udpOnly?: boolean;
-    /** Bound the server loop to `n` updates (`--frames`, required when `PURR_HIDDEN=1`). */
+    /** Stop after `n` server updates (`--frames`). Needed with `PURR_HIDDEN=1`. */
     readonly frames?: number;
-    /** Directory where each match is recorded as `<run>-<match>.recording` (`--record-matches`). */
+    /** Folder to record each match in, as `<run>-<match>.recording` (`--record-matches`). */
     readonly recordMatches?: string;
-    /** Additional environment variables merged into the spawned process environment. */
+    /** Extra environment variables for the server. */
     readonly env?: Record<string, string>;
 }
 
@@ -79,10 +90,7 @@ const MAX_PLAYERS = 65536;
 const MAX_MATCHES = 4096;
 const MAX_FRAMES = 1_000_000_000;
 
-/**
- * Lowers a project's simulated TypeScript and builds a native dedicated server executable with
- * `purr build --server --embedded-clients`.
- */
+/** Builds a project's simulated TypeScript into a native dedicated server. */
 export async function buildDedicatedServer(options: BuildServerOptions): Promise<BuiltServer> {
     validateBuildOptions(options);
     const root = resolve(options.root);
@@ -90,6 +98,10 @@ export async function buildDedicatedServer(options: BuildServerOptions): Promise
     const sourceDir = join(outDir, "source");
     const purrFile = join(sourceDir, "game.purr");
     const packagesFile = join(sourceDir, "purr.packages");
+
+    const named = options.authenticator === undefined ? await namedInConfig(root) : options.authenticator || undefined;
+    const authenticator = named === undefined ? ""
+        : authenticatorFile(named, root, options.authenticator ? "buildDedicatedServer({ authenticator })" : "purr({ authenticator }) in the project's vite.config");
 
     const title = resolveTitle(root, options.title);
     const frontend = new Frontend(root);
@@ -106,13 +118,12 @@ export async function buildDedicatedServer(options: BuildServerOptions): Promise
         const lines = lowered.problems.map(
             p => `${shown(p.file, root)}:${p.line}:${p.column}: error ${p.code}: ${p.message}`,
         );
-        throw new Error(`purr: cannot build dedicated server; fix the simulated TypeScript errors below:\n${lines.join("\n")}`);
+        throw new Error(`purr: the server can't build. Fix these errors:\n${lines.join("\n")}`);
     }
     if (lowered.empty) {
         throw new Error(
-            "purr: cannot build dedicated server: the project has no simulated class: the game is the classes that " +
-            "extend Simulated (export class Player extends Simulated { ... }), imported from @purrnet/simulation, " +
-            "in the files tsconfig.json includes",
+            "purr: the server can't build because the project has no simulated classes. " +
+            "Add one, like export class Player extends Simulated { ... }, in a file that tsconfig.json includes.",
         );
     }
 
@@ -134,47 +145,47 @@ export async function buildDedicatedServer(options: BuildServerOptions): Promise
         unlinkSync(packagesFile);
     }
 
-    const suffix = process.platform === "win32" ? ".exe" : "";
+    const system = options.system ?? hostSystem();
+    const suffix = system === "windows" ? ".exe" : "";
     const executable = join(outDir, `${safeBinaryName(title)}-server${suffix}`);
 
     if (options.dryRun) {
-        return { executable, purrFile, packages: lowered.packages, outDir };
+        return { executable, purrFile, packages: lowered.packages, outDir, authenticator };
     }
 
     const command = await findPurr(options.purr, root);
     const args = ["build", sourceDir, "--server", "--embedded-clients", "-o", executable, ...shared.packageArgs];
     if (options.mode === "release") args.push("--release");
     else if (options.mode === "distribution") args.push("--distribution");
+    const flag = serverTargets.find(t => t.system === system)?.flag;
+    if (flag) args.push(flag);
 
     const result = await run(command, args, root);
     if (result.code !== 0) {
         const messages = said(projectPaths(result.output, root, sourceDir), root).map(m => inTypeScript(m, purrFile, lowered, root));
         if (messages.some(m => m.kind === "error")) {
             throw new Error(
-                `purr: dedicated server build failed:\n${messages.map(m => m.text).join("\n")}`,
+                `purr: the server didn't build:\n${messages.map(m => m.text).join("\n")}`,
             );
         }
         const trimmed = result.output.trim();
         throw new Error(
-            `purr: purr build --server ended with exit code ${result.code}` +
-            (trimmed ? `:\n${trimmed}` : " and printed no output"),
+            `purr: purr build --server failed with exit code ${result.code}` + (trimmed ? `:\n${trimmed}` : " and no output"),
         );
     }
     if (!existsSync(executable)) {
         throw new Error(
-            `purr: purr build --server succeeded but did not produce ${executable}`,
+            `purr: purr build --server finished but ${executable} is missing`,
         );
     }
-    return { executable, purrFile, packages: lowered.packages, outDir };
+    await publishAuthenticator(executable, authenticator || undefined, root, system === "linux" ? command : undefined);
+    return { executable, purrFile, packages: lowered.packages, outDir, authenticator };
 }
 
-/**
- * Builds the CLI arguments for Purr's native dedicated server (`platform/src/serve.c`).
- * Relay and project key settings are passed through `serverEnv` (`PURR_RELAY`, `PURR_PROJECT_KEY`).
- */
+/** Command line arguments for a dedicated server. `serverEnv` gives the relay and project key settings. */
 export function serverArgs(options: RunServerOptions): string[] {
     const args: string[] = [];
-    if (options.anonymous !== false) args.push("--anonymous");
+    if (options.anonymous ?? !hasAuthenticator(options.executable)) args.push("--anonymous");
     if (options.port !== undefined) {
         checkRange("port", options.port, 1, MAX_PORT);
         args.push("--port", String(options.port));
@@ -194,18 +205,14 @@ export function serverArgs(options: RunServerOptions): string[] {
     }
     if (options.recordMatches !== undefined) {
         if (typeof options.recordMatches !== "string" || !options.recordMatches.trim()) {
-            throw new Error("purr: recordMatches must be a non-empty folder path");
+            throw new Error("purr: recordMatches must be a folder path");
         }
         args.push("--record-matches", options.recordMatches);
     }
     return args;
 }
 
-/**
- * Builds the environment for spawning Purr's dedicated server, inheriting `process.env`
- * (including `PURR_HIDDEN`) and applying `relay` (`PURR_RELAY`), `projectKey` (`PURR_PROJECT_KEY`),
- * and any custom `env` overrides.
- */
+/** Environment for a dedicated server: `process.env`, `relay` (`PURR_RELAY`), `projectKey` (`PURR_PROJECT_KEY`) and `env`. */
 export function serverEnv(options: RunServerOptions): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     if (options.relay !== undefined) env.PURR_RELAY = options.relay;
@@ -216,13 +223,10 @@ export function serverEnv(options: RunServerOptions): NodeJS.ProcessEnv {
     return env;
 }
 
-/**
- * Spawns a built dedicated server with `stdio: "pipe"`, clean `PURR_HIDDEN` inheritance,
- * and `PURR_RELAY` / `PURR_PROJECT_KEY` forwarded via environment variables.
- */
+/** Starts a built dedicated server with `stdio: "pipe"`. */
 export function spawnDedicatedServer(options: RunServerOptions): ChildProcess {
     if (!options || typeof options.executable !== "string" || !options.executable.trim()) {
-        throw new Error("purr: spawnDedicatedServer requires options.executable (path to the built server binary)");
+        throw new Error("purr: spawnDedicatedServer needs options.executable, the path to the built server");
     }
     const executable = resolve(options.executable);
     const args = serverArgs(options);
@@ -237,13 +241,24 @@ export function spawnDedicatedServer(options: RunServerOptions): ChildProcess {
 
 function validateBuildOptions(options: BuildServerOptions): void {
     if (!options || typeof options !== "object") {
-        throw new Error(`purr: buildDedicatedServer expects an options object, got ${String(options)}`);
+        throw new Error(`purr: buildDedicatedServer needs an options object, got ${String(options)}`);
     }
     if (typeof options.root !== "string" || !options.root.trim()) {
-        throw new Error("purr: buildDedicatedServer requires options.root (the project folder with tsconfig.json)");
+        throw new Error("purr: buildDedicatedServer needs options.root, the project folder with tsconfig.json");
     }
     if (options.mode !== undefined && !MODES.includes(options.mode)) {
         throw new Error(`purr: mode must be "debug", "release" or "distribution", got ${JSON.stringify(options.mode)}`);
+    }
+    if (options.system !== undefined) {
+        const here = hostSystem();
+        const target = serverTargets.find(t => t.system === options.system);
+        if (!target) {
+            throw new Error(`purr: system must be ${serverTargets.map(t => JSON.stringify(t.system)).join(", ")}, got ${JSON.stringify(options.system)}`);
+        }
+        if (!target.from.includes(here)) {
+            const can = serverTargets.filter(t => t.from.includes(here)).map(t => JSON.stringify(t.system)).join(" and ");
+            throw new Error(`purr: a ${target.system} server can only be built on ${target.from.join(", ")}. Build it there, or choose one that ${here} can build: ${can}`);
+        }
     }
     if (options.tickRate !== undefined && (!Number.isInteger(options.tickRate) || options.tickRate < 1)) {
         throw new Error(`purr: tickRate must be a whole number from 1, got ${JSON.stringify(options.tickRate)}`);
@@ -252,14 +267,18 @@ function validateBuildOptions(options: BuildServerOptions): void {
         throw new Error(`purr: maxPlayers must be a whole number from 1, got ${JSON.stringify(options.maxPlayers)}`);
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
-        throw new Error(`purr: maxRewind must be a finite number >= 0 (seconds), got ${JSON.stringify(options.maxRewind)}`);
+        throw new Error(`purr: maxRewind must be a number of seconds of at least 0, got ${JSON.stringify(options.maxRewind)}`);
     }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
-        throw new Error(`purr: hostMigration must be a boolean, got ${JSON.stringify(options.hostMigration)}`);
+        throw new Error(`purr: hostMigration must be true or false, got ${JSON.stringify(options.hostMigration)}`);
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(`purr: title must be a non-empty string, got ${JSON.stringify(options.title)}`);
     }
+}
+
+function hostSystem(): string {
+    return process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : process.platform;
 }
 
 function checkRange(name: string, value: number, min: number, max: number): void {

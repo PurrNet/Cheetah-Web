@@ -4,7 +4,7 @@
 import { PHYSICS_COMPONENT } from "./authoring.js";
 import { PurrError } from "./errors.js";
 function simulatedOnly(what) {
-    return new PurrError("PWB0015", `${what} is simulated code's, and the page called it: drive PurrAnimator inside @simulate, @on or @command methods`);
+    return new PurrError("PWB0015", `${what} only works in simulated code. Use PurrAnimator in a @simulate, @on or @command method.`);
 }
 /** Deterministic animator controller baked at build time by `@purrnet/vite` into `Animator.Controller`. */
 export class AnimatorController {

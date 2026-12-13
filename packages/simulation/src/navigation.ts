@@ -6,7 +6,7 @@ import type { f32, i32 } from "./math.js";
 import { Vec3 } from "./math.js";
 
 function simulatedOnly(what: string): Error {
-    return new Error(`${what} runs inside the match (compiled by @purrnet/vite)`);
+    return new Error(`${what} only works in simulated code`);
 }
 
 /** Result status of a navigation pathfinding query. */

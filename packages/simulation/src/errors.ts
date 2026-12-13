@@ -17,25 +17,26 @@ export type PurrErrorCode =
     | "PWB0013" // A command's values or its target are wrong
     | "PWB0014" // The program refused a command (not in a match, or its values too big)
     | "PWB0015" // The page did what simulated code does (made, changed or destroyed one of the match's entities)
-    | "PWB0016"; // A simulated class the build bound no game to
+    | "PWB0016" // A simulated class the build bound no game to
+    | "PWB0017"; // The game's authenticator isn't one, or answered what it can't
 
-/** A place in the game's source, as the build's line table names it: the file's path on the machine that built it. */
+/** A line in the game's source. */
 export interface SourceAt {
     readonly file: string;
     readonly line: number;
-    /** 0 where the table says no column. */
+    /** 0 when unknown. */
     readonly column: number;
 }
 
-/** What PWB0005 knows of why the program stopped, besides its message. */
+/** Details of why the game stopped (PWB0005). */
 export interface PurrFailure {
-    /** The game's line it failed at; absent where the build has no line table (--distribution) or the failure wasn't in the game's code. */
+    /** The line that failed. Missing in a --distribution build, or when the failure wasn't in the game's code. */
     readonly at?: SourceAt;
-    /** The game's calls it failed in, innermost first (`at` is the first): a function, and what called it. */
+    /** The game's calls at the failure, innermost first. The first is `at`. */
     readonly trace?: readonly SourceAt[];
-    /** What stopped it, as the runtime said it ("assertion failed at ...") or the browser did ("memory access out of bounds"). */
+    /** Why it stopped, like "assertion failed at ..." or "memory access out of bounds". */
     readonly reason?: string;
-    /** The last lines the program printed before it failed, oldest first. */
+    /** The last lines the game printed before it failed, oldest first. */
     readonly output?: readonly string[];
 }
 

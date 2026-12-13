@@ -5,36 +5,36 @@ import { Quat, Vec3 } from "./math.js";
 import { FramePacket, PacketEntity } from "./packet.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
 import { type SchemaEnum, type SchemaType } from "./values.js";
-/** Time-travel and recording options passed to `Simulation.load`. */
+/** Time travel options for `Simulation.load`. */
 export interface TimeTravelOptions {
-    /** Seconds of recent tick worlds to keep in memory for scrubbing and recording (0 disables). */
+    /** Seconds of recent ticks to keep for scrubbing and recording. 0 turns it off. */
     readonly keepSeconds?: number;
 }
-/** Snapshot of time-travel and replay state (`sim.travel`). */
+/** State of time travel and replay (`sim.travel`). */
 export interface TravelInfo {
-    /** Current session mode: `"off"`, `"none"`, `"live"`, `"paused"`, or `"replay"`. */
+    /** `"off"`, `"none"`, `"live"`, `"paused"` or `"replay"`. */
     readonly state: "off" | "none" | "live" | "paused" | "replay";
-    /** First tick recorded in the current session or replay. */
+    /** First recorded tick. */
     readonly first: number;
-    /** Oldest tick index whose full snapshot is still kept in the time-travel ring buffer (not a snapshot count). */
+    /** Oldest tick still kept in full. */
     readonly kept: number;
-    /** Latest simulated tick index. */
+    /** Latest simulated tick. */
     readonly last: number;
-    /** Tick index currently displayed by the view layer. */
+    /** The tick on screen. */
     readonly shown: number;
     readonly tickRate: number;
     readonly paused: boolean;
     readonly replaying: boolean;
     readonly playing: boolean;
-    /** Replay ticks checked against recorded hashes. Live desyncCheck reports mismatches separately as errors. */
+    /** Replayed ticks checked against the recording. */
     readonly checked: number;
-    /** Replay ticks whose world hash differed from the recording. */
+    /** Replayed ticks that didn't match the recording. */
     readonly differs: number;
     readonly unreadable: number;
     readonly otherBuild: number;
     readonly background: boolean;
     readonly followed: number;
-    /** Hex world hash at `shown` (available when paused, replaying, or after a check). */
+    /** Hash of the world at `shown`, in hex. Set when paused, replaying or after a check. */
     readonly hash: string;
     readonly expected: string;
     readonly got: string;
@@ -44,26 +44,26 @@ export interface TravelInfo {
     readonly entitiesDropped: number;
     readonly tasksDropped: number;
 }
-/** How the game's page connects to the runtime and reads devices. Use `Session` to open, join or leave a match. */
+/** Options for `Simulation.load`. Use `Session` to open, join or leave a match. */
 export interface LoadOptions {
-    /** Another relay's address, where the default (PurrLay) isn't the one. */
+    /** Address of another relay to use instead of PurrLay. */
     readonly relay?: string;
-    /** The PurrNet project a room on PurrLay belongs to: its public key, as the project's link holds it. */
+    /** The PurrNet project's public key, for rooms on PurrLay. */
     readonly projectKey?: string;
-    /** Where the game's own prints go (Debug.Log); the console's log by default. */
+    /** Where the game's `Debug.Log` goes. Default: `console.log`. */
     readonly print?: (line: string) => void;
-    /** Where the program's errors go; the console's error by default. */
+    /** Where the game's errors go. Default: `console.error`. */
     readonly printErr?: (line: string) => void;
     /**
-     * The element the game is played on (`renderer.domElement`): the mouse and touches are read where they are on it,
-     * presses and the wheel when they're over it, and its size is the game's screen. The whole window when left out.
+     * The element the game is played on, like `renderer.domElement`. The mouse, touches and screen size are measured on it.
+     * Default: the whole window.
      */
     readonly canvas?: HTMLElement;
-    /** Re-run every tick twice and report exact differing entity fields on nondeterminism. */
+    /** Runs every tick twice and reports fields that differ, to find nondeterministic code. */
     readonly desyncCheck?: boolean;
-    /** Keep recent ticks and record the match for time travel (`sim.pause()`, `sim.showTick(...)`, `sim.recording()`). */
+    /** Keeps recent ticks and records the match for time travel (`sim.pause()`, `sim.showTick(...)`, `sim.recording()`). */
     readonly timeTravel?: TimeTravelOptions;
-    /** Optional in-memory checkpoint bytes (`sim.saveCheckpoint()`) to restore/migrate immediately after startup. */
+    /** Checkpoint from `sim.saveCheckpoint()` to restore at startup. */
     readonly checkpoint?: Uint8Array;
 }
 /** Payload of the `purr:reload` custom event dispatched during Vite live hot reload. */
@@ -73,19 +73,33 @@ export interface HotReloadDetail {
     readonly typesHash?: string;
     readonly revision?: number;
 }
-/** The session, as the program says it after each frame. */
+/** The session as of the last frame. */
 export interface Status {
     /** In no match, waiting for one, or playing. */
     readonly state: "offline" | "connecting" | "connected";
-    /** This machine's player (1 on), 0 for none. */
+    /** This machine's player, from 1, or 0 for none. */
     readonly player: number;
-    /** The code others join the match by (LoadOptions.join), "" for none. */
+    /** Code for others to join with `Session.join`, or "". */
     readonly room: string;
-    /** This machine runs the match's server. */
+    /** True if this machine runs the match's server. */
     readonly server: boolean;
-    /** The round trip to the server, in milliseconds. */
+    /** Round trip to the server in milliseconds. */
     readonly ping: number;
-    /** What was said as the last match ended (a kick's message, a network that failed), "" for nothing. */
+    /** Why the last match ended, like a kick's message, or "". */
+    readonly message: string;
+    /** Why the last match ended, or "left" if this machine left or never joined one. */
+    readonly reason: DisconnectReason;
+}
+declare const REASONS: readonly ["left", "timed-out", "wrong-build", "server-left", "failed", "ended", "kicked", "banned", "full", "closed", "denied"];
+/**
+ * Why this machine is no longer in a match. "timed-out": the host stopped answering. "wrong-build": the host runs
+ * another build of the game. "server-left": the host left. "failed": the match couldn't start or be found.
+ * "denied": the game's MatchAuthenticator refused the player.
+ */
+export type DisconnectReason = typeof REASONS[number];
+/** What `Session.onDisconnected` gets. `message` is "" if there is nothing to add. */
+export interface Disconnected {
+    readonly reason: DisconnectReason;
     readonly message: string;
 }
 /** @internal purr.js, as the page reaches it (platform/web/purr.js). */
@@ -96,6 +110,18 @@ export interface PurrPage {
     exports(): PageExports | null;
     memory(): WebAssembly.Memory | null;
     program(): RunningProgram | null;
+    /** The room the program is in, "" for none. */
+    readonly room?: string;
+    /** Gives this page's program the room `last`'s is in, with everyone connected: `last` is disposed of next. */
+    takeRoom?(last: PurrPage): boolean;
+    leaveRoom?(): void;
+}
+/** @internal What a dev server's page hears of the host's edits (purr/share.h's events): true takes it. */
+export type ShareHeard = (event: number, bytes: Uint8Array) => void;
+/** @internal A build ready to take the running one's place (Simulation.prepare). */
+export interface PreparedGame {
+    readonly game: Game;
+    readonly page: PurrPage;
 }
 /** @internal */
 export interface PageExports {
@@ -123,10 +149,26 @@ export interface PageExports {
     purr_page_checkpoint_save?(): number;
     purr_page_checkpoint_size?(): number;
     purr_page_checkpoint_load?(data: number, size: number): number;
+    purr_page_carry?(): number;
+    purr_page_carry_size?(): number;
+    purr_page_carried?(data: number, size: number): number;
+    purr_page_share?(machine: number, answer: number): void;
+    purr_page_share_say?(word: number, data: number, size: number): number;
+    purr_page_share_next?(): number;
+    purr_page_share_told?(): number;
+    purr_page_share_size?(): number;
     purr_page_schema(): number;
     purr_page_schema_size(): number;
     purr_page_buffer(size: number): number;
     purr_page_request?(kind: number, text: number, port: number): number;
+    purr_page_authenticates?(who: number): void;
+    purr_page_proof_wanted?(): number;
+    purr_page_prove?(proof: number, size: number): void;
+    purr_page_prove_failed?(message: number): void;
+    purr_page_check_next?(): number;
+    purr_page_check_proof?(): number;
+    purr_page_check_size?(): number;
+    purr_page_check_answer?(id: number, account: number, size: number, message: number): number;
     purr_page_command(type: number, birthLow: number, birthHigh: number, lineageLow: number, lineageHigh: number, value: number, size: number): number;
 }
 /** @internal The schema the program says its types by (purr_schema_json). */
@@ -191,7 +233,7 @@ export declare class Simulation implements SimulatedHost {
     private readonly listeners;
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     private wanted;
-    /** The bitset the packet currently in hand was written with. */
+    /** The loaded game. */
     private sent;
     /** Names of wanted types, kept so a layout change remaps them by name. */
     private readonly wantedNames;
@@ -206,55 +248,67 @@ export declare class Simulation implements SimulatedHost {
     private failure;
     private lastStatus;
     private statusFrame;
+    /** A player's next build is joining the match again: till then, and no longer than this, the page shows the last frame. */
+    private heldUntil;
+    private sharing;
+    private authentication;
+    private disconnects;
     /** @internal Made by load(), through create(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions);
-    /** Turns single-machine tick re-execution desync checks on or off (reports differing fields as problems). */
+    private authenticate;
+    /** Turns the desync check on or off. It runs each tick twice and reports fields that differ. */
     setDesyncCheck(on: boolean): void;
-    /** Keeps the last `keepSeconds` of tick worlds for time travel and recording (0 turns it off). */
+    /** Keeps the last `keepSeconds` of ticks for time travel and recording. 0 turns it off. */
     setTimeTravel(keepSeconds: number): void;
-    /** Pauses the match (or active recording) to inspect or scrub ticks. */
+    /** Pauses the match or replay. */
     pause(): boolean;
-    /** Resumes the match from its latest tick (or resumes recording playback). */
+    /** Resumes the match from its latest tick, or the replay. */
     resume(): boolean;
-    /** While paused, steps one tick forward. */
+    /** While paused, runs one tick. */
     step(): boolean;
     /** While paused or replaying, shows the world after `tick` ticks. */
     showTick(tick: number): boolean;
-    /** While paused on an earlier tick, rewinds the match to that tick and continues from there. */
+    /** While paused on an earlier tick, continues the match from there. */
     continueFromHere(): boolean;
-    /** Returns the match recording bytes (`.purrrec` format), or null if nothing is recorded. */
+    /** The match's recording (`.purrrec`), or null if there's none. */
     recording(): Uint8Array | null;
-    /** Replays a `.purrrec` recording from its first tick, paused. */
+    /** Opens a `.purrrec` recording, paused on its first tick. */
     replay(bytes: Uint8Array): boolean;
     /** Ends replay mode and returns to the match. */
     endReplay(): void;
-    /** Full unblended inspect snapshot packet of the currently shown tick, or null if unavailable. */
+    /** The world at the tick on screen, without blending, or null. */
     inspect(): Uint8Array | null;
-    /** Packs the current match world and data layout into in-memory checkpoint bytes, or null if unavailable. */
+    /** Saves the match as a checkpoint. Returns null if it can't. */
     saveCheckpoint(): Uint8Array | null;
     /**
-     * Restores the match from in-memory checkpoint bytes, migrating world state by name (`purr_migrate`) if this
-     * build's data layout changed. Returns false if the runtime refused the checkpoint.
-     * Call `frame(0)` (or wait for the next `frame()`) to refresh the view packet before reading restored fields.
+     * Restores a checkpoint, converting it if the game's data layout changed. Returns false if it can't be restored.
+     * Call `frame(0)`, or wait for the next `frame()`, before reading fields.
      */
     loadCheckpoint(bytes: Uint8Array): boolean;
     /**
-     * Live-reloads this simulation with an updated game build (`nextGame`), saving the current match world as an
-     * in-memory checkpoint, booting the updated WASM runtime, and restoring/migrating the world via `purr_migrate`
-     * without reloading the page. Returns true if the saved checkpoint was restored into the new build.
+     * Swaps in a new build of the game without reloading the page, keeping the match's state. Returns true if the state
+     * carried over.
      */
     reload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
+    /** @internal Boots `nextGame` beside the running build, for reload to put it in with no wait. */
+    prepare(nextGame: Game): Promise<PreparedGame>;
+    /** What `write` takes from the program's memory, with `bytes` in it until the next call: false where it has no room. */
+    private pass;
+    /** A copy of what the program gives by a pointer and then its size. */
+    private bytesOf;
     /**
-     * Live-reloads the page's currently running simulation with `nextGame` (preserving and migrating its world state
-     * through an in-memory checkpoint). Returns false if no simulation is currently running.
+     * @internal The host's edits in every page of its match (purr/share.h), for a dev server's page: what is heard comes
+     * after a frame. False for a program built without it, as every one that ships is.
      */
+    share(machine: string, answer: number, heard: ShareHeard): boolean;
+    /** @internal A purr_share_word, and its bytes. */
+    shareSay(word: number, bytes?: Uint8Array): boolean;
+    private hearShare;
+    /** Swaps a new build into the page's running simulation, keeping its state. Returns false if none is running. */
     static hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
-    /** Current time-travel and replay status (`first`, `kept`, `last`, `shown`, `hash`, `paused`, ...). */
+    /** State of time travel and replay. */
     get travel(): TravelInfo;
-    /**
-     * Loads the game's program and starts it: its match is Main's, or the one `options` says. Resolves once it's ready
-     * for its first frame, which the page runs with `frame()`.
-     */
+    /** Loads and starts the game with a match on this page. Resolves when it's ready for the first `frame()`. */
     static load<T extends Simulation = Simulation, O extends LoadOptions = LoadOptions>(this: SimulationKind<T, O>, game: Game, options?: O): Promise<T>;
     /** @internal The options load takes. */
     static readonly optionNames: readonly string[];
@@ -263,14 +317,15 @@ export declare class Simulation implements SimulatedHost {
     /** @internal */
     static create(game: Game, page: PurrPage, schema: Schema, _options: LoadOptions): Simulation;
     /**
-     * Runs a frame of the game: the page's devices since the last frame go in, the match ticks as many times as the
-     * time since then needs, and what it shows is read. Call it once a frame, from the page's own loop
-     * (`renderer.setAnimationLoop`), before drawing.
+     * Runs a frame: reads the page's devices, runs the ticks that are due and updates what's shown. Call it once per frame
+     * from the page's loop (`renderer.setAnimationLoop`), before drawing.
      */
     frame(): void;
     /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
     backgroundFrame(): void;
     private syncPacket;
+    /** Each match gone from since the last frame. Only one it left for another is there beside a later one, in a frame. */
+    private hearDisconnects;
     /** Re-parses if a background frame rewrote the packet buffer in WASM memory before the page's next `frame()`. */
     private ensureFreshPacket;
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
@@ -285,12 +340,11 @@ export declare class Simulation implements SimulatedHost {
     private bindHearers;
     /** @internal SimulatedHost's: one of the match's entities is the object of its simulated class. */
     pageValue(value: unknown): unknown;
-    /** The session as the last frame left it. */
+    /** The session as of the last frame. */
     get status(): Status;
     /**
-     * The entities that have `component` in the last frame, in the match's order: a new array each call. Of a simulated
-     * class (`sim.entities(Runner)`) or defined entity (`sim.entities(Crate)`), its live objects: one an entity, the
-     * same one each frame while it lives.
+     * Entities with `component` in the last frame, as a new array. For a simulated class (`sim.entities(Runner)`) or
+     * defined entity (`sim.entities(Crate)`), gives its live objects, the same one per entity each frame.
      */
     entities<D extends EntityDefinition>(def: DefinedEntity<D>): EntityInstance<D>[];
     entities<T extends Simulated>(type: abstract new () => T): T[];
@@ -303,20 +357,19 @@ export declare class Simulation implements SimulatedHost {
      */
     objectOf(asked: Function, entity: PacketEntity): Simulated;
     /**
-     * `entity`'s `component` as the last frame showed it (blended between ticks, as the models are placed), or
-     * undefined when it has none. A new object each call: keep the value, not the object, across frames.
+     * `entity`'s `component` as of the last frame, blended between ticks, or undefined. Each call returns a new object, so
+     * don't keep it across frames.
      */
     get<V>(entity: Entity, component: ComponentOf<V>): V | undefined;
-    /** The match's `singleton` as the last frame showed it, or undefined before the first frame of a match. */
+    /** The match's `singleton` as of the last frame, or undefined before the first frame. */
     single<V>(singleton: Singleton<V>): V | undefined;
     /**
-     * Sends `command` as this machine's player, with `values` (a value left out gets its declared default), for
-     * `target` when its code takes an entity's components: the server's tick runs it on every machine, as a call in
-     * the game's own code does. Throws what's wrong with the values or the target; outside a match it's refused.
+     * Sends `command` as this machine's player. Values left out get their defaults. Pass `target` if the command runs on an
+     * entity. Throws if the values or target are wrong, or if the page isn't in a match.
      */
     send<V>(command: Command<V>, ...[values, target]: SendArguments<V>): void;
     private sendValues;
-    /** Stops the game and lets the page load another. */
+    /** Stops the game. The page can then load another. */
     close(): void;
     /** @internal A binding's: hears each frame's packet, after it's read. */
     listen(listener: FrameListener): () => void;
@@ -387,33 +440,37 @@ export declare class Simulation implements SimulatedHost {
     /** @internal The program stopped: every later call says so. */
     fail(error: PurrError): PurrError;
 }
-/**
- * Opening, joining, leaving and managing the page's match session (plain import, one game loaded at a time).
- * Call after `await Simulation.load(game)`.
- */
+/** Opens, joins, leaves and manages the page's match. Call `await Simulation.load(game)` first. */
 export declare const Session: {
-    /** Lets others join the match this machine runs: its code appears in `Session.room`. */
+    /** Lets others join this machine's match. The code appears in `Session.room`. */
     open(): void;
-    /** Joins the match in the room with `code` (its host's `Session.room`). */
+    /** Joins a match by `code`, from its host's `Session.room`. */
     join(code: string): void;
     /** Leaves the current match. */
     leave(): void;
-    /** Kicks `player` out of the match this machine runs. */
+    /** Kicks `player`. Only works on the machine that runs the match. */
     kick(player: PlayerID, message?: string): void;
-    /** Kicks every other player out of the match this machine runs. */
+    /** Kicks every other player. Only works on the machine that runs the match. */
     kickAll(message?: string): void;
-    /** Kicks `player` and keeps them out for the rest of this match. */
+    /** Kicks `player` and keeps them out until the match ends. */
     ban(player: PlayerID, message?: string): void;
-    /** Lifts `Session.ban` for `player`. */
+    /** Lets a banned `player` join again. */
     unban(player: PlayerID): void;
-    /** Stops new players from joining the match this machine runs; current players stay. */
+    /** Stops new players from joining. Current players stay. */
     close(): void;
-    /** Ends the match this machine runs, for everyone. */
+    /** Ends this machine's match for everyone. */
     end(): void;
-    /** Starts a fresh match on this machine in `Main`. */
+    /** Starts a new match on this machine. */
     start(): void;
-    /** The room code others join this match by, or "" when not in an open room. */
+    /** The code others join this match with, or "" when it isn't open. */
     readonly room: string;
+    /**
+     * Calls `listener` when this machine leaves a match, is removed from it, or can't join it. You can call this
+     * before the game loads. Returns a function that removes the listener.
+     *
+     *     Session.onDisconnected(({ reason, message }) => { if (reason === "denied") login.showError(message); });
+     */
+    onDisconnected(listener: (gone: Disconnected) => void): () => void;
 };
 declare global {
     var Purr: Record<string, unknown> | undefined;

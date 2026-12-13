@@ -1,25 +1,24 @@
-// The game: what every machine in the match simulates the same, tick by tick. A class that extends Simulated is one of
-// the match's kinds of entity; its fields are the match's state, and its marked methods run in the match. The page
-// (main.ts) shows it with Three.js.
+// The game. Every machine in the match runs this code the same way, tick by tick. Classes that extend Simulated are
+// entities. Their fields and decorated methods belong to the match. main.ts draws them with Three.js.
 import { command, Events, local, Match, on, simulate, Simulated, Vec3, view, withOwnership, type i32 } from "@purrnet/simulation";
 import type { Object3D } from "three";
 import { Controls } from "./controls.js";
 
-/** A player's runner: WASD or the arrows move it, and a click on the ground sends it there. */
+/** A player's runner. Move with WASD or the arrow keys, or click the ground. */
 export class Runner extends Simulated {
-    /** How fast it runs, in units a second. */
+    /** Speed in units per second. */
     speed = 5;
-    /** Where a click sent it, while it goes there. */
+    /** Where the last click sent it, while `going` is true. */
     target = Vec3.zero;
     going = false;
 
-    /** How many have joined: where the next one starts. */
+    /** How many players have joined. Picks the next starting place. */
     static joined: i32 = 0;
 
-    /** This machine's own, never the match's: how far into a stride its model is. */
+    /** Only on this machine: how far into a stride the model is. */
     @local stride = 0;
 
-    /** Each tick, on every machine: the owner's keys move it, or it goes where a click sent it. */
+    /** Runs every tick on every machine. */
     @simulate run(controls: Controls) {
         const step = new Vec3(controls.move.x, 0, -controls.move.y);
         if (step.x !== 0 || step.z !== 0) {
@@ -38,26 +37,26 @@ export class Runner extends Simulated {
         this.position = this.position.add(to.scale(this.speed * Match.deltaTime / left));
     }
 
-    /** Sent by the page when its player clicks the ground (main.ts): where this runner goes. */
+    /** Sent by the page when its player clicks the ground (main.ts). */
     @command @withOwnership goTo(at: Vec3) {
         this.target = new Vec3(at.x, 0.5, at.z);
         this.going = true;
     }
 
-    /** A player joined: their runner, in the next place. */
+    /** Spawns a runner for each player who joins. */
     @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
         Runner.joined += 1;
         const at = new Vec3((Runner.joined % 4) * 2 - 3, 0.5, Math.trunc(Runner.joined / 4) * 2);
         Runner.spawn({ target: at, position: at, owner: e.player });
     }
 
-    /** This machine's, each frame: the model's body bobs while the runner goes. */
+    /** Runs every frame on this machine. Bobs the model while the runner moves. */
     @view bob(model: Object3D) {
         this.stride = this.going ? this.stride + 0.3 : 0;
         model.children[0]?.position.set(0, Math.abs(Math.sin(this.stride)) * 0.15, 0);
     }
 
-    /** A player left: their runner goes with them. */
+    /** Removes a player's runner when they leave. */
     @on(Events.PlayerLeft) static leave(e: Events.PlayerLeft) {
         for (const runner of Runner.findAll()) {
             if (runner.owner === e.player) runner.destroy();

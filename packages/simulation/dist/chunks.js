@@ -1,7 +1,7 @@
 // Endless worlds & player-scoped chunk streaming for simulated TypeScript (packages/chunks).
 import { Vec3 } from "./math.js";
 function simulatedOnly(what) {
-    return new Error(`${what} runs inside the match (compiled by @purrnet/vite)`);
+    return new Error(`${what} only works in simulated code`);
 }
 /** Three integer coordinates (e.g. a chunk index or chunk viewer radius). */
 export class Int3 {

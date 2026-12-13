@@ -16,8 +16,10 @@ Build options:
   --title <name>        Override the game's title (default: package.json name)
   --tick-rate <n>       Match ticks per second (default: 60)
   --max-players <n>     Max players in a match (build) or max connections (run)
+  --authenticator <file> The module that checks who joins (default: the one purr({ authenticator }) names in vite.config)
   --release             Build an optimized release server (matches vite build)
   --distribution        Build a stripped distribution server
+  --linux               Build for Linux (x86-64, glibc 2.31 or newer), from any system
 
 Run options (also accepts all build options):
   --port <n>            UDP port to listen on (default: 7777)
@@ -27,10 +29,12 @@ Run options (also accepts all build options):
   --udp-only            Listen on UDP only (no PurrLay / relay room)
   --frames <n>          Stop after n server updates (required with PURR_HIDDEN=1)
   --record-matches <d>  Record each match into folder <d>
-  --no-anonymous        Require custom C authentication in purr_server_entry
+  --no-anonymous        Let in only whom purr_server_entry in the game's own C does (a server with an authenticator
+                        lets in only whom that does, without this)
 
 Examples:
   npx purr-server build
+  npx purr-server build --release --linux
   npx purr-server run --port 7777
   npx purr-server run --release --project-key <key>
 `;
@@ -82,10 +86,17 @@ function parseArgs(argv) {
             opts.tickRate = parsePositiveInt(arg, needValue(arg, i++));
         } else if (arg === "--max-players") {
             opts.maxPlayers = parsePositiveInt(arg, needValue(arg, i++));
+        } else if (arg === "--authenticator") {
+            opts.authenticator = needValue(arg, i++);
         } else if (arg === "--release") {
             opts.mode = "release";
         } else if (arg === "--distribution") {
             opts.mode = "distribution";
+        } else if (arg === "--linux") {
+            if (command === "run" && process.platform !== "linux") {
+                usageError("this machine can't run a Linux server. Use `purr-server build --linux`, then copy the output folder to a Linux machine and start it there");
+            }
+            opts.system = "linux";
         } else if (command === "run" && arg === "--port") {
             opts.port = parsePositiveInt(arg, needValue(arg, i++));
         } else if (command === "run" && arg === "--relay") {
@@ -119,11 +130,16 @@ async function main() {
         ...(opts.tickRate !== undefined ? { tickRate: opts.tickRate } : {}),
         ...(opts.maxPlayers !== undefined ? { maxPlayers: opts.maxPlayers } : {}),
         ...(opts.mode !== undefined ? { mode: opts.mode } : {}),
+        ...(opts.system !== undefined ? { system: opts.system } : {}),
+        ...(opts.authenticator !== undefined ? { authenticator: opts.authenticator } : {}),
     };
 
     const built = await buildDedicatedServer(buildOptions);
     if (opts.command === "build") {
         process.stdout.write(`Built ${built.executable}\n`);
+        if (opts.system === "linux" && process.platform === "win32") {
+            process.stdout.write("On the Linux machine, run chmod +x on it first\n");
+        }
         return;
     }
 

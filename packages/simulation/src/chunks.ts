@@ -6,7 +6,7 @@ import { Vec3 } from "./math.js";
 import type { Audience, VisibilityGroup } from "./visibility.js";
 
 function simulatedOnly(what: string): Error {
-    return new Error(`${what} runs inside the match (compiled by @purrnet/vite)`);
+    return new Error(`${what} only works in simulated code`);
 }
 
 /** Three integer coordinates (e.g. a chunk index or chunk viewer radius). */

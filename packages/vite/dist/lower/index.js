@@ -22,8 +22,7 @@ export class Frontend {
     lower(settings, shared = editorShared(this.root)) {
         const configPath = ts.sys.fileExists(`${this.root}/tsconfig.json`) ? `${this.root}/tsconfig.json` : undefined;
         if (!configPath) {
-            return failed(`${this.root}`, "PTS0010", "the project has no tsconfig.json, which says which files are " +
-                "its TypeScript: npm create purr writes one");
+            return failed(`${this.root}`, "PTS0010", "The project has no tsconfig.json. Add one that includes your TypeScript files.");
         }
         const read = ts.readConfigFile(configPath, ts.sys.readFile);
         if (read.error)
@@ -291,12 +290,12 @@ class Writer {
             for (const node of this.classes.enums) {
                 const name = purrWord(node.name.text);
                 if (names.has(name)) {
-                    this.problems.push(problemAt("PTS0008", node.name, `${name} already names a simulated type. Give each enum, class and entity a unique name`));
+                    this.problems.push(problemAt("PTS0008", node.name, `${name} is already the name of a simulated type. Rename one.`));
                     continue;
                 }
                 names.add(name);
                 if (!node.members.length) {
-                    this.problems.push(problemAt("PTS0001", node.name, "a simulated enum needs at least one numeric member"));
+                    this.problems.push(problemAt("PTS0001", node.name, "A simulated enum needs at least one numeric member"));
                     continue;
                 }
                 out.blank();
@@ -305,12 +304,12 @@ class Writer {
                 node.members.forEach((member, i) => {
                     const value = this.checker.getConstantValue(member);
                     if (typeof value !== "number" || !Number.isInteger(value) || value < -2147483648 || value > 2147483647) {
-                        this.problems.push(problemAt("PTS0001", member, "a simulated enum member needs a constant integer from -2147483648 to 2147483647"));
+                        this.problems.push(problemAt("PTS0001", member, "A simulated enum member needs a whole number from -2147483648 to 2147483647"));
                         return;
                     }
                     const key = this.checker.getSymbolAtLocation(member.name)?.name;
                     if (!key) {
-                        this.problems.push(problemAt("PTS0001", member.name, "give this enum member a plain name"));
+                        this.problems.push(problemAt("PTS0001", member.name, "This enum member needs a plain name"));
                         return;
                     }
                     out.line(1, `${purrWord(key)} = ${intText(value)}${i + 1 < node.members.length ? "," : ""}`, member);
@@ -494,8 +493,7 @@ class Writer {
             }
         }
         else if (cls.kind === "input") {
-            this.problems.push(problemAt("PTS0008", cls.node.name ?? cls.node, `${cls.name} is an input, which reads ` +
-                "the player's devices: give it sample(devices: Devices) { ... }"));
+            this.problems.push(problemAt("PTS0008", cls.node.name ?? cls.node, `Input ${cls.name} needs sample(devices: Devices) { ... } to read the player's devices`));
         }
         out.line(0, "}", null);
         if (cls.statics.length) {
@@ -563,7 +561,7 @@ class Writer {
             return null;
         };
         const refuse = (why) => {
-            this.problems.push(problemAt("PTS0002", node, `Expected a constant (${why}). Set computed values in @on(Events.EarlySpawned) or spawn.`));
+            this.problems.push(problemAt("PTS0002", node, `Expected a constant: ${why}. Set computed values in @on(Events.EarlySpawned) or spawn.`));
             return null;
         };
         switch (type.k) {
@@ -580,17 +578,17 @@ class Writer {
             case "int": {
                 const n = number(node);
                 if (n === null)
-                    return refuse("a number written there");
+                    return refuse("a literal number");
                 if (type.k === "int" && !Number.isInteger(n)) {
-                    this.problems.push(problemAt("PTS0005", node, `this field is an i32, and ${node.getText()} is a fraction`));
+                    this.problems.push(problemAt("PTS0005", node, `This field is an i32, and ${node.getText()} is a fraction`));
                     return null;
                 }
                 if (type.k === "int" && (n < -2147483648 || n > 2147483647)) {
-                    this.problems.push(problemAt("PTS0005", node, "an i32 field needs a value between -2147483648 and 2147483647"));
+                    this.problems.push(problemAt("PTS0005", node, "An i32 field needs a whole number from -2147483648 to 2147483647"));
                     return null;
                 }
                 if (!Number.isFinite(Math.fround(n)))
-                    return refuse("a finite f32 number");
+                    return refuse("a number that fits in an f32");
                 if (n === 0)
                     return null;
                 return type.k === "int" ? intText(n) : floatText(n);
@@ -608,18 +606,18 @@ class Writer {
                 const written = resolveConst(node) ?? node;
                 const text = textOf(written);
                 if (text === null)
-                    return refuse("a string written there");
+                    return refuse("a literal string");
                 if (text === "")
                     return null;
-                return purrText(text) ?? refuse("text without control characters except tabs or line breaks");
+                return purrText(text) ?? refuse("a string with no control characters except tabs and line breaks");
             }
             case "list": {
                 if (!ts.isArrayLiteralExpression(node))
-                    return refuse("a list written there, [] or [1, 2]");
+                    return refuse("a list literal, like [] or [1, 2]");
                 const items = [];
                 for (const element of node.elements) {
                     const before = this.problems.length;
-                    const item = ts.isSpreadElement(element) ? refuse("each element written there")
+                    const item = ts.isSpreadElement(element) ? refuse("a value for each item, with no spread")
                         : this.constant(element, type.of);
                     if (this.problems.length !== before)
                         return null;
@@ -631,7 +629,7 @@ class Writer {
                 if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Map") {
                     if (!node.arguments || node.arguments.length === 0)
                         return null;
-                    return refuse("an empty Map (new Map<K, V>()): add entries in @on(Events.Started) or @on(Events.EarlySpawned)");
+                    return refuse("an empty Map. Add entries in @on(Events.Started)");
                 }
                 return refuse("new Map<K, V>()");
             }
@@ -643,7 +641,7 @@ class Writer {
                         const items = [];
                         for (const element of node.arguments[0].elements) {
                             const before = this.problems.length;
-                            const item = ts.isSpreadElement(element) ? refuse("each element written there")
+                            const item = ts.isSpreadElement(element) ? refuse("a value for each item, with no spread")
                                 : this.constant(element, type.of);
                             if (this.problems.length !== before)
                                 return null;
@@ -658,11 +656,11 @@ class Writer {
             case "entity":
                 if (node.kind === ts.SyntaxKind.NullKeyword)
                     return null;
-                return refuse("null: an entity is set once it's made");
+                return refuse("null");
             case "player":
                 if (ts.isIdentifier(node) && node.text === "noPlayer")
                     return null;
-                return refuse("noPlayer: a player is set once one joins");
+                return refuse("noPlayer");
             case "vec2":
             case "vec3":
             case "quat": {
@@ -687,8 +685,7 @@ class Writer {
                         return `${type.k === "quat" ? "quaternion" : `float${size}`}(${values.map(v => floatText(v)).join(", ")})`;
                     }
                 }
-                return refuse(`${type.k === "quat" ? "Quat.identity" : "Vec3.zero"}, or new ${type.k === "vec2" ? "Vec2"
-                    : type.k === "vec3" ? "Vec3" : "Quat"}(...) of numbers written there`);
+                return refuse(`${type.k === "quat" ? "Quat.identity" : "Vec3.zero"}, or new ${type.k === "vec2" ? "Vec2" : type.k === "vec3" ? "Vec3" : "Quat"}(...) with literal numbers`);
             }
             case "shared":
                 if (ts.isNewExpression(node) && node.expression.getText() === type.name && !node.arguments?.length)
@@ -744,7 +741,7 @@ class Writer {
                 return refuse("BehaviorStatus.Running, BehaviorStatus.Success or BehaviorStatus.Failure");
             }
             default:
-                return refuse("a value written there");
+                return refuse("a literal value");
         }
     }
     /**
@@ -1204,9 +1201,8 @@ class Writer {
             const usedTrees = cls.behaviorTrees.filter(b => b.used);
             if (usedTrees.length > 1) {
                 for (const extra of usedTrees.slice(1)) {
-                    this.problems.push(problemAt("PTS0002", extra.node.name, `${cls.name} runs more than one BehaviorTree (${usedTrees[0].name} and ${extra.name}), ` +
-                        `and each Simulated class holds one BehaviorTrees.Agent (running a second tree in the same tick would be skipped): ` +
-                        `combine them into a single BehaviorTree (for example with BehaviorTree.sequence / BehaviorTree.succeeder)`));
+                    this.problems.push(problemAt("PTS0002", extra.node.name, `${cls.name} can only run one BehaviorTree. Combine ${usedTrees[0].name} and ${extra.name}, ` +
+                        "for example with BehaviorTree.sequence."));
                 }
             }
             for (const bt of cls.behaviorTrees) {

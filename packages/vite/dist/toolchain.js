@@ -12,7 +12,7 @@ import { fetchPurr } from "./fetch.js";
 const SOURCE_VARIABLE = "PURR_RELEASES";
 /** The folder fetched purrs are kept in, in place of the user's own. */
 const FOLDER_VARIABLE = "PURR_TOOLCHAINS";
-const NAME_ANOTHER = "name another purr with purr({ purr }) in vite.config or PURR_COMMAND";
+const NAME_ANOTHER = "set another purr with purr({ purr }) in vite.config or PURR_COMMAND";
 let release = null;
 /** Each folder's fetch while it goes on: a build that asks meanwhile waits for the same one. */
 const fetching = new Map();
@@ -30,8 +30,7 @@ export async function findPurr(named, root) {
         const path = isAbsolute(given) ? given : resolve(root, given);
         if (!existsSync(path)) {
             const source = named ? "purr({ purr })" : process.env.PURR_COMMAND ? "PURR_COMMAND" : "PURR";
-            throw new Error(`purr: ${source} names ${path}, which isn't there: ` +
-                "name the purr program of a purr installation (its bin/purr)");
+            throw new Error(`purr: ${source} is ${path}, which doesn't exist. Set it to the bin/purr of a purr installation.`);
         }
         return path;
     }
@@ -53,8 +52,8 @@ export async function findPurr(named, root) {
                 return join(folder, name);
         }
     }
-    throw new Error("purr: no purr was found to build the game: install it (https://purrnet.dev), or name it with " +
-        "purr({ purr: \"<its bin/purr>\" }) in vite.config or the environment variable PURR_COMMAND");
+    throw new Error("purr: can't find purr to build the game. Install it from https://purrnet.dev, or set its path with " +
+        "purr({ purr: \"<path to bin/purr>\" }) in vite.config or the PURR_COMMAND environment variable.");
 }
 /** The package's own purr, from its purr.json: null where it names none (a checkout's); a refusal where it can't be had. */
 function ownPurr(root) {
@@ -70,8 +69,7 @@ function ownPurr(root) {
             throw 0;
     }
     catch {
-        throw new Error(`purr: @purrnet/vite's purr.json (${file}), which names the purr it is built with, can't be ` +
-            `read: install @purrnet/vite again, or ${NAME_ANOTHER}`);
+        throw new Error(`purr: can't read @purrnet/vite's purr.json (${file}). Reinstall @purrnet/vite, or ${NAME_ANOTHER}.`);
     }
     const archives = (read.archives ?? []);
     if (archives.length === 0)
@@ -81,16 +79,15 @@ function ownPurr(root) {
     // An x64 purr runs on Windows on Arm
     const archive = of(host) ?? (host === "windows-arm64" ? of("windows-x64") : undefined);
     if (!archive) {
-        throw new Error(`purr: purr ${version} wasn't released for this system (${host}), so the game isn't built: ` +
-            "build purr from its repository and name it with purr({ purr }) in vite.config, or in the environment " +
-            "variable PURR_COMMAND");
+        throw new Error(`purr: purr ${version} has no release for this system (${host}). Build purr from source and set its path ` +
+            "with purr({ purr }) in vite.config or the PURR_COMMAND environment variable.");
     }
     const sha256 = String(archive.sha256 ?? "").trim().toLowerCase();
     const name = String(archive.name ?? "");
     const bytes = Number(archive.bytes ?? 0);
     if (!/^[0-9a-f]{64}$/.test(sha256) || !(Number.isSafeInteger(bytes) && bytes > 0) || !name || /[\\/]/.test(name)) {
-        throw new Error(`purr: @purrnet/vite's purr.json (${file}) names an archive for ${host} with no size, no ` +
-            `SHA-256 or no plain file name: install @purrnet/vite again, or ${NAME_ANOTHER}`);
+        throw new Error(`purr: @purrnet/vite's purr.json (${file}) has a bad entry for ${host}. ` +
+            `Reinstall @purrnet/vite, or ${NAME_ANOTHER}.`);
     }
     const source = process.env[SOURCE_VARIABLE] || String(read.source ?? "");
     const url = source.includes("{name}")
@@ -106,8 +103,8 @@ function ownPurr(root) {
         command: join(folder, "bin", executable),
         part: `${folder}.${mark}.part`,
         unpacking: `${folder}.${mark}.unpacking`,
-        otherwise: "It is tried again by the next build (the dev server's start, a save, vite build). To do without " +
-            `it: download ${url}, unpack it as the folder ${folder}, or ${NAME_ANOTHER}`,
+        otherwise: "The next build tries again (a dev server start, a save or vite build). You can also " +
+            `unpack ${url} to ${folder}, or ${NAME_ANOTHER}.`,
     };
 }
 function packageVersion() {

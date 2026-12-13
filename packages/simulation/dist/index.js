@@ -2,6 +2,7 @@
 // @purrnet/three shows the game with Three.js. Simulated classes are written with what's here
 // (notes/three/typescript.md) and lowered to the game by @purrnet/vite.
 export { Session, Simulation } from "./simulation.js";
+export { AuthenticationResult, MatchAuthenticator } from "./authentication.js";
 export { PurrError } from "./errors.js";
 export { Quat, Vec2, Vec3 } from "./math.js";
 export { after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, onChanged, position, rotation, simulate, Simulated, Stages, verified, view, View, withOwnership, } from "./authoring.js";

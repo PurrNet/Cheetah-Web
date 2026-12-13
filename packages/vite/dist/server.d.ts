@@ -1,27 +1,34 @@
 import { type ChildProcess } from "node:child_process";
 export interface BuildServerOptions {
-    /** Project root folder containing `tsconfig.json`. */
+    /** Project folder with `tsconfig.json`. */
     readonly root: string;
-    /** Output directory for the server executable and lowered source (default: `<root>/dist/server`). */
+    /** Folder for the server executable and generated source. Default: `<root>/dist/server`. */
     readonly outDir?: string;
-    /** Game title written into Purr `settings` (default: `package.json`'s name, or `"game"`). */
+    /** The game's name. Default: the name in `package.json`, or `"game"`. */
     readonly title?: string;
-    /** Match ticks per second (60 when omitted). */
+    /** Match ticks per second. Default: 60. */
     readonly tickRate?: number;
-    /** Players a match takes (16 when omitted). */
+    /** Most players in a match. Default: 16. */
     readonly maxPlayers?: number;
-    /** Lag-compensation collider history window in seconds (`0` disables history). */
+    /** Seconds of collider history for lag compensation. `0` turns it off. */
     readonly maxRewind?: number;
-    /** Hand the match over to another peer when the host leaves. */
+    /** Move the match to another player when the host leaves. */
     readonly hostMigration?: boolean;
-    /** Explicit path to the `purr` executable (otherwise `PURR_COMMAND`, package toolchain, or `PATH`). */
-    readonly purr?: string;
     /**
-     * Build mode: `"debug"` (default, matches `vite dev`), `"release"` (optimized, symbols kept),
-     * or `"distribution"` (optimized and stripped; matches `vite build`).
+     * The module that checks who joins, like "./src/auth.ts". It runs in its own program beside the server.
+     * Default: the `authenticator` in vite.config. `false` builds a server with no check.
      */
+    readonly authenticator?: string | false;
+    /** Path to `purr`. Default: `PURR_COMMAND`, the version this package downloads, or `PATH`. */
+    readonly purr?: string;
+    /** Build mode: `"debug"` (default), `"release"` (optimized, keeps symbols) or `"distribution"` (optimized and stripped). */
     readonly mode?: "debug" | "release" | "distribution";
-    /** When true, lowers TypeScript to `<outDir>/source/game.purr` without invoking `purr build`. */
+    /**
+     * The system the server runs on (default: this machine's). `"linux"` builds on any system, for x86-64 with
+     * glibc 2.31 or newer (Ubuntu 20.04, Debian 11). `"windows"` and `"macos"` build only on that system.
+     */
+    readonly system?: "windows" | "linux" | "macos";
+    /** Only write `<outDir>/source/game.purr`, without building the server. */
     readonly dryRun?: boolean;
 }
 export interface BuiltServer {
@@ -29,55 +36,44 @@ export interface BuiltServer {
     readonly purrFile: string;
     readonly packages: readonly string[];
     readonly outDir: string;
+    /** The module the server checks who joins with, "" for none. */
+    readonly authenticator: string;
 }
 export interface RunServerOptions {
-    /** Path to the built dedicated server executable. */
+    /** Path to the server built by `buildDedicatedServer`. */
     readonly executable: string;
-    /** UDP port the dedicated server listens on (1–65535; server default: 7777). */
+    /** UDP port to listen on, from 1 to 65535. Default: 7777. */
     readonly port?: number;
     /**
-     * Optional room label. The dedicated server allocates its live room code through PurrLay / `PURR_RELAY`
-     * and prints `purr: server room <CODE>; join <CODE>/0 to request a match` on stderr.
+     * Room label. The server gets its room code from PurrLay or `relay` and prints
+     * `purr: server room <CODE>; join <CODE>/0 to request a match` on stderr.
      */
     readonly room?: string;
-    /** PurrLay balancer (`https://...`) or signaling relay (`ws://`/`wss://`), passed as `PURR_RELAY`. */
+    /** PurrLay balancer (`https://...`) or relay (`ws://` or `wss://`), passed as `PURR_RELAY`. */
     readonly relay?: string;
     /** PurrLay project key, passed as `PURR_PROJECT_KEY`. */
     readonly projectKey?: string;
-    /** Maximum concurrent player connections (`--max-connections`, 1–65536). */
+    /** Most players connected at once (`--max-connections`), from 1 to 65536. */
     readonly maxPlayers?: number;
-    /** Maximum concurrent matches hosted by this process (`--max-matches`, 1–4096). */
+    /** Most matches running at once (`--max-matches`), from 1 to 4096. */
     readonly maxMatches?: number;
-    /** Allow anonymous match creation and joins (`--anonymous`, default: true). */
+    /** Let players create and join matches without signing in (`--anonymous`). Default: true, unless the server was built with an authenticator. */
     readonly anonymous?: boolean;
-    /** Listen on UDP only without opening a relay room (`--udp-only`). */
+    /** Listen on UDP only, without opening a relay room (`--udp-only`). */
     readonly udpOnly?: boolean;
-    /** Bound the server loop to `n` updates (`--frames`, required when `PURR_HIDDEN=1`). */
+    /** Stop after `n` server updates (`--frames`). Needed with `PURR_HIDDEN=1`. */
     readonly frames?: number;
-    /** Directory where each match is recorded as `<run>-<match>.recording` (`--record-matches`). */
+    /** Folder to record each match in, as `<run>-<match>.recording` (`--record-matches`). */
     readonly recordMatches?: string;
-    /** Additional environment variables merged into the spawned process environment. */
+    /** Extra environment variables for the server. */
     readonly env?: Record<string, string>;
 }
-/**
- * Lowers a project's simulated TypeScript and builds a native dedicated server executable with
- * `purr build --server --embedded-clients`.
- */
+/** Builds a project's simulated TypeScript into a native dedicated server. */
 export declare function buildDedicatedServer(options: BuildServerOptions): Promise<BuiltServer>;
-/**
- * Builds the CLI arguments for Purr's native dedicated server (`platform/src/serve.c`).
- * Relay and project key settings are passed through `serverEnv` (`PURR_RELAY`, `PURR_PROJECT_KEY`).
- */
+/** Command line arguments for a dedicated server. `serverEnv` gives the relay and project key settings. */
 export declare function serverArgs(options: RunServerOptions): string[];
-/**
- * Builds the environment for spawning Purr's dedicated server, inheriting `process.env`
- * (including `PURR_HIDDEN`) and applying `relay` (`PURR_RELAY`), `projectKey` (`PURR_PROJECT_KEY`),
- * and any custom `env` overrides.
- */
+/** Environment for a dedicated server: `process.env`, `relay` (`PURR_RELAY`), `projectKey` (`PURR_PROJECT_KEY`) and `env`. */
 export declare function serverEnv(options: RunServerOptions): NodeJS.ProcessEnv;
-/**
- * Spawns a built dedicated server with `stdio: "pipe"`, clean `PURR_HIDDEN` inheritance,
- * and `PURR_RELAY` / `PURR_PROJECT_KEY` forwarded via environment variables.
- */
+/** Starts a built dedicated server with `stdio: "pipe"`. */
 export declare function spawnDedicatedServer(options: RunServerOptions): ChildProcess;
 //# sourceMappingURL=server.d.ts.map

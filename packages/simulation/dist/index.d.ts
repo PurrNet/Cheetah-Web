@@ -1,5 +1,6 @@
 export { Session, Simulation } from "./simulation.js";
-export type { ComponentOf, HotReloadDetail, LoadOptions, Status, TimeTravelOptions, TravelInfo } from "./simulation.js";
+export type { ComponentOf, Disconnected, DisconnectReason, HotReloadDetail, LoadOptions, Status, TimeTravelOptions, TravelInfo } from "./simulation.js";
+export { AuthenticationResult, MatchAuthenticator } from "./authentication.js";
 export { PurrError } from "./errors.js";
 export type { PurrErrorCode } from "./errors.js";
 export type { Command, Component, Entity, Game, GameFile, Rotation, Singleton, Vector2, Vector3, Vector4 } from "./types.js";

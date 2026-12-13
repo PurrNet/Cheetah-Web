@@ -8,7 +8,7 @@
 import { Group, Object3D, SkinnedMesh } from "three";
 import { Simulation as Core, } from "@purrnet/simulation";
 import { described, entityInfo, PurrError, simulatedInfo, } from "@purrnet/simulation/binding";
-/** The game, with Three.js showing it: what @purrnet/simulation's Simulation does, and models. */
+/** Runs the game and shows its entities with Three.js models. */
 export class Simulation extends Core {
     /** Where the game's models go. */
     scene;
@@ -70,11 +70,9 @@ export class Simulation extends Core {
     static checkOwnOptions(options) {
         const scene = options.scene;
         if (!(scene instanceof Object3D)) {
-            throw new PurrError("PWB0011", "Simulation.load from @purrnet/three takes `scene`, the Three.js object the " +
-                `game's models go in (\`Simulation.load(game, { scene })\`), and was given ${described(scene)}` +
-                (scene && typeof scene === "object" && "isObject3D" in scene
-                    ? ": an Object3D of another copy of three; make the page and @purrnet/three use one (a bundler's dedupe)"
-                    : ""));
+            throw new PurrError("PWB0011", "Simulation.load from @purrnet/three needs a scene, " +
+                `\`Simulation.load(game, { scene })\`, not ${described(scene)}` + (scene && typeof scene === "object" && "isObject3D" in scene
+                ? " from another copy of three. Make the page and @purrnet/three share one (your bundler's dedupe)." : ""));
         }
     }
     /** @internal */
@@ -87,17 +85,15 @@ export class Simulation extends Core {
         const component = def ? def.component : info ? info.component : given;
         const type = this.typeNumber(component, "models");
         if (component.kind !== "component") {
-            throw new PurrError("PWB0011", `models takes a component, and ${component.name} is a ${component.kind}: ` +
-                (component.kind === "singleton" ? "a singleton has no entities to show"
-                    : "a command is sent (sim.send), not shown"));
+            throw new PurrError("PWB0011", `models needs a component, and ${component.name} is a ${component.kind}. ` +
+                (component.kind === "singleton" ? "A singleton has no entities to show." : "Send a command with sim.send."));
         }
         if (typeof create !== "function") {
-            throw new PurrError("PWB0011", `models(${component.name}, ...) takes a function that makes one entity's model, ` +
-                `like \`() => model.clone()\`, and was given ${described(create)}`);
+            throw new PurrError("PWB0011", `models(${component.name}, ...) needs a function that makes a model, ` +
+                `like \`() => model.clone()\`, not ${described(create)}`);
         }
         if (this.factories.some(f => f.type === type)) {
-            throw new PurrError("PWB0011", `models was given ${component.name} twice: give each component one function, ` +
-                "which can choose a model by the entity it's given");
+            throw new PurrError("PWB0011", `models was called twice for ${component.name}. Use one function and pick the model by its entity.`);
         }
         this.factories.push({
             type, name: component.name, create: create,
@@ -114,7 +110,7 @@ export class Simulation extends Core {
         if (this.animatedLocalType >= 0)
             this.wantType(this.animatedLocalType);
     }
-    /** The model showing `entity`, or undefined while it has none. */
+    /** The model showing `entity`, or undefined. */
     modelOf(entity) {
         const shown = this.shown.get(this.entity(entity, "modelOf"));
         return shown?.model ? shown.object : undefined;
@@ -155,8 +151,7 @@ export class Simulation extends Core {
                     const of = factory.simulated ? this.objectOf(factory.simulated, entity) : null;
                     const object = factory.create(defObj ?? of ?? entity);
                     if (!(object instanceof Object3D)) {
-                        throw new PurrError("PWB0011", `the function models(${factory.name}, ...) was given made ` +
-                            `${described(object)}, where it makes a Three.js Object3D (a Mesh, a Group, a model's clone)`);
+                        throw new PurrError("PWB0011", `models(${factory.name}, ...) must return a Three.js Object3D, like a Mesh, a Group or model.clone(), not ${described(object)}`);
                     }
                     // The object's own class's views (its own and those above it): a Harvester's under models(Unit),
                     // or every Simulated component's views under models(Crate)

@@ -1,25 +1,30 @@
 import type { Plugin } from "vite";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, type BuildServerOptions, type BuiltServer, type RunServerOptions, } from "./server.js";
 export interface PurrOptions {
-    /** Where purr web writes the module the page imports, from the project's root: "src/game" when left out. */
+    /** Folder for the generated module the page imports, relative to the project root. Default: "src/game". */
     readonly out?: string;
     /**
-     * How the game's code is built: "debug" (the dev server's, which says the most when something's wrong), "release"
-     * (optimized, its names kept) or "distribution" (`vite build`'s: optimized, as small as it gets).
+     * Build mode: "debug" (the dev server's default), "release" (optimized, keeps names) or "distribution" (`vite build`'s
+     * default, optimized and smallest).
      */
     readonly mode?: "debug" | "release" | "distribution";
-    /** The purr that builds it, where it isn't the one this package fetches (a checkout's, a build server's). */
+    /** Path to purr, to use one other than the version this package downloads. */
     readonly purr?: string;
-    /** The game's name: the project's package.json's name when left out. */
+    /** The game's name. Default: the name in package.json. */
     readonly title?: string;
-    /** The match's ticks a second: 60 when left out. */
+    /** Match ticks per second. Default: 60. */
     readonly tickRate?: number;
-    /** The players a match takes: 16 when left out. */
+    /** Most players in a match. Default: 16. */
     readonly maxPlayers?: number;
-    /** Lag-compensation collider history window in seconds (`0` disables history). */
+    /** Seconds of collider history for lag compensation. `0` turns it off. */
     readonly maxRewind?: number;
-    /** Hand the match over to another peer when the host leaves (requires a room/signaling transport; incompatible with state hiding). */
+    /** Move the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state. */
     readonly hostMigration?: boolean;
+    /**
+     * The module that checks who joins, like "./src/auth.ts". It exports a class that extends `MatchAuthenticator`.
+     * Without it, anyone can join. Dedicated servers built with purr-server use the same one.
+     */
+    readonly authenticator?: string;
 }
 export default function purr(options?: PurrOptions): Plugin;
 //# sourceMappingURL=index.d.ts.map

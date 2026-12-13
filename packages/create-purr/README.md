@@ -24,7 +24,7 @@ npm install
 npm run dev
 ```
 
-- `npm run dev` — compiles the simulation to WebAssembly and starts the Vite dev server.
-- `npm run build` — builds the simulation + production bundle (`vite build`) and type-checks with `tsc`.
+- `npm run dev`: compiles the simulation to WebAssembly and starts the Vite dev server.
+- `npm run build`: builds the simulation + production bundle (`vite build`) and type-checks with `tsc`.
 
 See `node_modules/@purrnet/simulation/README.md` for the full TypeScript simulation guide.

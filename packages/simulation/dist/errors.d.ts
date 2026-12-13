@@ -1,20 +1,20 @@
-export type PurrErrorCode = "PWB0001" | "PWB0002" | "PWB0003" | "PWB0004" | "PWB0005" | "PWB0006" | "PWB0007" | "PWB0008" | "PWB0009" | "PWB0010" | "PWB0011" | "PWB0012" | "PWB0013" | "PWB0014" | "PWB0015" | "PWB0016";
-/** A place in the game's source, as the build's line table names it: the file's path on the machine that built it. */
+export type PurrErrorCode = "PWB0001" | "PWB0002" | "PWB0003" | "PWB0004" | "PWB0005" | "PWB0006" | "PWB0007" | "PWB0008" | "PWB0009" | "PWB0010" | "PWB0011" | "PWB0012" | "PWB0013" | "PWB0014" | "PWB0015" | "PWB0016" | "PWB0017";
+/** A line in the game's source. */
 export interface SourceAt {
     readonly file: string;
     readonly line: number;
-    /** 0 where the table says no column. */
+    /** 0 when unknown. */
     readonly column: number;
 }
-/** What PWB0005 knows of why the program stopped, besides its message. */
+/** Details of why the game stopped (PWB0005). */
 export interface PurrFailure {
-    /** The game's line it failed at; absent where the build has no line table (--distribution) or the failure wasn't in the game's code. */
+    /** The line that failed. Missing in a --distribution build, or when the failure wasn't in the game's code. */
     readonly at?: SourceAt;
-    /** The game's calls it failed in, innermost first (`at` is the first): a function, and what called it. */
+    /** The game's calls at the failure, innermost first. The first is `at`. */
     readonly trace?: readonly SourceAt[];
-    /** What stopped it, as the runtime said it ("assertion failed at ...") or the browser did ("memory access out of bounds"). */
+    /** Why it stopped, like "assertion failed at ..." or "memory access out of bounds". */
     readonly reason?: string;
-    /** The last lines the program printed before it failed, oldest first. */
+    /** The last lines the game printed before it failed, oldest first. */
     readonly output?: readonly string[];
 }
 export declare class PurrError extends Error implements PurrFailure {
