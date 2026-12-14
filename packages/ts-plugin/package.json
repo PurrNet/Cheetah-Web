@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/ts-plugin",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "TypeScript language-service plugin for PurrNet Framework simulated TypeScript: live PTSxxxx diagnostics in editors.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -17,7 +17,7 @@
     "src"
   ],
   "dependencies": {
-    "@purrnet/vite": "0.14.1"
+    "@purrnet/vite": "0.15.0"
   },
   "peerDependencies": {
     "typescript": ">=5.0.0"
