@@ -1,4 +1,4 @@
-// TypeScript language-service plugin for PurrNet Framework simulated TypeScript (notes/three/ts-plugin.md).
+// TypeScript language-service plugin for PurrNet Cheetah simulated TypeScript (notes/three/ts-plugin.md).
 // Wraps getSemanticDiagnostics to surface the lowering's PTSxxxx diagnostics live in editors.
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";

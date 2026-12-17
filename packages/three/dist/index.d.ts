@@ -1,6 +1,6 @@
 import { Object3D } from "three";
-import { Simulation as Core, type Component, type DefinedEntity, type Entity, type EntityDefinition, type EntityInstance, type Game, type LoadOptions, type Simulated } from "@purrnet/simulation";
-import { type PurrPage, type Schema } from "@purrnet/simulation/binding";
+import { Simulation as Core, type Component, type DefinedEntity, type Entity, type EntityDefinition, type EntityInstance, type Game, type LoadOptions, type Simulated } from "@purrnet/cheetah";
+import { type PurrPage, type Schema } from "@purrnet/cheetah/binding";
 /** Options for `Simulation.load`, with the scene for the game's models. */
 export interface ThreeLoadOptions extends LoadOptions {
     /** Where the game's models go: the scene or any object in it. */
@@ -60,6 +60,6 @@ export declare class Simulation extends Core {
     /** Applies deterministic `Animator.Animated` bone poses (`view Shown`) onto matching Three.js bones/nodes. */
     private applyBones;
 }
-export { PurrError, Session } from "@purrnet/simulation";
-export type { Component, Entity, Game, LoadOptions, Status } from "@purrnet/simulation";
+export { PurrError, Session } from "@purrnet/cheetah";
+export type { Component, Entity, Game, LoadOptions, Status } from "@purrnet/cheetah";
 //# sourceMappingURL=index.d.ts.map

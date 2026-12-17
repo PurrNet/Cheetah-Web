@@ -14,7 +14,7 @@ code in the game writes the scale, the match tracks scaled time, scaled delta, f
 game that never writes the scale pays nothing for it.
 
 ```ts
-import { command, Match, simulate, Simulated, type i32, type Sender } from "@purrnet/simulation";
+import { command, Match, simulate, Simulated, type i32, type Sender } from "@purrnet/cheetah";
 
 export class MatchClock extends Simulated {
     step = 0;

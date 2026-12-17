@@ -7,7 +7,7 @@ password), write one class with two halves. The **joining machine** makes a proo
 it and returns the player's account, or why they can't join.
 
 ```ts
-import { AuthenticationResult, MatchAuthenticator } from "@purrnet/simulation";
+import { AuthenticationResult, MatchAuthenticator } from "@purrnet/cheetah";
 
 export class LoginAuth extends MatchAuthenticator<string> {
     // On the page that joins: a browser has no Steam, so your site's own login
@@ -74,7 +74,7 @@ The program is Node (about 90 MB) and your module as one file. `npx purr-server 
 When a machine leaves a match, is removed from one or can't join one, you can show why:
 
 ```ts
-import { Session } from "@purrnet/simulation";
+import { Session } from "@purrnet/cheetah";
 
 Session.onDisconnected(({ reason, message }) => {
     if (reason === "denied") document.querySelector("#why")!.textContent = message;    // "Sign in again."

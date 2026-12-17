@@ -1,4 +1,4 @@
-// @purrnet/three: a PurrNet Framework game shown with Three.js (notes/three/README.md). Each entity of a component
+// @purrnet/three: a PurrNet Cheetah game shown with Three.js (notes/three/README.md). Each entity of a component
 // the page gives a model for gets one, made once when it's first seen, placed where the match has it every frame (its
 // Transform, blended between ticks), under its parent's object where it has a parent, and taken away when it's gone.
 //
@@ -6,8 +6,8 @@
 //   sim.models(Runner, () => runnerModel.clone());
 //   renderer.setAnimationLoop(() => { sim.frame(); renderer.render(scene, camera); });
 import { Group, Object3D, SkinnedMesh } from "three";
-import { Simulation as Core, } from "@purrnet/simulation";
-import { described, entityInfo, PurrError, simulatedInfo, } from "@purrnet/simulation/binding";
+import { Simulation as Core, } from "@purrnet/cheetah";
+import { described, entityInfo, PurrError, simulatedInfo, } from "@purrnet/cheetah/binding";
 /** Runs the game and shows its entities with Three.js models. */
 export class Simulation extends Core {
     /** Where the game's models go. */
@@ -312,5 +312,5 @@ export class Simulation extends Core {
         }
     }
 }
-export { PurrError, Session } from "@purrnet/simulation";
+export { PurrError, Session } from "@purrnet/cheetah";
 //# sourceMappingURL=index.js.map

@@ -1,4 +1,4 @@
-import { Input, Vec2, type Devices } from "@purrnet/simulation";
+import { Input, Vec2, type Devices } from "@purrnet/cheetah";
 
 /** A player's input each tick, from WASD or the arrow keys. Read on their machine and sent to the match. */
 export class Controls extends Input {

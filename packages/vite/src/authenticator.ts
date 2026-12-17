@@ -17,7 +17,7 @@ export function authenticatorFile(named: unknown, root: string, where: string): 
     const file = resolve(root, named);
     if (!existsSync(file)) {
         throw new Error(`purr: ${where} names ${named}, and there's no ${file.replace(/\\/g, "/")}. Create it and export a class ` +
-            "that extends MatchAuthenticator (from @purrnet/simulation), or remove the option to let anyone join");
+            "that extends MatchAuthenticator (from @purrnet/cheetah), or remove the option to let anyone join");
     }
     return file;
 }
@@ -26,7 +26,7 @@ export function authenticatorFile(named: unknown, root: string, where: string): 
 export function namedInPage(file: string, root: string): string {
     const path = file.replace(/\\/g, "/");
     return `import * as __purrAuthenticator from ${JSON.stringify(path)};
-import { nameAuthenticator as __purrNameAuthenticator } from "@purrnet/simulation/binding";
+import { nameAuthenticator as __purrNameAuthenticator } from "@purrnet/cheetah/binding";
 __purrNameAuthenticator(game, __purrAuthenticator, ${JSON.stringify(relative(root, file).split(sep).join("/"))});
 `;
 }
@@ -76,7 +76,7 @@ export async function publishAuthenticator(executable: string, file: string | un
     const shown = relative(root, file).split(sep).join("/");
     writeFileSync(join(dirname(entry), ".gitignore"), "*\n");
     writeFileSync(entry, `import * as named from ${JSON.stringify(file.replace(/\\/g, "/"))};
-import { authenticatorOf, validated } from "@purrnet/simulation/binding";
+import { authenticatorOf, validated } from "@purrnet/cheetah/binding";
 import { runAuthenticator } from ${JSON.stringify(fileURLToPath(new URL("./authenticator-program.js", import.meta.url)).replace(/\\/g, "/"))};
 runAuthenticator(() => authenticatorOf(named, ${JSON.stringify(shown)}), validated);
 `);

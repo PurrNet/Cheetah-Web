@@ -1,5 +1,5 @@
 // Reads the simulated classes of a program (notes/three/typescript.md, What you write): each class that extends
-// @purrnet/simulation's Simulated or Input, its fields and methods, with what's refused at its place.
+// @purrnet/cheetah's Simulated or Input, its fields and methods, with what's refused at its place.
 
 import type { Shared } from "../shared.js";
 import ts from "@typescript/typescript6";
@@ -35,10 +35,10 @@ const reservedTypes = new Set([
     "null",
 ]);
 
-/** Where @purrnet/simulation's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
+/** Where @purrnet/cheetah's own declarations are: what a name of the game's code is checked against. */
+const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
 
-/** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
+/** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined {
     if (!symbol) return undefined;
     if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -57,14 +57,14 @@ const HEARD = ["Spawned", "Destroyed", "PlayerJoined", "PlayerLeft", "Shown", "H
 /** What this machine alone hears: it starts or stops showing an entity. */
 const SHOWN = ["Shown", "Hidden"];
 
-/** A decorator of @purrnet/simulation's on a member: its name, and what it's handed. */
+/** A decorator of @purrnet/cheetah's on a member: its name, and what it's handed. */
 interface Mark {
     readonly name: string;
     readonly node: ts.Decorator;
     readonly args: readonly ts.Expression[];
 }
 
-/** What a class extends, among @purrnet/simulation's: what it is to the match. */
+/** What a class extends, among @purrnet/cheetah's: what it is to the match. */
 const BASES = { Simulated: "simulated", Input: "input", MatchEvent: "event" } as const;
 
 export class Classes {

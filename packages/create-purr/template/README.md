@@ -1,6 +1,6 @@
 # PurrNet Web Game (Three.js + TypeScript)
 
-Deterministic, predicted, rollback-capable multiplayer web game built with `@purrnet/simulation`, `@purrnet/three`, and `@purrnet/vite`.
+Deterministic, predicted, rollback-capable multiplayer web game built with `@purrnet/cheetah`, `@purrnet/three`, and `@purrnet/vite`.
 
 ## Commands
 
@@ -16,4 +16,4 @@ Deterministic, predicted, rollback-capable multiplayer web game built with `@pur
 - `src/purr.generated.d.ts`: generated when you include shared `.purr` files or a root `purr.packages`.
   Keep Vite running to refresh the declarations after saves.
 
-See `node_modules/@purrnet/simulation/README.md` and `node_modules/@purrnet/simulation/docs/` for the simulation guide (events, `View(() => ...)`, `Session.open()` / `Session.join()`, physics, and TypeScript rules).
+See `node_modules/@purrnet/cheetah/README.md` and `node_modules/@purrnet/cheetah/docs/` for the simulation guide (events, `View(() => ...)`, `Session.open()` / `Session.join()`, physics, and TypeScript rules).

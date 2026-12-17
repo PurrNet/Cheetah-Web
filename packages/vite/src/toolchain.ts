@@ -102,7 +102,7 @@ function ownPurr(root: string): Job | null {
     const url = source.includes("{name}")
         ? source.replaceAll("{version}", version).replaceAll("{name}", name)
         : `${source.replace(/\/+$/, "")}/v${version}/${name}`;
-    const folder = join(resolve(process.env[FOLDER_VARIABLE] || join(localData(), "PurrNet", "Simulation", "purr")),
+    const folder = join(resolve(process.env[FOLDER_VARIABLE] || join(localData(), "PurrNet", "Cheetah", "purr")),
         `${version}-${sha256.slice(0, 12)}`);
     // What is half fetched is a project's own: two projects fetching one version write two files, and the first to
     // finish makes the folder

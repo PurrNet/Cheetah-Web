@@ -2147,7 +2147,7 @@ export class Code {
             const owner = shared.name(this.checker, this.checker.getSymbolAtLocation(object));
             if (shared.enums.has(owner)) return { code: owner + "." + name, type: shared.types.get(owner)! };
         }
-        // @purrnet/simulation's names: Match.*, Vec3.zero, and Math's constants
+        // @purrnet/cheetah's names: Match.*, Vec3.zero, and Math's constants
         const ownObject = ts.isIdentifier(object) ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined;
         if (ownObject === "Match") {
             if (this.isInput) throw this.refuse("PTS0002", node, "An input's sample can only read devices");

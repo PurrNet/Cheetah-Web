@@ -1,4 +1,4 @@
-// @purrnet/three: a PurrNet Framework game shown with Three.js (notes/three/README.md). Each entity of a component
+// @purrnet/three: a PurrNet Cheetah game shown with Three.js (notes/three/README.md). Each entity of a component
 // the page gives a model for gets one, made once when it's first seen, placed where the match has it every frame (its
 // Transform, blended between ticks), under its parent's object where it has a parent, and taken away when it's gone.
 //
@@ -17,7 +17,7 @@ import {
     type Game,
     type LoadOptions,
     type Simulated,
-} from "@purrnet/simulation";
+} from "@purrnet/cheetah";
 import {
     described,
     entityInfo,
@@ -28,7 +28,7 @@ import {
     type PacketEntity,
     type PurrPage,
     type Schema,
-} from "@purrnet/simulation/binding";
+} from "@purrnet/cheetah/binding";
 
 /** Options for `Simulation.load`, with the scene for the game's models. */
 export interface ThreeLoadOptions extends LoadOptions {
@@ -371,5 +371,5 @@ export class Simulation extends Core {
     }
 }
 
-export { PurrError, Session } from "@purrnet/simulation";
-export type { Component, Entity, Game, LoadOptions, Status } from "@purrnet/simulation";
+export { PurrError, Session } from "@purrnet/cheetah";
+export type { Component, Entity, Game, LoadOptions, Status } from "@purrnet/cheetah";

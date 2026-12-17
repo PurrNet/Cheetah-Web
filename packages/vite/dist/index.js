@@ -1,4 +1,4 @@
-// @purrnet/vite: a PurrNet Framework game in a Vite project, written in TypeScript (notes/three/typescript.md). The
+// @purrnet/vite: a PurrNet Cheetah game in a Vite project, written in TypeScript (notes/three/typescript.md). The
 // project's simulated classes (those that extend Simulated or Input) are lowered to Purr and built by purr web into a
 // folder the page imports (`import { game } from "./game/game.js"`): as the dev server starts, again each time the
 // TypeScript changes, and before `vite build` bundles the page. In the page's bundle each simulated class keeps what's
@@ -21,7 +21,7 @@ import { findPurr } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
 const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind", "hostMigration", "authenticator"];
-// The dev server's page hears its game's program fail (@purrnet/simulation's `purr:failure` event, PWB0005) and says
+// The dev server's page hears its game's program fail (@purrnet/cheetah's `purr:failure` event, PWB0005) and says
 // so to the server, which puts it in the terminal and the overlay, as a build's error is; and receives `purr:reload`
 // custom HMR events to live-migrate the running simulation via in-memory checkpoints without a full browser refresh.
 const FAILURES = "/@purrnet/vite/failures.js";
@@ -41,7 +41,7 @@ if (import.meta.hot) {
             const sep = data.module.includes("?") ? "&" : "?";
             const next = await import(/* @vite-ignore */ \`\${data.module}\${sep}t=\${data.revision}\`);
             if (next?.game) {
-                const { Simulation } = await import("@purrnet/simulation");
+                const { Simulation } = await import("@purrnet/cheetah");
                 if (await Simulation.hotReload(next.game)) return;
             }
         } catch (error) {
@@ -357,7 +357,7 @@ export default function purr(options = {}) {
             module = `./${module}`;
         const lines = [
             "",
-            `import { bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindSimulated as __purrBind } from "@purrnet/simulation/binding";`,
+            `import { bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindSimulated as __purrBind } from "@purrnet/cheetah/binding";`,
             `import * as __purrGame from ${JSON.stringify(module)};`,
         ];
         for (const c of classes) {
@@ -406,7 +406,7 @@ export default function purr(options = {}) {
                 // The import is injected after Vite's initial scan. Discovering it later reloads the page mid-fetch.
                 // The package with it: of a linked one (a workspace's) Vite bundles only what is named here, and the page would
                 // have the classes bound in one copy and read in another.
-                optimizeDeps: { include: ["@purrnet/simulation", "@purrnet/simulation/binding"] },
+                optimizeDeps: { include: ["@purrnet/cheetah", "@purrnet/cheetah/binding"] },
             };
         },
         configResolved(resolved) {

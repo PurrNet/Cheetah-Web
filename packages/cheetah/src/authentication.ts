@@ -87,7 +87,7 @@ export function authenticatorOf(module: Record<string, unknown>, file: string): 
             ? `${file}, which purr({ authenticator }) names, exports ${found.size} authenticators ` +
               `(${[...found].map(c => c.name).join(", ")}). Export only one`
             : `${file}, which purr({ authenticator }) names, has no authenticator. Export a class that extends ` +
-              "MatchAuthenticator (from @purrnet/simulation), with getClientPayload() and validateClientPayload(payload)");
+              "MatchAuthenticator (from @purrnet/cheetah), with getClientPayload() and validateClientPayload(payload)");
     }
     return new ([...found][0]!)();
 }

@@ -158,7 +158,7 @@ async function follow(url, have) {
 // One GET, answered: its headers, the body still to read
 function ask(at, have, url) {
     return new Promise((done, fail) => {
-        const headers = { "User-Agent": "PurrNet-Simulation", "Accept-Encoding": "identity" };
+        const headers = { "User-Agent": "PurrNet-Cheetah", "Accept-Encoding": "identity" };
         if (have > 0)
             headers.Range = `bytes=${have}-`;
         const request = (at.startsWith("https://") ? getHttps : getHttp)(at, { headers }, done);

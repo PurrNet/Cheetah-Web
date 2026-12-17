@@ -1,4 +1,4 @@
-# `@purrnet/simulation`
+# `@purrnet/cheetah`
 
 Deterministic, server-authoritative, predicted, and rolled-back multiplayer simulation for web games, written in TypeScript and compiled to WebAssembly by `@purrnet/vite`.
 
@@ -22,7 +22,7 @@ Simulated code runs identically on every machine and inside rollback. Visuals, a
 import {
   Events, Input, Match, MatchEvent, Simulated, Vec2, Vec3, View, noPlayer,
   command, local, on, simulate, view, withOwnership, type Devices, type PlayerID, type i32,
-} from "@purrnet/simulation";
+} from "@purrnet/cheetah";
 import type { Object3D } from "three";
 
 export class Controls extends Input {
@@ -117,7 +117,7 @@ when detached. Send a command to change the hierarchy from the page.
 ## Multiplayer sessions
 
 ```ts
-import { Session } from "@purrnet/simulation";
+import { Session } from "@purrnet/cheetah";
 
 Session.open();          // host a match and get a room code on sim.status.room
 Session.join(roomCode);  // join an existing room
@@ -145,7 +145,7 @@ Treat a returning connection as a new claim on the saved inventory. Have the hos
 ## Async coroutines, ordering, behavior trees & collections
 
 - **Async coroutines**: mark `@on(...)` handlers or helper methods `async` and `await Match.wait(seconds)` or `await Match.nextTick()` (deterministic, rolled back, and paused when `Match.timeScale === 0`).
-- **Standalone systems & execution ordering**: write `static @simulate` methods on any `Simulated` class and decorate with `@before(Stages.Physics)`, `@after(Stages.Physics)`, `@before(OtherClass)`, or `@after(OtherClass)` (imported from `@purrnet/simulation`).
+- **Standalone systems & execution ordering**: write `static @simulate` methods on any `Simulated` class and decorate with `@before(Stages.Physics)`, `@after(Stages.Physics)`, `@before(OtherClass)`, or `@after(OtherClass)` (imported from `@purrnet/cheetah`).
 - **Behavior trees (`BehaviorTree`)**: declare `static readonly brain = BehaviorTree.selector<Guard>(g => g.stunned(), g => g.chase(), g => g.patrol())` and call `Guard.brain.run(this)` in `@simulate` (works on both `Guard.spawn(...)` and `defineEntity({ guard: Guard, ... })`). Note that `selector` and `sequence` resume a `BehaviorStatus.Running` leaf directly on the next tick without re-checking higher-priority branches. Return `BehaviorStatus.Success` from per-tick priority leaves (or call `Guard.brain.reset(this)` on interrupts). Populate perception fields in `@simulate` before `brain.run(this)` if leaves need `findAll()` results.
 - **`Map<K, V>` and `Set<K>`**: keys may be `i32`, numeric enums, `string`, `PlayerID`, or entity references. Use `map.get(key) ?? fallback` for lookups, `map.set(k, v)`, `map.has(k)`, `map.delete(k)`, `map.clear()`, `map.size`, and `set.add(k)`, `set.has(k)`, `set.delete(k)`, `set.clear()`, `set.size`. On the page, they deserialize into standard JavaScript `Map` and `Set` instances.
 
@@ -201,7 +201,7 @@ Treat a returning connection as a new claim on the saved inventory. Have the hos
 Attach deterministic Box2D (`Physics2D`) or Box3D (`Physics3D`) bodies and colliders using `defineEntity(...)`. Pass any component of the entity (such as `body: Physics2D.Body`) as a parameter to `@simulate`, `@on`, or `@command` methods on its `Simulated` class:
 
 ```ts
-import { Physics2D, Simulated, Vec2, defineEntity, simulate, type f32 } from "@purrnet/simulation";
+import { Physics2D, Simulated, Vec2, defineEntity, simulate, type f32 } from "@purrnet/cheetah";
 
 export class Player extends Simulated {
   bodyPos = Vec2.zero;

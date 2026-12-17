@@ -1,6 +1,6 @@
 # `@purrnet/three`
 
-Connects a [`@purrnet/simulation`](../simulation/README.md) match to a Three.js `Scene`: loads the compiled WebAssembly game, spawns and removes `THREE.Object3D` models as simulated entities come and go, interpolates transforms every frame, and invokes `@view` methods.
+Connects a [`@purrnet/cheetah`](../cheetah/README.md) match to a Three.js `Scene`: loads the compiled WebAssembly game, spawns and removes `THREE.Object3D` models as simulated entities come and go, interpolates transforms every frame, and invokes `@view` methods.
 
 ## Usage
 
@@ -35,6 +35,6 @@ renderer.setAnimationLoop(() => {
 - `Simulation.load(game, { scene, canvas })`: boots the simulation and attaches keyboard/mouse/gamepad listeners to `window`/`canvas`.
 - `sim.models(Class, factory)`: registers a Three.js `Object3D` factory for a `Simulated` class. Root `position` and `quaternion` are updated from the simulation each frame; animate child meshes inside `@view` methods rather than overwriting the root transform.
 - `sim.frame()`: advances simulation ticks, dispatches `View(() => ...)` and `@on(...) @local` handlers, updates models, and runs `@view` methods.
-- `sim.entities(Class)`: read-only snapshot of active entities of `Class` (or a `defineEntity(...)` handle) for HUDs and camera tracking. To type a `defineEntity` entry in TypeScript helper functions, import `EntityInstance<typeof MyEntity.components>` from `@purrnet/simulation`.
+- `sim.entities(Class)`: read-only snapshot of active entities of `Class` (or a `defineEntity(...)` handle) for HUDs and camera tracking. To type a `defineEntity` entry in TypeScript helper functions, import `EntityInstance<typeof MyEntity.components>` from `@purrnet/cheetah`.
 - `sim.modelOf(entity)`: returns the `THREE.Object3D` bound to `entity` (if registered via `sim.models`).
 - `sim.status`: current match/session status (`room`, `state`, `player`, etc.).

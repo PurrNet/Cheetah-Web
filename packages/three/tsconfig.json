@@ -5,5 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../simulation" }]
+  "references": [{ "path": "../cheetah" }]
 }

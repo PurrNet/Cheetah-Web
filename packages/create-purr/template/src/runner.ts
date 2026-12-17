@@ -1,6 +1,6 @@
 // The game. Every machine in the match runs this code the same way, tick by tick. Classes that extend Simulated are
 // entities. Their fields and decorated methods belong to the match. main.ts draws them with Three.js.
-import { command, Events, local, Match, on, simulate, Simulated, Vec3, view, withOwnership, type i32 } from "@purrnet/simulation";
+import { command, Events, local, Match, on, simulate, Simulated, Vec3, view, withOwnership, type i32 } from "@purrnet/cheetah";
 import type { Object3D } from "three";
 import { Controls } from "./controls.js";
 

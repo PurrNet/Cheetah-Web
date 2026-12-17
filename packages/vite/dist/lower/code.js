@@ -2158,7 +2158,7 @@ export class Code {
             if (shared.enums.has(owner))
                 return { code: owner + "." + name, type: shared.types.get(owner) };
         }
-        // @purrnet/simulation's names: Match.*, Vec3.zero, and Math's constants
+        // @purrnet/cheetah's names: Match.*, Vec3.zero, and Math's constants
         const ownObject = ts.isIdentifier(object) ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined;
         if (ownObject === "Match") {
             if (this.isInput)

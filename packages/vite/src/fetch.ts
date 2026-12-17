@@ -169,7 +169,7 @@ async function follow(url: string, have: number): Promise<IncomingMessage> {
 // One GET, answered: its headers, the body still to read
 function ask(at: string, have: number, url: string): Promise<IncomingMessage> {
     return new Promise((done, fail) => {
-        const headers: Record<string, string> = { "User-Agent": "PurrNet-Simulation", "Accept-Encoding": "identity" };
+        const headers: Record<string, string> = { "User-Agent": "PurrNet-Cheetah", "Accept-Encoding": "identity" };
         if (have > 0) headers.Range = `bytes=${have}-`;
         const request = (at.startsWith("https://") ? getHttps : getHttp)(at, { headers }, done);
         // 30 seconds of nothing, in the connect, the answer or the body

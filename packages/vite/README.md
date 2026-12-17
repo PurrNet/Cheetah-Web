@@ -1,6 +1,6 @@
 # `@purrnet/vite`
 
-Vite plugin for PurrNet Framework web games. Lowers simulated TypeScript (`Simulated`, `Input`, `MatchEvent`, `@simulate`, `@on`, `@command`, `View(() => ...)`) to Purr, compiles the deterministic WebAssembly module via `purr web`, emits `src/game/game.js` + `src/game/game.d.ts`, and strips simulated bodies from the browser bundle while preserving `@view`, `@local`, and `View(() => ...)` code.
+Vite plugin for PurrNet Cheetah web games. Lowers simulated TypeScript (`Simulated`, `Input`, `MatchEvent`, `@simulate`, `@on`, `@command`, `View(() => ...)`) to Purr, compiles the deterministic WebAssembly module via `purr web`, emits `src/game/game.js` + `src/game/game.d.ts`, and strips simulated bodies from the browser bundle while preserving `@view`, `@local`, and `View(() => ...)` code.
 
 ## Setup (`vite.config.ts`)
 

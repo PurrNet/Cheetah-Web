@@ -3,7 +3,7 @@ import ts from "@typescript/typescript6";
 import { type SimAnimatorController } from "./animator.js";
 import { type PType, type Problem, type SimClass, type SimEntity } from "./model.js";
 import { type PhysicsDim } from "./physics.js";
-/** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
+/** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined;
 export declare const EVENTS: readonly ["Started", "EarlySpawned", "Spawned", "Destroyed", "PlayerJoined", "PlayerLeft"];
 export declare class Classes {

@@ -7,7 +7,7 @@ Your simulated code is the match: it runs the same on every machine, rolled back
 class that extends `Simulated` holds both: the match's fields and code, and beside them what this machine shows of it.
 
 ```ts
-import { local, MatchEvent, on, Simulated, verified, view, View, type i32 } from "@purrnet/simulation";
+import { local, MatchEvent, on, Simulated, verified, view, View, type i32 } from "@purrnet/cheetah";
 import type { Object3D } from "three";
 import { deathScreen, gameOverPanel, hitSound, playHit } from "./ui.js";
 
@@ -55,7 +55,7 @@ For a model you place yourself, mark the **match fields** that hold its position
 simulation tracks the tip of a crane. Here's how to place a visual child called Hook at that tip every frame.
 
 ```ts
-import { position, Quat, rotation, Simulated, Vec3, view } from "@purrnet/simulation";
+import { position, Quat, rotation, Simulated, Vec3, view } from "@purrnet/cheetah";
 import type { Object3D } from "three";
 
 export class Crane extends Simulated {
@@ -90,7 +90,7 @@ For a teleport, call `this.snap()` (or `entity.snap()`) in the match to clear th
 To run code when a simulated field changes, bind a field-change handler instead of polling the previous value. It runs in the match, or on this machine when it hears the change.
 
 ```ts
-import { local, onChanged, Simulated, verified, type f32, type i32 } from "@purrnet/simulation";
+import { local, onChanged, Simulated, verified, type f32, type i32 } from "@purrnet/cheetah";
 import { hitSound } from "./ui.js";
 
 export class Forge extends Simulated {

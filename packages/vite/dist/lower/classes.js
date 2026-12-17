@@ -1,5 +1,5 @@
 // Reads the simulated classes of a program (notes/three/typescript.md, What you write): each class that extends
-// @purrnet/simulation's Simulated or Input, its fields and methods, with what's refused at its place.
+// @purrnet/cheetah's Simulated or Input, its fields and methods, with what's refused at its place.
 import ts from "@typescript/typescript6";
 import { parseAnimatorController, } from "./animator.js";
 import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, docOf, problemAt, purrType, purrWord, sameType, spoken, } from "./model.js";
@@ -21,9 +21,9 @@ const reservedTypes = new Set([
     "parallel", "indexed", "continue", "this", "fail", "try", "await", "is",
     "null",
 ]);
-/** Where @purrnet/simulation's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]simulation[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
-/** The name @purrnet/simulation exports `symbol` as, or undefined for a symbol of anything else. */
+/** Where @purrnet/cheetah's own declarations are: what a name of the game's code is checked against. */
+const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
+/** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker, symbol) {
     if (!symbol)
         return undefined;
@@ -43,7 +43,7 @@ export const EVENTS = ["Started", "EarlySpawned", "Spawned", "Destroyed", "Playe
 const HEARD = ["Spawned", "Destroyed", "PlayerJoined", "PlayerLeft", "Shown", "Hidden"];
 /** What this machine alone hears: it starts or stops showing an entity. */
 const SHOWN = ["Shown", "Hidden"];
-/** What a class extends, among @purrnet/simulation's: what it is to the match. */
+/** What a class extends, among @purrnet/cheetah's: what it is to the match. */
 const BASES = { Simulated: "simulated", Input: "input", MatchEvent: "event" };
 export class Classes {
     checker;
