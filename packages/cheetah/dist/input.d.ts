@@ -3,6 +3,7 @@ export declare class PageDevices {
     private readonly target;
     private readonly canvas;
     private readonly keys;
+    private readonly keysTapped;
     private mouseX;
     private mouseY;
     private wheelX;
@@ -10,6 +11,7 @@ export declare class PageDevices {
     private movedX;
     private movedY;
     private mouseButtons;
+    private mouseTapped;
     private text;
     private touches;
     private readonly touchscreen;

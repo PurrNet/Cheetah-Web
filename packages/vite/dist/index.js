@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import MagicString from "magic-string";
 import { authenticatorFile, namedInPage } from "./authenticator.js";
+import { BuildCache, outputFiles, toolKey } from "./cache.js";
 import { Edits } from "./edits.js";
 import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
@@ -81,6 +82,10 @@ export default function purr(options = {}) {
     let lowered = null;
     let bindings = new Map();
     let texts = new Map();
+    /** A class under one the last lowering found (`extends Pickup`), in a file that names none of the framework's. */
+    let extendsKnown = null;
+    /** A file not lowered yet that may hold a simulated class or a defined entity: lowered again first. */
+    const maySimulate = (code) => /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(code) || !!extendsKnown?.test(code);
     /** The Purr purr web last built without an error: the same Purr isn't built again. */
     let builtPurr = null;
     let assetSources = new Set();
@@ -88,6 +93,12 @@ export default function purr(options = {}) {
     let reloadRevision = 0;
     /** The dev server's, in a debug build: the others are for players, and have no share of it. */
     let edits = null;
+    /** The last build, on disk: a process that starts on a project that didn't change since takes it (cache.ts). */
+    let cache;
+    /** What purr web last built, by toolKey and the Purr, and the files it left in `out`, as the cache keeps it. */
+    let builtOnDisk = null;
+    /** `vite build`'s game, built as its config was resolved, for its buildStart. */
+    let prebuilt = null;
     async function build() {
         if (building) {
             again = true; // A change while it builds: built once more when it's done
@@ -139,9 +150,19 @@ export default function purr(options = {}) {
             fail(messages.some(m => m.kind === "error") ? messages : [{ kind: "error", text }]);
             return { ok: false, rebuilt: false };
         }
-        lowered = frontend.lower(settings(), shared);
+        const mode = options.mode ?? (config.command === "build" ? "distribution" : "debug");
+        // The first build of this process: the last one's lowering, if nothing it read changed (cache.ts)
+        // What purr web writes in `out` (game.d.ts, which the page's files import) is the build's, not what it read
+        const read = (files) => files.filter(file => !inside(resolve(file), out));
+        const cacheKey0 = BuildCache.key([settings(), mode], shared.key, read(frontend.rootNames(shared)));
+        const kept = lowered === null ? cache.load(cacheKey0) : null;
+        lowered = kept ? kept.lowered : frontend.lower(settings(), shared);
+        if (kept)
+            builtOnDisk = kept.built;
         bindings = new Map([...lowered.files].map(([file, list]) => [pathKey(file), list]));
         texts = new Map([...lowered.texts].map(([file, text]) => [pathKey(file), text]));
+        const names = [...lowered.files.values()].flat().filter(b => b.kind === "simulated").map(b => b.name);
+        extendsKnown = names.length ? new RegExp(`\\bextends\\s+(${names.join("|")})\\b`) : null;
         if (lowered.problems.length) {
             fail(lowered.problems.map(p => ({
                 kind: "error",
@@ -165,8 +186,11 @@ export default function purr(options = {}) {
         assetSources = new Set(lowered.assetSources.map(pathKey));
         if (assetSources.size)
             server?.watcher.add([...lowered.assetSources]);
-        if (writeAssets(generated, lowered))
+        // A clip-only edit changes the pack without changing the Purr text used by either reuse check.
+        if (writeAssets(generated, lowered)) {
             builtPurr = null;
+            builtOnDisk = null;
+        }
         if (packagesText) {
             if (!existsSync(packagesFile) || readFileSync(packagesFile, "utf8") !== packagesText) {
                 mkdirSync(generated, { recursive: true });
@@ -185,7 +209,6 @@ export default function purr(options = {}) {
             clearFailure();
             return { ok: true, rebuilt: false };
         }
-        const mode = options.mode ?? (config.command === "build" ? "distribution" : "debug");
         let command;
         try {
             command = await findPurr(options.purr, config.root); // Waits for the package's own while it's fetched
@@ -198,6 +221,15 @@ export default function purr(options = {}) {
         const args = ["web", generated, "-o", out, ...shared.packageArgs];
         if (mode !== "debug")
             args.push(`--${mode}`);
+        // What the last process built: the same Purr by the same purr, and `out` as it left it
+        const diskKey = toolKey(command, args) + "\0" + cacheKey;
+        if (builtOnDisk?.key === diskKey && JSON.stringify(outputFiles(out)) === JSON.stringify(builtOnDisk.files)) {
+            builtPurr = cacheKey;
+            if (!kept)
+                cache.save(cacheKey0, read(frontend.inputs(lowered)), lowered, builtOnDisk);
+            clearFailure();
+            return { ok: true, rebuilt: false };
+        }
         const result = await run(command, args, config.root);
         const messages = said(projectPaths(result.output, config.root, generated), config.root).map(m => inTypeScript(m, purrFile));
         if (result.code !== 0 && !messages.some(m => m.kind === "error")) {
@@ -212,6 +244,9 @@ export default function purr(options = {}) {
         for (const m of messages)
             logger.warn(prefixed(m.text), { timestamp: true });
         builtPurr = cacheKey;
+        // A build that warned is built again, so its warnings are said again
+        builtOnDisk = messages.length ? null : { key: diskKey, files: outputFiles(out) };
+        cache.save(cacheKey0, kept ? kept.inputs : read(frontend.inputs(lowered)), lowered, builtOnDisk);
         ignoreOutput();
         clearFailure();
         edits?.built({ command, source: generated, out, packageArgs: shared.packageArgs });
@@ -272,9 +307,9 @@ export default function purr(options = {}) {
             return message;
         const [first, ...rest] = message.text.split("\n");
         const words = first.replace(/^((?:[A-Za-z]:)?[^:\n]+):(\d+):(\d+): /, "");
-        const purrLine = lowered.purr.split("\n")[message.line - 1]?.trim();
+        // In TypeScript's words alone: purrc words its diagnostics for the web (notes/language/host-words.md), and the
+        // Purr is the compiler's, not the developer's
         const text = `${shown(origin.file, config.root)}:${origin.line}:${origin.column}: ${words}` +
-            (purrLine ? `\n    in the Purr it became (${shown(purrFile, config.root)}:${message.line}): ${purrLine}` : "") +
             (rest.some(l => /^\s*= (note|help)/.test(l)) ? `\n${rest.filter(l => /^\s*= (note|help)/.test(l)).join("\n")}` : "");
         return { kind: message.kind, text, file: origin.file, line: origin.line, column: origin.column };
     }
@@ -382,13 +417,15 @@ export default function purr(options = {}) {
             if (c.kind !== "simulated")
                 continue;
             const commands = c.commands.map(m => `${JSON.stringify(m.name)}: { command: __purrGame[${JSON.stringify(m.purr)}], values: ${JSON.stringify(m.values)} }`);
-            const shown = c.shown.map(v => ({ event: v.event, method: v.method, isStatic: v.isStatic, verified: v.verified }));
+            const shown = [...c.shown.map(v => ({ event: v.event, method: v.method, isStatic: v.isStatic, verified: v.verified })), ...c.called];
             lines.push(`__purrBind(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
                 `component: __purrGame[${JSON.stringify(c.name)}], ` +
                 `statics: ${Object.keys(c.staticFields).length ? `__purrGame[${JSON.stringify(`${c.name}Statics`)}]` : "null"}, ` +
                 `fields: ${JSON.stringify(c.fields)}, staticFields: ${JSON.stringify(c.staticFields)}, ` +
                 `commands: { ${commands.join(", ")} }, views: ${JSON.stringify(c.views)}, staticViews: ${JSON.stringify(c.staticViews)}, ` +
-                `heard: ${JSON.stringify(c.heard)}, shown: ${JSON.stringify(shown)} });`);
+                `heard: ${JSON.stringify(c.heard)}, shown: ${JSON.stringify(shown)}` +
+                `${c.waits.length ? `, waits: ${JSON.stringify(c.waits)}` : ""}` +
+                `${c.workers.length ? `, workers: ${JSON.stringify(c.workers)}` : ""} });`);
         }
         s.append(lines.join("\n") + "\n");
         return { code: s.toString(), map: s.generateMap({ hires: true, source: id.split("?")[0], includeContent: true }) };
@@ -407,9 +444,12 @@ export default function purr(options = {}) {
                 // The package with it: of a linked one (a workspace's) Vite bundles only what is named here, and the page would
                 // have the classes bound in one copy and read in another.
                 optimizeDeps: { include: ["@purrnet/cheetah", "@purrnet/cheetah/binding"] },
+                // Three.js's module alone is ~610 kB minified, so Vite's 500 kB warned on every game's page
+                // (notes/three/vite.md, Rules): a page past Three.js and ~400 kB of its own is still warned of
+                ...(user.build?.chunkSizeWarningLimit === undefined ? { build: { chunkSizeWarningLimit: 1024 } } : {}),
             };
         },
-        configResolved(resolved) {
+        async configResolved(resolved) {
             config = resolved;
             logger = resolved.logger;
             out = resolve(resolved.root, options.out ?? "src/game");
@@ -421,10 +461,18 @@ export default function purr(options = {}) {
                 authenticator = namedInPage(authenticatorFile(options.authenticator, resolved.root, "purr({ authenticator })"), resolved.root);
             }
             frontend = new Frontend(resolved.root);
+            cache = new BuildCache(generated, options.mode ?? (resolved.command === "build" ? "distribution" : "debug"));
+            // `vite build` builds the game before the bundle starts, as `purr web` and then `vite build` would: the
+            // bundler's timings measured the game's compile as its slowest plugin's (PLUGIN_TIMINGS), a warning with
+            // nothing to do. buildStart finds it built.
             mkdirSync(out, { recursive: true });
+            if (resolved.command === "build")
+                prebuilt = await build();
         },
         async buildStart() {
-            const { ok } = await build();
+            // Once: a `vite build --watch` builds again each time
+            const { ok } = prebuilt ?? await build();
+            prebuilt = null;
             started = true;
             // `vite build` stops on it; the dev server serves on, its overlay saying what's wrong
             if (!ok && config.command === "build")
@@ -443,7 +491,7 @@ export default function purr(options = {}) {
             // A file saved since the last lowering (or a new one with a simulated class) is lowered again first, so
             // its classes are where its code has them
             const lowered = texts.get(key);
-            if (lowered === undefined ? /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(code) : lowered !== code)
+            if (lowered === undefined ? maySimulate(code) : lowered !== code)
                 await build();
             const classes = bindings.get(key);
             if (!classes?.length)
@@ -461,7 +509,7 @@ export default function purr(options = {}) {
             const key = pathKey(ctx.file);
             if (!assetSources.has(key) && !/\.(m|c)?tsx?$/.test(ctx.file))
                 return;
-            const isSimulated = assetSources.has(key) || bindings.has(key) || /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(await ctx.read());
+            const isSimulated = assetSources.has(key) || bindings.has(key) || maySimulate(await ctx.read());
             if (!isSimulated)
                 return;
             if (timer) {

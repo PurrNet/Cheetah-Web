@@ -29,6 +29,10 @@ export declare class PacketEntity implements Entity {
     born: number;
     /** Its parent this frame, or null for a root. */
     parent: PacketEntity | null;
+    /** @internal Cached default Simulated object for this entity, valid while `pageGen` matches `Simulation.classGen`. */
+    pageGen: number;
+    /** @internal */
+    pageObj: unknown;
     get localPosition(): Vec3;
     get localRotation(): Quat;
     get localScale(): Vec3;
@@ -49,6 +53,8 @@ export interface Section {
     readonly values: number;
     /** Which of its values each entity row has (-1: none), worked out when first asked. */
     indexOfRow: Int32Array | null;
+    /** @internal Dense per-entry cache (`0..count-1`) of decoded page component records for this frame. */
+    cached: (Record<string, unknown> | undefined)[] | null;
 }
 /** An event the packet holds (EVENTS): heard on this machine since the last packet, in the order it was heard. */
 export interface HeardEvent {
@@ -87,13 +93,23 @@ export declare class FramePacket {
     entities: PacketEntity[];
     /** This frame's sections by their schema type, a component's own and its local fields' apart. */
     readonly sections: Map<number, Section>;
+    /** @internal Fast array mirror of `sections` indexed by schema type number. */
+    sectionByType: (Section | undefined)[];
     readonly localSections: Map<number, Section>;
     /** Where this frame's STRINGS are (a byte offset of `view`): its entry count, then entries, then bytes; -1 for none. */
     strings: number;
+    /** @internal Cached STRINGS section layout for zero-allocation reads (`strings < 0` means none). */
+    stringsCount: number;
+    /** @internal */
+    stringsEntries: number;
+    /** @internal */
+    stringsData: number;
     /** The events this machine heard since the last packet, in order. */
     readonly heard: HeardEvent[];
     /** Every live entity by its identity. */
     private readonly byKey;
+    /** Live match entities by `birthLow` (`words[0]`) for zero-allocation `entityOf` lookups. */
+    private readonly matchByB0;
     /** The last frame's identities in row order (5 words a row), so a row that's the same entity needs no lookup. */
     private ids;
     /** The entities the last parse found gone. */
@@ -119,6 +135,8 @@ export declare class FramePacket {
     private readEntities;
     /** Those no longer in the packet: gone, said in `gone` until the next parse. */
     private retire;
+    private indexMatch;
+    private unindexMatch;
     /** The match's entity of this identity, when it's in this frame's packet; null for none (all zeros) or one gone. */
     entityOf(b0: number, b1: number, l0: number, l1: number): PacketEntity | null;
     /**
@@ -133,6 +151,8 @@ export declare class FramePacket {
         at: number;
         length: number;
     } | null;
+    /** @internal Dense index (`0..section.count-1`) of `entity` in `section`, or `-1` if absent. */
+    entryIndexOf(section: Section, entity: PacketEntity): number;
     /** Where `entity`'s value of `type` is in this frame's packet (a byte offset of `view`), or -1 if it has none. */
     valueOf(type: number, entity: PacketEntity, local?: boolean): number;
     /** The entities that have `type` this frame, in the packet's order. */

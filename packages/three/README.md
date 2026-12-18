@@ -32,9 +32,10 @@ renderer.setAnimationLoop(() => {
 
 ## Key API
 
-- `Simulation.load(game, { scene, canvas })`: boots the simulation and attaches keyboard/mouse/gamepad listeners to `window`/`canvas`.
-- `sim.models(Class, factory)`: registers a Three.js `Object3D` factory for a `Simulated` class. Root `position` and `quaternion` are updated from the simulation each frame; animate child meshes inside `@view` methods rather than overwriting the root transform.
-- `sim.frame()`: advances simulation ticks, dispatches `View(() => ...)` and `@on(...) @local` handlers, updates models, and runs `@view` methods.
-- `sim.entities(Class)`: read-only snapshot of active entities of `Class` (or a `defineEntity(...)` handle) for HUDs and camera tracking. To type a `defineEntity` entry in TypeScript helper functions, import `EntityInstance<typeof MyEntity.components>` from `@purrnet/cheetah`.
+- `Simulation.load(game, { scene, canvas, ...options })`: boots the simulation and listens to the keyboard, mouse and gamepad. `scene` is where models go (the scene or any object in it); `canvas` (`renderer.domElement`) is the element the mouse and touches are measured on. It takes every other option of `@purrnet/cheetah`'s `Simulation.load` too (`relay`, `projectKey`, `desyncCheck`, `timeTravel`, `checkpoint`, `print`, `printErr`): [the table](../cheetah/README.md#simulation-and-loadoptions).
+- `sim.models(Class, factory)`: registers a Three.js `Object3D` factory for a `Simulated` class (or a `defineEntity`). The factory runs once, when the entity first shows. Root `position` and `quaternion` are updated from the simulation each frame; animate child meshes inside `@view` methods rather than overwriting the root transform.
+- `sim.frame()`: advances simulation ticks, dispatches `View(() => ...)` and `@on(...) @local` handlers, updates models, and runs `@view` methods. Call it once per frame from the render loop.
+- `sim.entities(Class)`: read-only snapshot of active entities of `Class` (or a `defineEntity(...)` handle) for HUDs and camera tracking, with their fields, `position`, `rotation`, `owner` and `isOwner`. A class's `static` fields are read on the class itself (`Runner.joined`). To type a `defineEntity` entry in TypeScript helper functions, import `EntityInstance<typeof MyEntity.components>` from `@purrnet/cheetah`.
 - `sim.modelOf(entity)`: returns the `THREE.Object3D` bound to `entity` (if registered via `sim.models`).
-- `sim.status`: current match/session status (`room`, `state`, `player`, etc.).
+- `sim.status`: current match/session status (`state`, `player`, `room`, `server`, `ping`, `reason`, `message`).
+- Everything else of the simulation (time travel, recordings, checkpoints, `close()`) is `@purrnet/cheetah`'s: [its API](../cheetah/README.md#api-reference). Tests: [Testing a game](../cheetah/docs/testing.md).

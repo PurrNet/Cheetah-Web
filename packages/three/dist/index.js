@@ -5,7 +5,7 @@
 //   const sim = await Simulation.load(game, { scene });
 //   sim.models(Runner, () => runnerModel.clone());
 //   renderer.setAnimationLoop(() => { sim.frame(); renderer.render(scene, camera); });
-import { Group, Object3D, SkinnedMesh } from "three";
+import { Camera, Group, Matrix4, Object3D, Scene, SkinnedMesh, Vector3 } from "three";
 import { Simulation as Core, } from "@purrnet/cheetah";
 import { described, entityInfo, PurrError, simulatedInfo, } from "@purrnet/cheetah/binding";
 /** Runs the game and shows its entities with Three.js models. */
@@ -115,7 +115,52 @@ export class Simulation extends Core {
         const shown = this.shown.get(this.entity(entity, "modelOf"));
         return shown?.model ? shown.object : undefined;
     }
+    /** The scene the camera is taken from as it's drawn (Three.js calls a Scene's onBeforeRender with it), and what it had. */
+    drawn = null;
+    toWorld = new Matrix4();
+    eye = new Vector3();
+    look = new Vector3();
+    /**
+     * Runs a frame: reads the page's devices, runs the ticks that are due and updates the models. The camera the scene
+     * was last drawn with (`renderer.render(scene, camera)`) is what `devices.camera` asks in an input's sample, unless
+     * the page named one (`Simulation.load(game, { scene, camera })`, `sim.camera(camera)`).
+     */
+    frame() {
+        this.followDrawing();
+        super.frame();
+    }
+    /** Hears the camera each time the Scene the models are in is drawn: the root of `scene`, once it has one. */
+    followDrawing() {
+        let root = this.scene;
+        while (root.parent)
+            root = root.parent;
+        if (!(root instanceof Scene) || this.drawn?.scene === root)
+            return;
+        this.stopFollowing();
+        const before = root.onBeforeRender;
+        this.drawn = { scene: root, before };
+        root.onBeforeRender = (renderer, scene, camera, ...rest) => {
+            this.drawnWith(camera);
+            before.call(root, renderer, scene, camera, ...rest);
+        };
+    }
+    stopFollowing() {
+        if (this.drawn)
+            this.drawn.scene.onBeforeRender = this.drawn.before;
+        this.drawn = null;
+    }
+    drawnWith(camera) {
+        // A camera the page named (load's `camera`, sim.camera(...)) is asked instead
+        if (this.namedCamera)
+            return;
+        // Three.js updated the camera's world matrix before it called this
+        this.toWorld.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
+        camera.getWorldPosition(this.eye);
+        camera.getWorldDirection(this.look);
+        this.pageCamera(this.toWorld.elements, this.eye, this.look);
+    }
     close() {
+        this.stopFollowing();
         for (const shown of this.shown.values())
             shown.object.removeFromParent();
         this.shown.clear();

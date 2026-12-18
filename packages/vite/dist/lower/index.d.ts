@@ -3,6 +3,7 @@ import { type Problem } from "./model.js";
 import { type Origin } from "./out.js";
 export type { Origin } from "./out.js";
 export type { Problem } from "./model.js";
+export { holdsSimulated, SIMULATED_TEXT } from "./classes.js";
 /** The game's settings (Purr's `settings`): the title always, the rest where the project says them. */
 export interface Settings {
     readonly title: string;
@@ -35,9 +36,23 @@ export interface Binding {
         readonly values: Readonly<Record<string, string>>;
     }[];
     readonly views: readonly string[];
+    /** `waits`: an `async` one, not called again for an entity while its last call there waits. */
     readonly staticViews: readonly {
         readonly method: string;
         readonly components: readonly string[];
+        readonly waits?: true;
+    }[];
+    /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
+    readonly waits: readonly string[];
+    /**
+     * Its `@worker`s: the static method, the worker's name in the game, its values, TypeScript's name to Purr's, in
+     * order, and the priority `@worker({ priority })` gives its calls where that isn't normal.
+     */
+    readonly workers: readonly {
+        readonly method: string;
+        readonly worker: string;
+        readonly values: Readonly<Record<string, string>>;
+        readonly priority?: "urgent" | "background";
     }[];
     /** Its `@on(...) @local` / `@onChanged(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
     readonly heard: readonly {
@@ -69,6 +84,14 @@ export interface Binding {
             readonly end: number;
             readonly text: string;
         }[];
+    }[];
+    /** Its `@viewCall` methods: each one's event, its name, and how many values a call hands it. */
+    readonly called: readonly {
+        readonly event: string;
+        readonly method: string;
+        readonly isStatic: boolean;
+        readonly verified: boolean;
+        readonly args: number;
     }[];
     /** For `kind === "entity"` (`defineEntity`): its named slots and component views. */
     readonly slots?: readonly {
@@ -107,6 +130,10 @@ export declare class Frontend {
     private readonly root;
     /** `root`: the project's folder, where its tsconfig.json is. */
     constructor(root: string);
+    /** tsconfig.json's root files, with the shared library's declarations: what a new lowering would start from. */
+    rootNames(shared: Shared): string[];
+    /** Each file the last lowering read: its program's, tsconfig.json, and the assets it sampled. */
+    inputs(lowered: Lowered): string[];
     lower(settings: Settings, shared?: Shared): Lowered;
 }
 /** Both the page and the native server need every clip referenced by the lowered program. */

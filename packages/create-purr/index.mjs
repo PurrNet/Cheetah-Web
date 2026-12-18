@@ -6,7 +6,10 @@
 //   npm create purr@latest my-game
 //   cd my-game && npm install && npm run dev
 //
-// `--packages <web folder>` links the packages of a checkout's web/ (file:) in place of the released ones: its tests'.
+// `--packages <folder>` links the packages of a checkout (file:) in place of the released ones: the Cheetah-Web
+// checkout's root, or the PurrNet Cheetah repository (its web/ folder, or its root). The project then installs them as
+// copies whatever npm command is run in it (.npmrc's install-links): a link would find their own dependencies in the
+// checkout, which has none installed.
 
 import { cpSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
@@ -33,8 +36,15 @@ const name = basename(folder).toLowerCase().replace(/[^a-z0-9-~._]+/g, "-").repl
 if (existsSync(folder) && readdirSync(folder).length) {
     fail(`${folder} isn't empty. Pick a new folder, like \`npm create purr ${name}-2\`.`);
 }
-if (packages !== null && !existsSync(join(packages, "packages", "three", "package.json"))) {
-    fail(`--packages needs the web/ folder of a PurrNet Cheetah checkout, and ${resolve(packages)} isn't one`);
+if (packages !== null) {
+    // The Cheetah-Web checkout's root and the repository's web/ hold packages/ alike; the repository's root holds web/
+    const given = resolve(packages);
+    packages = [given, join(given, "web")].find(at => existsSync(join(at, "packages", "three", "package.json"))) ?? null;
+    if (packages === null) {
+        fail(`--packages takes a checkout's folder of packages: one with packages/three/package.json in it (the ` +
+            `Cheetah-Web checkout's root, or web/ of the PurrNet Cheetah repository). ${given} has no ` +
+            `packages/three/package.json, nor web/packages/three/package.json.`);
+    }
 }
 
 cpSync(join(here, "template"), folder, { recursive: true });
@@ -72,8 +82,12 @@ writeFileSync(join(folder, "package.json"), JSON.stringify({
     },
 }, null, 2) + "\n");
 
+// The checkout's packages as copies, at every npm install in the project (`npm i -D <package>` too): linked, they'd
+// look for their own dependencies (magic-string, TypeScript's) in the checkout and not find them
+if (packages !== null) writeFileSync(join(folder, ".npmrc"), "install-links=true\n");
+
 const shownFolder = relative(process.cwd(), folder) || ".";
-console.log(`Created a PurrNet Cheetah game in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install${packages === null ? "" : " --install-links"}\n  npm run dev\n\n` +
+console.log(`Created a PurrNet Cheetah game in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install\n  npm run dev\n\n` +
     "The game is in src/runner.ts. The page that shows it is src/main.ts.");
 
 function fail(message) {

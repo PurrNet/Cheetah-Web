@@ -2,8 +2,7 @@
 // Wraps getSemanticDiagnostics to surface the lowering's PTSxxxx diagnostics live in editors.
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { Frontend } from "@purrnet/vite/lower";
-const SIMULATED_MARKER = /\b(Simulated|Input|MatchEvent|defineEntity)\b/;
+import { Frontend, holdsSimulated, SIMULATED_TEXT } from "@purrnet/vite/lower";
 const NODE_MODULES_RE = /[\\/]node_modules[\\/]/;
 const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/i;
 const TSCONFIG_RE = /(?:^|[\\/])tsconfig[^\\/]*\.json$/i;
@@ -114,15 +113,17 @@ function init(modules) {
                 const prior = info.languageService.getSemanticDiagnostics(fileName);
                 if (isSkippableFile(fileName))
                     return prior;
+                // A file that names none of the framework's words, and has no class that extends another, has none
                 const snapshot = info.languageServiceHost.getScriptSnapshot(fileName);
-                if (snapshot && !SIMULATED_MARKER.test(snapshot.getText(0, snapshot.getLength()))) {
+                const text = snapshot?.getText(0, snapshot.getLength());
+                if (text !== undefined && !SIMULATED_TEXT.test(text) && !/\bextends\b/.test(text))
                     return prior;
-                }
                 const program = info.languageService.getProgram();
                 const sourceFile = program?.getSourceFile(fileName);
-                if (!sourceFile || sourceFile.isDeclarationFile)
+                if (!program || !sourceFile || sourceFile.isDeclarationFile)
                     return prior;
-                if (!snapshot && !SIMULATED_MARKER.test(sourceFile.text))
+                // One whose class extends a simulated class of another file (class Coin extends Pickup) has one too
+                if (!holdsSimulated(program.getTypeChecker(), sourceFile))
                     return prior;
                 try {
                     const root = findProjectRoot(info, fileName);

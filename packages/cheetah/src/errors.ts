@@ -14,11 +14,13 @@ export type PurrErrorCode =
     | "PWB0010" // Options that can't go together, or of the wrong kind
     | "PWB0011" // A binding's model or its options are wrong
     | "PWB0012" // Something that isn't one of this simulation's entities, where one was asked for
-    | "PWB0013" // A command's values or its target are wrong
+    | "PWB0013" // A command's or a worker's values, or a command's target, are wrong
     | "PWB0014" // The program refused a command (not in a match, or its values too big)
     | "PWB0015" // The page did what simulated code does (made, changed or destroyed one of the match's entities)
     | "PWB0016" // A simulated class the build bound no game to
-    | "PWB0017"; // The game's authenticator isn't one, or answered what it can't
+    | "PWB0017" // The game's authenticator isn't one, or answered what it can't
+    | "PWB0018" // A worker couldn't be started (no game is running, or the running game hasn't it)
+    | "PWB0019"; // A worker's work ended with no result (its game was built again, or the simulation closed)
 
 /** A line in the game's source. */
 export interface SourceAt {

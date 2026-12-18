@@ -74,3 +74,6 @@ Every engine has the same ten members on `Match`, in its own casing.
   now (faster than `1` would run more than one fixed physics step per tick).
 - **Physics and waits**: while paused (`0`), per-tick methods still run with a `0` scaled delta, commands and events
   still arrive (so a command can resume the match), the physics step is held, and timed waits pause until resumed.
+- **Real seconds while slowed**: to time something in seconds the scale doesn't stretch (slow motion that lasts three
+  seconds), add up the unscaled delta (`unscaledDeltaTime`, `unscaled_delta_time`, `UnscaledDeltaTime`) or compare the
+  unscaled time.

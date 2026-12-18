@@ -41,6 +41,8 @@ export class Shared {
     readonly fields = new Map<string, PType>();
     readonly helpers = new Map<string, Helper>();
     readonly enums = new Set<string>();
+    /** The components among `types`: the match's own, which a worker can't take. */
+    readonly components = new Set<string>();
     readonly text: string;
 
     constructor(readonly file = "", declarations: Declaration[] = [], readonly key = "", readonly packageArgs: string[] = []) {
@@ -70,6 +72,7 @@ export class Shared {
             if (d.kind === "function") continue;
             this.types.set(d.name, { k: "shared", name: d.name });
             if (d.kind === "enum") this.enums.add(d.name);
+            if (d.kind === "component") this.components.add(d.name);
         }
         const type = (d: Declaration, name: string, slot: string, at?: Slot): PType =>
             primitives.get(name) ?? this.types.get(name) ?? refuse(d, slot + " has unsupported type " + name +

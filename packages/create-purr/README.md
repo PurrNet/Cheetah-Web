@@ -1,21 +1,10 @@
 # `create-purr`
 
-Scaffolds a ready-to-run Vite + TypeScript + Three.js multiplayer game project using `@purrnet/cheetah`, `@purrnet/three`, and `@purrnet/vite`.
+Scaffolds a ready-to-run Vite + TypeScript + Three.js multiplayer game project using `@purrnet/cheetah`, `@purrnet/three`, and `@purrnet/vite`. Needs Node 24.22.1 or a newer 24.x.
 
-If npm returns 404 for the scaffold or a PurrNet package, use a framework checkout with Node 24.22.1 or newer 24.x. Set `PURR_COMMAND` to the absolute path of the matching installed `purr` executable with its engine files. Run these commands from the repository root.
+## From the npm registry
 
-```bash
-npm --prefix web ci
-npm --prefix web run build
-node web/packages/create-purr/index.mjs build/my-game --packages web
-cd build/my-game
-npm install --install-links
-npm run build
-```
-
-The install flag copies the local packages so the plugin and the game resolve the same Vite types. Use the same flag with `npm ci` when reinstalling from that lockfile.
-
-When all four packages are available from your registry, use the published starter.
+When the packages are published to your registry:
 
 ```bash
 npm create purr my-game
@@ -24,7 +13,33 @@ npm install
 npm run dev
 ```
 
+## From a checkout
+
+`--packages` takes the folder of a checkout: the `Cheetah-Web` checkout's root (the released packages, built), or the
+framework's repository, its root or its `web/` folder. Run it from wherever you like:
+
+```bash
+node <checkout>/packages/create-purr/index.mjs my-game --packages <checkout>          # Cheetah-Web
+node <repository>/web/packages/create-purr/index.mjs my-game --packages <repository>  # the framework's repository
+cd my-game
+npm install
+npm run dev
+```
+
+The project depends on the checkout's packages by path, and its `.npmrc` (`install-links=true`, written by
+`create-purr`) makes every `npm install` copy them into `node_modules`, also one that adds a package later (`npm
+install -D playwright`): linked in place, they'd look for their own dependencies in the checkout.
+
+- **`Cheetah-Web`**: `@purrnet/vite` fetches the matching `purr` on the first build.
+- **The framework's repository**: its packages need building first, in its `web/` folder (`npm ci`, then `npm run
+  build`), and `PURR_COMMAND` set to the absolute path of an installed `purr` that matches the checkout (or `purr` on
+  `PATH`).
+
+## The project
+
 - `npm run dev`: compiles the simulation to WebAssembly and starts the Vite dev server.
 - `npm run build`: builds the simulation + production bundle (`vite build`) and type-checks with `tsc`.
+- `npm run preview`: serves the build, as a test does.
 
-See `node_modules/@purrnet/cheetah/README.md` for the full TypeScript simulation guide.
+The game is in `src/runner.ts`, the page that draws it in `src/main.ts`. See `node_modules/@purrnet/cheetah/README.md`
+for the TypeScript simulation guide and API, and its `docs/testing.md` for headless tests.

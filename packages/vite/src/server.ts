@@ -320,10 +320,9 @@ function inTypeScript(message: Said, purrFile: string, lowered: Lowered, root: s
     if (!origin) return message;
     const [first, ...rest] = message.text.split("\n");
     const words = first!.replace(/^((?:[A-Za-z]:)?[^:\n]+):(\d+):(\d+): /, "");
-    const purrLine = lowered.purr.split("\n")[message.line - 1]?.trim();
     const notes = rest.filter(l => /^\s*= (note|help)/.test(l));
+    // In TypeScript's words alone: purrc words its diagnostics for the web (notes/language/host-words.md)
     const text = `${shown(origin.file, root)}:${origin.line}:${origin.column}: ${words}` +
-        (purrLine ? `\n    in the Purr it became (${shown(purrFile, root)}:${message.line}): ${purrLine}` : "") +
         (notes.length ? `\n${notes.join("\n")}` : "");
     return { kind: message.kind, text, file: origin.file, line: origin.line, column: origin.column };
 }

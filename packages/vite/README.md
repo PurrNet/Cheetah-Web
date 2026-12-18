@@ -9,9 +9,27 @@ import { defineConfig } from "vite";
 import purr from "@purrnet/vite";
 
 export default defineConfig({
-  plugins: [purr()],
+  plugins: [purr({ tickRate: 60, maxPlayers: 4 })],
 });
 ```
+
+## Options
+
+`purr({ ... })` takes these, all optional. An option it doesn't know, or a value it can't use, stops the build with what to write.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `tickRate` | `60` | Match ticks per second, a whole number of at least 1 |
+| `maxPlayers` | `16` | Most players in a match, the host included. The next one to join is refused with the reason `"full"` |
+| `title` | `package.json`'s `name` | The game's name |
+| `mode` | `"debug"` for `vite dev`, `"distribution"` for `vite build` | `"debug"`, `"release"` (optimized, keeps names) or `"distribution"` (optimized and smallest) |
+| `maxRewind` | `0` (off) | Seconds of collider history for lag compensation (`{ rewind: true }` on bodies and queries) |
+| `hostMigration` | `false` | Moves the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state (`Visibility`, `Chunks`) |
+| `authenticator` | none: anyone may join | The module that checks who joins, like `"./src/auth.ts"`, exporting a class that extends `MatchAuthenticator` ([Who may join a match](../cheetah/docs/who-joins.md)). Dedicated servers use the same one |
+| `out` | `"src/game"` | Folder for the generated module the page imports, relative to the project root |
+| `purr` | this package's own | Path to a `purr` to build with, in place of the one this package fetches |
+
+What the page passes at run time (`relay`, `projectKey`, `desyncCheck`, `canvas`) are `Simulation.load`'s options, in [`@purrnet/cheetah`'s README](../cheetah/README.md#simulation-and-loadoptions).
 
 ## Shared simulation libraries
 
@@ -28,4 +46,33 @@ Keep the generated file out of source control. The shared code runs in the simul
 
 - **`npm run dev`**: builds the simulation on startup, serves with `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers for threaded WebAssembly, rebuilds on save, and reports lowering/compiler diagnostics in Vite's error overlay at the TypeScript file and line.
 - **`npm run build`**: runs `vite build` first (which writes `src/game/game.js` and `src/game/game.d.ts`), then `tsc --noEmit`. On a fresh checkout, run `vite build` (or start `vite dev`) before running `tsc --noEmit` so `src/game/game.d.ts` exists.
-- **Toolchain**: `@purrnet/vite` automatically fetches the matching `purr` binary on first build, or uses `PURR_COMMAND` / `PURR` / `purr` on `PATH` when set.
+- **`npm run preview`** (`vite preview`): serves the built `dist/` with the same headers. A test serves it this way ([Testing a game](../cheetah/docs/testing.md)).
+- **Toolchain**: `@purrnet/vite` fetches the matching `purr` on the first build, once a machine and version. `purr({ purr })` or the `PURR_COMMAND` environment variable names another; a checkout's packages, which name no release, use the `purr` on `PATH`.
+- **Dedicated servers**: the `purr-server` command, and `buildDedicatedServer` / `spawnDedicatedServer` from this package, build and run the game as a headless native server.
+
+## A relay on this machine: `npx purr-relay`
+
+Players find each other's matches through a relay. By default that's PurrLay, over the internet. To play on a LAN, or
+with no internet at all, run Purr's own relay on one machine of the network:
+
+```bash
+npx purr-relay
+# ws://192.168.1.20:5280
+# Load the game with { relay: "ws://192.168.1.20:5280" } on each machine on this network; Ctrl+C stops the relay.
+```
+
+and give every machine's page that address:
+
+```ts
+const sim = await Simulation.load(game, { scene, canvas, relay: "ws://192.168.1.20:5280" });
+Session.open();            // the host; the others Session.join(code) with the host's sim.status.room
+```
+
+- The relay only introduces the players: their packets then go straight between their browsers, so it costs the
+  machine nearly nothing. It needs Node and nothing else, and runs until Ctrl+C.
+- It listens on port 5280. Another port: set `PORT` (`PORT=5281 npx purr-relay`; in PowerShell `$env:PORT=5281; npx
+  purr-relay`). A port in use, or a machine on no network, is said with what to do.
+- Serve the page over `http://` on the LAN (`vite --host`, or `vite preview --host`): a page served over `https://`
+  can't reach a `ws://` relay.
+- Players on different networks need PurrLay, the default.
+- A test with no internet starts it the same way ([Testing a game](../cheetah/docs/testing.md#two-machines)).

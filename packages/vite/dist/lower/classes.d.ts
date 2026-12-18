@@ -1,10 +1,17 @@
 import type { Shared } from "../shared.js";
 import ts from "@typescript/typescript6";
 import { type SimAnimatorController } from "./animator.js";
-import { type PType, type Problem, type SimClass, type SimEntity } from "./model.js";
+import { type PType, type Problem, type SimClass, type SimEntity, type SimStruct } from "./model.js";
 import { type PhysicsDim } from "./physics.js";
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined;
+/** A file's text names what the lowering reads: a base of the framework's or a defined entity. */
+export declare const SIMULATED_TEXT: RegExp;
+/**
+ * A file the lowering reads: one SIMULATED_TEXT finds, or one whose top-level class extends a simulated class of
+ * another file (`class Coin extends Pickup`), which names none of those words.
+ */
+export declare function holdsSimulated(checker: ts.TypeChecker, file: ts.SourceFile): boolean;
 export declare const EVENTS: readonly ["Started", "EarlySpawned", "Spawned", "Destroyed", "PlayerJoined", "PlayerLeft"];
 export declare class Classes {
     private readonly checker;
@@ -12,6 +19,11 @@ export declare class Classes {
     readonly all: SimClass[];
     /** Only enums referenced by the match, including imports from files with no simulated class. */
     readonly enums: Set<ts.EnumDeclaration>;
+    /** The structs the match's code names, by their declarations, in the order they were first named. */
+    readonly structs: Map<ts.TypeAliasDeclaration | ts.InterfaceDeclaration, SimStruct>;
+    /** How many structs are being read (one names another), and those asked whether they hold themselves. */
+    private structsOpen;
+    private readonly structsAsked;
     readonly byNode: Map<ts.ClassDeclaration, SimClass>;
     readonly entities: SimEntity[];
     readonly byEntityNode: Map<ts.VariableDeclaration, SimEntity>;
@@ -46,6 +58,26 @@ export declare class Classes {
     /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */
     usePhysics(dim: PhysicsDim, at: ts.Node): void;
     private enumOf;
+    /** The declaration of a type of the game's own that may be a struct: an alias or an interface, not @purrnet/cheetah's. */
+    private structNode;
+    /**
+     * The struct a type's name declares (notes/three/structs.md): `type Cell = { x: i32; y: i32 }`, or an interface of
+     * that shape. undefined for a name that is no such type; null after saying, at `at`, why a type of the game's
+     * that isn't an object's can't be one.
+     */
+    private structOf;
+    /**
+     * Refuses each struct that holds itself with no list, Map or Set between (`type Link = { next: Link }`), which
+     * would have no end: asked once every struct a type's reading named is whole.
+     */
+    private structLoops;
+    /** The struct TypeScript's type `type` is, where the game's code already named it as one. */
+    structOfType(type: ts.Type): SimStruct | undefined;
+    /**
+     * The struct an object literal is, by the type TypeScript expects where it is written (a parameter's, a field's,
+     * `as Cell`): undefined where that is no struct.
+     */
+    structExpected(type: ts.Type | undefined, at: ts.Node): PType | null | undefined;
     /** Resolve through the member symbol so imports and namespace aliases keep the declaration's name. */
     enumMember(node: ts.Expression): {
         code: string;

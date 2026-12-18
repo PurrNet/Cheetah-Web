@@ -50,6 +50,21 @@ export declare class Simulation extends Core {
     models<V>(component: Component<V>, create: ModelFactory): void;
     /** The model showing `entity`, or undefined. */
     modelOf(entity: Entity): Object3D | undefined;
+    /** The scene the camera is taken from as it's drawn (Three.js calls a Scene's onBeforeRender with it), and what it had. */
+    private drawn;
+    private readonly toWorld;
+    private readonly eye;
+    private readonly look;
+    /**
+     * Runs a frame: reads the page's devices, runs the ticks that are due and updates the models. The camera the scene
+     * was last drawn with (`renderer.render(scene, camera)`) is what `devices.camera` asks in an input's sample, unless
+     * the page named one (`Simulation.load(game, { scene, camera })`, `sim.camera(camera)`).
+     */
+    frame(): void;
+    /** Hears the camera each time the Scene the models are in is drawn: the root of `scene`, once it has one. */
+    private followDrawing;
+    private stopFollowing;
+    private drawnWith;
     close(): void;
     private show;
     private collectModels;

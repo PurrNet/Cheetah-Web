@@ -1,4 +1,4 @@
-import type { FramePacket } from "./packet.js";
+import type { FramePacket, PacketEntity } from "./packet.js";
 /** @internal A field as the schema says it. */
 export interface SchemaField {
     readonly name: string;
@@ -31,27 +31,47 @@ export interface SchemaEnum {
     readonly members: readonly string[];
     readonly values: readonly number[];
 }
+/** @internal Options for `Values` decoding behavior. */
+export interface ValuesOptions {
+    /** Simulated TypeScript uses numeric enums for user-defined enums. */
+    readonly simulated?: boolean;
+    /** Freeze decoded structs and lists so match values read on the page stay read-only. */
+    readonly freeze?: boolean;
+    /** Wrap top-level Map/Set fields in cloning getters so mutating a read Map/Set can't corrupt cached frame records. */
+    readonly cloneMaps?: boolean;
+    /** Converts a decoded match `PacketEntity` into its page object (e.g. a `Simulated` instance). */
+    readonly resolveEntity?: (entity: PacketEntity) => unknown;
+}
 /** @internal The game's values, read and written by the schema. */
 export declare class Values {
     private readonly types;
-    private readonly simulated;
     private readonly enums;
     private readonly flags;
-    constructor(types: readonly SchemaType[], enums: readonly SchemaEnum[], flags: readonly string[], simulated?: boolean);
+    private readonly simulated;
+    private readonly freeze;
+    private readonly cloneMaps;
+    private readonly resolveEntity;
+    private readonly recordReaders;
+    private readonly structReaders;
+    private readonly compilingStructs;
+    constructor(types: readonly SchemaType[], enums: readonly SchemaEnum[], flags: readonly string[], options?: boolean | ValuesOptions);
     /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
     private typescriptEnum;
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet: FramePacket, type: number, at: number): Record<string, unknown>;
-    private readField;
+    private structReader;
+    private compileRecord;
+    private compileField;
     /** A list's element of a number, vector, text or reference type, as a field of its own. */
     private elementField;
     /** A Purr type name (inside a Map or Set) as a synthetic SchemaField with its C byte size. */
     private typeField;
     /**
      * The bytes `values` are sent as for the command `type` (`name` in messages): its value, its declared defaults
-     * where `values` leaves a field out, then its text and lists, as purr_embed_command takes them.
+     * where `values` leaves a field out, then its text and lists, as purr_embed_command takes them. `written` has
+     * the name a message says for a field the game names otherwise than the developer did (a worker's `input`, `input_` there).
      */
-    write(type: number, name: string, values: Record<string, unknown>, texts: Readonly<Record<string, string>>): Uint8Array;
+    write(type: number, name: string, values: Record<string, unknown>, texts: Readonly<Record<string, string>>, written?: Readonly<Record<string, string>>): Uint8Array;
     private writeField;
 }
 //# sourceMappingURL=values.d.ts.map

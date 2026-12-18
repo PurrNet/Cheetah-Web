@@ -3,6 +3,11 @@ import ts from "@typescript/typescript6";
 export type PType = {
     readonly k: "shared";
     readonly name: string;
+}
+/** A struct declared in TypeScript, `type Cell = { x: i32; y: i32 }`: a value the match copies where TypeScript would share it. */
+ | {
+    readonly k: "struct";
+    readonly of: SimStruct;
 } | {
     readonly k: "float";
 } | {
@@ -77,6 +82,16 @@ export type PType = {
     readonly of: SimClass | null;
 } | {
     readonly k: "devices";
+}
+/** `devices.camera` and `devices.screen`: the page's camera, the local singleton PurrPageCamera an input's Sample takes. */
+ | {
+    readonly k: "camera";
+} | {
+    readonly k: "screen";
+}
+/** A ray, as `camera.pointerRay()` gives it: PurrRay. */
+ | {
+    readonly k: "ray";
 } | {
     readonly k: "input";
     readonly of: SimClass;
@@ -140,7 +155,33 @@ export declare function purrKeyType(type: PType): string;
 export declare function purrType(type: PType): string;
 /** The type as TypeScript's author would say it, in a message. */
 export declare function spoken(type: PType): string;
+/** A name with its article: a Cell, an Input. */
+export declare function articled(name: string): string;
 export declare function sameType(a: PType, b: PType): boolean;
+/**
+ * A struct declared in TypeScript (notes/three/structs.md): `type Cell = { x: i32; y: i32 }`, or an interface of that
+ * shape. Its name and its fields' are Purr's too, since the page reads its values by them.
+ */
+export interface SimStruct {
+    readonly name: string;
+    readonly node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
+    /** In the order they're written. Filled as it is read, so a struct may hold a list of itself. */
+    readonly fields: SimStructField[];
+    /** Something of it was refused, where it is declared: what uses it says nothing more. */
+    broken: boolean;
+    readonly doc: string;
+}
+export interface SimStructField {
+    readonly name: string;
+    readonly type: PType;
+    readonly node: ts.PropertySignature;
+    readonly doc: string;
+}
+/**
+ * Whether a value of `type` holds text or a container, itself or in a struct's field: what purr changes whole in a
+ * list's element, and what an input can't hold. `shared`: a shared library's structs' fields (Shared.fields).
+ */
+export declare function holdsText(type: PType, shared: ReadonlyMap<string, PType>): boolean;
 export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
     readonly name: string;
@@ -151,8 +192,24 @@ export interface SimField {
     readonly doc: string;
     readonly isStatic: boolean;
 }
-/** `local`: an `@on(...) @local` method, this machine's as it hears the event. */
-export type MethodKind = "simulate" | "on" | "command" | "view" | "local" | "helper" | "sample";
+/**
+ * `local`: an `@on(...) @local` method, this machine's as it hears the event. `viewCall`: a `@viewCall` method, the
+ * page's, which simulated code calls as a View (notes/three/view-calls.md). `worker`: a `@worker`, long work off the
+ * page's thread that the page awaits, never part of the match (notes/three/workers.md).
+ */
+export type MethodKind = "simulate" | "on" | "command" | "view" | "local" | "viewCall" | "helper" | "sample" | "worker";
+/** What a `@viewCall` method's event carries, as a View's does. */
+export declare const CARRIED: readonly string[];
+/**
+ * A `@viewCall` method's event in Purr, PurrShown_Knight_c0, and its number: its place among its class's own. (A
+ * View's lambda is PurrShown_Knight_0: no name of one is another's.)
+ */
+export declare function viewCallEvent(method: SimMethod): {
+    readonly event: string;
+    readonly line: number;
+};
+/** The `@viewCall` method a call of `method` sends for: the one that has the mark, where `method` overrides it. */
+export declare function viewCallRoot(method: SimMethod): SimMethod;
 export interface SimParam {
     readonly name: string;
     readonly node: ts.ParameterDeclaration;
@@ -181,8 +238,10 @@ export interface SimMethod {
         readonly isStatic: boolean;
         readonly paramCount: 0 | 1 | 2;
     };
-    /** `@on(...) @local @verified`: heard once the server confirmed the event's tick. */
+    /** `@on(...) @local @verified`, `@viewCall({ verified: true })`: heard once the server confirmed the event's tick. */
     readonly verified: boolean;
+    /** `@worker({ priority: "urgent" })`: the priority of its calls that say none; absent, normal. */
+    readonly priority?: "normal" | "urgent" | "background";
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
     readonly withOwnership: boolean;
     /** `async` simulated method or `@on(...)` handler (may `await Match.wait(...)` / `await Match.nextTick()`). */
@@ -197,6 +256,10 @@ export interface SimMethod {
     /** `@after(...)` and `@before(...)`: the systems or handlers it runs after and before, by their names in Purr. */
     readonly after: string[];
     readonly before: string[];
+    /** `@after(Stages.Tick)`: after every other @simulate method, or, before a step, every one but those after it. */
+    afterTick?: boolean;
+    /** ...and what its other `@after(...)` marks name, which it is after either way. */
+    ownAfter?: string[];
     /** `abstract armor(): i32;`: no body, a class under gives it one (notes/three/inheritance.md). */
     readonly isAbstract: boolean;
 }

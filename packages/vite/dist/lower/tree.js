@@ -113,8 +113,8 @@ export class Tree {
             const { names, supers } = this.calls(x);
             for (const name of names) {
                 const resolved = this.method(name, view);
-                if (!resolved)
-                    continue;
+                if (!resolved || resolved.kind === "viewCall")
+                    continue; // (a @viewCall is the page's: its call is a send)
                 out.set(name, resolved);
                 go(resolved);
             }

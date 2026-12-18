@@ -1,6 +1,6 @@
 // A game on the page: purr.js runs its program (built by purr web), whose frames the page runs from its own loop
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
-import { bodyView, boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventObject, hostStarted, hostStopped, refreshSimulatedBindings, simulatedInfo, simulatedObject, } from "./authoring.js";
+import { bodyView, boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventObject, hostStarted, hostStopped, refreshSimulatedBindings, simulatedInfo, simulatedObject, ViewWaits, } from "./authoring.js";
 import { Authentication, keepAuthenticator, namedAuthenticator } from "./authentication.js";
 import { described, PurrError } from "./errors.js";
 import { described as failure, Output, reportFailure } from "./failure.js";
@@ -12,6 +12,11 @@ const REASONS = ["left", "timed-out", "wrong-build", "server-left", "failed", "e
 const disconnectedHearers = new Set();
 /** Where the status has how many matches this machine left or lost (purr_embed_status.disconnects). */
 const DISCONNECTS_AT = 384;
+/** purr_embed_work_state (purr/embed.h). */
+const WORK_RESULT = 2, WORK_REFUSED = 3;
+const NO_TEXTS = Object.freeze({});
+const BUILD_AGAIN = "The page's bundle and the game were built from different code. Build the game again (`purr web`, or let " +
+    "the dev server finish), then reload the page without its cache.";
 const STATES = ["offline", "connecting", "connected"];
 const TRAVEL_STATES = ["off", "none", "live", "paused", "replay"];
 /** The page's one simulation, while it's loading or running: purr.js runs one program a page. */
@@ -24,13 +29,33 @@ export class Simulation {
     objects = new Map();
     /** Each defined entity bundle's live objects, one per entity, made as the page first asks for it. */
     definedObjects = new Map();
-    /** The values the page read of an entity this frame, by component: read once a frame. */
-    read = new WeakMap();
-    readFrame = -1;
+    /** @internal Incremented whenever `applySchema` runs, invalidating inline type caches on getters. */
+    schemaGen = 0;
+    componentTypeCache = new Map();
+    singletonTypeCache = new Map();
+    classGen = 1;
+    pageExports = null;
+    packetBuffer = null;
+    packetAt = 0;
+    packetSize = 0;
+    packetTick = -1;
+    packetAlphaBits = 0;
+    packetCount = -1;
     transformNumber = -1;
     body3dNumber = -1;
     body2dNumber = -1;
     ownerNumber = -1;
+    /** The game's PurrPageCamera, where an input's sample reads `devices.camera` or `devices.screen`; -1 for none. */
+    cameraNumber = -1;
+    /** The camera the page draws with (pageCamera): clip space to the world by columns, where it is, the way it looks. */
+    cameraToWorld = null;
+    cameraPlace = new Float64Array(6);
+    /** Frames run with the camera asked of and none given, to say once that none is. */
+    cameraMissing = 0;
+    /** The camera the page named (load's `camera`, or `sim.camera(...)`): asked each frame, over the one drawn. */
+    namedCamera = null;
+    /** Where PurrPageCamera's fields are: toWorld0..3, position, forward, screen (-1 for one it hasn't). */
+    cameraOffsets = [];
     page;
     options;
     previousHashes = new Set();
@@ -49,11 +74,21 @@ export class Simulation {
     verifiedHearers = new Map();
     hearersOf = -1;
     staticViews = [];
+    /** Each static `@view async` method's waits, by `Class.method`: kept when the hearers are bound again. */
+    viewWaits = new Map();
+    /** The game's workers by name, each one's place in the schema's list, which is its number. */
+    workerOf = new Map();
+    /** The work the page started and still awaits, by its number. Empty, a frame asks the game nothing of work. */
+    works = new Map();
+    /** Where a result's packet is read: its own, apart from the frame's. */
+    workPacket = null;
     /** The bound classes of this game, with their component's type. */
     classes = [];
     values;
     /** Simulated TypeScript sees numeric enums. Raw game.js descriptors expose their string unions. */
     boundValues;
+    /** Page-bound reads: numeric enums, entities resolved to their Simulated objects, structs and lists frozen. */
+    pageValues;
     listeners = [];
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     wanted = new Uint32Array(0);
@@ -83,6 +118,7 @@ export class Simulation {
         this.page = page;
         this.options = options;
         this.devices = new PageDevices(window, options.canvas ?? null);
+        this.namedCamera = options.camera ?? null;
         this.applySchema(schema);
         this.authenticate(); // Before its first frame: the match it starts with asks too
         if (options.desyncCheck)
@@ -211,7 +247,7 @@ export class Simulation {
         new Uint8Array(this.page.memory().buffer, at, bytes.byteLength).set(bytes);
         this.statusFrame = -1;
         this.lastStatus = null;
-        this.read = new WeakMap();
+        this.clearReadCache();
         return exports.purr_page_checkpoint_load(at, bytes.byteLength) !== 0;
     }
     /**
@@ -270,11 +306,16 @@ export class Simulation {
             this.previousHashes.add(this._game.typesHash);
         const room = carry !== null && page !== this.page && page.exports()?.purr_page_carried !== undefined
             && (page.takeRoom?.(this.page) ?? false);
-        if (page !== this.page)
+        if (page !== this.page) {
+            // Its work goes with the program that ran it, and the next program numbers its own from 1
+            this.dropWork(asking => new PurrError("PWB0019", `${asking} has no result: the game was built again while it ran. Start it again.`));
             this.page.dispose?.();
+        }
         keepAuthenticator(this._game, nextGame);
         this._game = nextGame;
         this.page = page;
+        this.pageExports = null;
+        this.packetBuffer = null;
         this.packet.hold(schema.typesHash === this.schema.typesHash);
         this.applySchema(schema);
         this.authenticate();
@@ -300,8 +341,7 @@ export class Simulation {
         this.lastGameHash = null;
         this.statusFrame = -1;
         this.lastStatus = null;
-        this.read = new WeakMap();
-        this.readFrame = -1;
+        this.clearReadCache();
         this.onLayoutReload(this.schema);
         refreshSimulatedBindings(this, this.schema.types);
         if (this.viewWantEnabled)
@@ -461,7 +501,7 @@ export class Simulation {
     }
     /** @internal The options load takes. */
     static optionNames = [
-        "relay", "projectKey", "print", "printErr", "canvas", "desyncCheck", "timeTravel", "checkpoint",
+        "relay", "projectKey", "print", "printErr", "canvas", "camera", "desyncCheck", "timeTravel", "checkpoint",
     ];
     /** @internal A binding's options, checked by its class. */
     static checkOwnOptions(_options) { }
@@ -486,10 +526,102 @@ export class Simulation {
         this.devices.write(this.page.memory().buffer, exports.purr_page_input());
         const [width, height] = this.devices.size();
         exports.purr_page_frame_info(0, width, height);
+        if (this.cameraNumber >= 0)
+            this.writeCamera(exports, width, height);
         this.page.frame();
         if (this.failure)
             throw this.failure;
         this.syncPacket();
+    }
+    /**
+     * @internal The camera the page draws with, which `devices.camera` asks in an input's sample: `toWorld` (16
+     * numbers, by columns, as Three.js's Matrix4.elements) takes clip space to the world (the camera's world matrix
+     * times its projection's inverse), `position` where it is and `forward` the way it looks. `@purrnet/three` gives
+     * the camera each frame was drawn with.
+     */
+    pageCamera(toWorld, position, forward) {
+        this.cameraToWorld ??= new Float64Array(16);
+        for (let i = 0; i < 16; i++)
+            this.cameraToWorld[i] = toWorld[i] ?? 0;
+        const place = this.cameraPlace;
+        place[0] = position.x;
+        place[1] = position.y;
+        place[2] = position.z;
+        place[3] = forward.x;
+        place[4] = forward.y;
+        place[5] = forward.z;
+    }
+    /**
+     * Names the camera the page draws the game with, like the `THREE.PerspectiveCamera` it gives `renderer.render(scene,
+     * camera)`: what `devices.camera` asks in an input's `sample` from the next frame on. Call it again to switch
+     * cameras. With `@purrnet/three` the camera the scene is drawn with is heard by itself; one named here is asked
+     * instead.
+     */
+    camera(camera) {
+        this.check();
+        checkCamera(camera, "sim.camera(camera)");
+        this.namedCamera = camera;
+    }
+    /** The named camera, as its world matrix was last worked out (as Three.js does to draw it). */
+    askNamedCamera(camera) {
+        const a = camera.matrixWorld.elements, b = camera.projectionMatrixInverse.elements;
+        const toWorld = this.cameraToWorld ??= new Float64Array(16);
+        // By columns, as Three.js's Matrix4.multiplyMatrices adds them up
+        for (let c = 0; c < 4; c++) {
+            for (let r = 0; r < 4; r++) {
+                toWorld[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+            }
+        }
+        // Where it is, and the way it looks: down its own -z, as Three.js's Camera.getWorldDirection
+        const place = this.cameraPlace;
+        place[0] = a[12];
+        place[1] = a[13];
+        place[2] = a[14];
+        const length = Math.hypot(a[8], a[9], a[10]) || 1;
+        place[3] = -a[8] / length;
+        place[4] = -a[9] / length;
+        place[5] = -a[10] / length;
+    }
+    /** PurrPageCamera, this frame's: the camera the page last drew with and the screen's size. */
+    writeCamera(exports, width, height) {
+        const size = this.schema.types[this.cameraNumber]?.size ?? 0;
+        if (!size || !exports.purr_page_local_value)
+            return;
+        if (this.namedCamera)
+            this.askNamedCamera(this.namedCamera);
+        if (!this.cameraToWorld && ++this.cameraMissing === 120) {
+            console.warn("The game's input reads devices.camera, but the page hasn't said which camera it draws with, so " +
+                "the camera's answers are zero. Name it: Simulation.load(game, { canvas, camera }), or sim.camera(camera) " +
+                "(again to switch cameras). With @purrnet/three's Simulation, drawing its scene with renderer.render(scene, " +
+                "camera) is enough.");
+        }
+        const at = exports.purr_page_buffer(size);
+        if (!at)
+            return;
+        const memory = this.page.memory().buffer;
+        new Uint8Array(memory, at, size).fill(0);
+        const view = new DataView(memory, at, size);
+        const offsets = this.cameraOffsets;
+        const toWorld = this.cameraToWorld;
+        if (toWorld) {
+            for (let c = 0; c < 4; c++) {
+                if (offsets[c] < 0)
+                    continue;
+                for (let i = 0; i < 4; i++)
+                    view.setFloat32(offsets[c] + i * 4, toWorld[c * 4 + i], true);
+            }
+            for (let part = 0; part < 2; part++) {
+                if (offsets[4 + part] < 0)
+                    continue;
+                for (let i = 0; i < 3; i++)
+                    view.setFloat32(offsets[4 + part] + i * 4, this.cameraPlace[part * 3 + i], true);
+            }
+        }
+        if (offsets[6] >= 0) {
+            view.setFloat32(offsets[6], width, true);
+            view.setFloat32(offsets[6] + 4, height, true);
+        }
+        exports.purr_page_local_value(this.cameraNumber, 0, 0, 0, 0, at, size);
     }
     /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
     backgroundFrame() {
@@ -506,11 +638,14 @@ export class Simulation {
         const memory = this.page.memory();
         if (!exports || !memory || this.closed)
             return;
+        this.pageExports = exports;
         // The program's memory may have grown in the frame: read it as it is now
         const buffer = memory.buffer;
         if (this.packet.held && performance.now() < this.heldUntil) {
             const at = exports.purr_page_view();
             if (!at || (new DataView(buffer, at).getUint32(20, true) & IN_MATCH) === 0) { // In no match yet
+                if (this.works.size)
+                    this.takeWork(exports); // A worker needs no match
                 this.authentication?.frame(); // The host asks who this is before it has it back
                 if (this.sharing)
                     this.hearShare();
@@ -520,6 +655,7 @@ export class Simulation {
         const problem = this.packet.parse(buffer, exports.purr_page_view(), exports.purr_page_view_size());
         if (problem)
             throw this.fail(new PurrError("PWB0007", problem));
+        this.takePacketSnapshot();
         const gameHash = this.packet.header?.gameHash ?? null;
         if (gameHash !== null && this.lastGameHash !== null && gameHash !== this.lastGameHash) {
             this.lastGameHash = gameHash;
@@ -530,6 +666,9 @@ export class Simulation {
                 this.lastGameHash = gameHash;
             this.takeSent();
         }
+        // Before anything of the page's hears the frame: what awaits a result goes on with this frame's match
+        if (this.works.size)
+            this.takeWork(exports);
         this.authentication?.frame();
         this.hear();
         this.hearDisconnects();
@@ -540,7 +679,7 @@ export class Simulation {
         if (this.sharing)
             this.hearShare();
     }
-    /** Each match gone from since the last frame. Only one it left for another is there beside a later one, in a frame. */
+    /** Each match gone from since the last frame (one left for another it started or joined isn't counted). One that ended in a frame where another began is heard as left. */
     hearDisconnects() {
         const at = this.page.exports().purr_page_status() + DISCONNECTS_AT;
         const count = new DataView(this.page.memory().buffer).getUint32(at, true);
@@ -557,24 +696,42 @@ export class Simulation {
                 hearer(gone);
         }
     }
+    takePacketSnapshot() {
+        const cur = this.packet.view;
+        const header = this.packet.header;
+        if (cur && header) {
+            this.packetBuffer = cur.buffer;
+            this.packetAt = cur.byteOffset;
+            this.packetSize = cur.byteLength;
+            this.packetTick = header.tick;
+            this.packetAlphaBits = cur.getUint32(32, true);
+            this.packetCount = this.packet.entities.length;
+        }
+        else {
+            this.packetBuffer = null;
+            this.packetAt = 0;
+            this.packetSize = 0;
+            this.packetTick = -1;
+            this.packetAlphaBits = 0;
+            this.packetCount = -1;
+        }
+    }
     /** Re-parses if a background frame rewrote the packet buffer in WASM memory before the page's next `frame()`. */
     ensureFreshPacket() {
         const cur = this.packet.view;
         if (!cur || this.packet.held)
             return;
-        const exports = this.page.exports();
-        const memory = this.page.memory();
-        if (!exports || !memory)
+        const exports = this.pageExports ?? (this.pageExports = this.page.exports());
+        const buf = this.packetBuffer;
+        if (!exports)
             return;
-        const at = exports.purr_page_view();
-        const size = exports.purr_page_view_size();
-        if (cur.buffer === memory.buffer && cur.byteOffset === at && cur.byteLength === size) {
-            const header = this.packet.header;
-            if (!header || (cur.getUint32(24, true) === header.tick
-                && cur.getFloat32(32, true) === header.alpha
-                && cur.getUint32(36, true) === this.packet.entities.length)) {
-                return;
-            }
+        if (buf !== null && buf.byteLength !== 0
+            && exports.purr_page_view() === this.packetAt
+            && exports.purr_page_view_size() === this.packetSize
+            && cur.getUint32(24, true) === this.packetTick
+            && cur.getUint32(32, true) === this.packetAlphaBits
+            && cur.getUint32(36, true) === this.packetCount) {
+            return;
         }
         this.syncPacket();
     }
@@ -593,7 +750,7 @@ export class Simulation {
             const hearers = (event.verified ? this.verifiedHearers : this.hearers).get(event.type);
             if (!hearers)
                 continue;
-            const values = this.boundValues.read(this.packet, event.type, event.value);
+            const values = this.pageValues.read(this.packet, event.type, event.value);
             for (const hearer of hearers)
                 hearer(event, values);
         }
@@ -643,6 +800,7 @@ export class Simulation {
     }
     bindHearers() {
         this.hearersOf = boundClasses.length;
+        this.classGen++;
         this.hearers = new Map();
         this.verifiedHearers = new Map();
         this.classes = [];
@@ -687,7 +845,7 @@ export class Simulation {
         for (const { type, info, component } of this.classes) {
             const methods = type;
             // Resolve once per layout. Static handlers need no instance of the declaring class.
-            const bindRows = (method, names) => {
+            const bindRows = (method, names, waits = null) => {
                 const slots = names.map(name => {
                     const index = this.typeOf.get(name) ?? -1;
                     if (index >= 0)
@@ -704,6 +862,8 @@ export class Simulation {
                 const rows = [];
                 const args = [];
                 const call = (entity, values) => {
+                    if (waits?.waiting(entity))
+                        return; // Its last call for this entity still waits
                     for (const slot of slots) {
                         if (entity.alive ? this.packet.valueOf(slot.index, entity) < 0
                             : !slot.script || !this.classOf(entity, slot.script.type))
@@ -715,7 +875,18 @@ export class Simulation {
                     for (const slot of slots)
                         args.push(slot.script ? this.objectOf(slot.script.type, entity)
                             : slot.dim ? bodyView(this, entity, slot.name, slot.dim) : this.cached(entity, slot.index));
-                    methods[method].apply(type, args);
+                    if (!waits) {
+                        methods[method].apply(type, args);
+                        return;
+                    }
+                    const wait = waits.enter(entity);
+                    let returned;
+                    try {
+                        returned = methods[method].apply(type, args);
+                    }
+                    finally {
+                        waits.leave(wait, returned);
+                    }
                 };
                 return (values, target) => {
                     if (target)
@@ -726,24 +897,37 @@ export class Simulation {
                 };
             };
             for (const view of info.staticViews ?? []) {
-                const show = bindRows(view.method, view.components);
+                let waits = null;
+                if (view.waits) {
+                    const key = `${info.name}.${view.method}`;
+                    waits = this.viewWaits.get(key) ?? null;
+                    if (!waits)
+                        this.viewWaits.set(key, waits = new ViewWaits());
+                }
+                const show = bindRows(view.method, view.components, waits);
                 const empty = [];
                 this.staticViews.push(() => show(empty));
             }
             for (const heard of info.heard) {
                 const bound = boundEvents.get(heard.event);
+                const eventFields = bound && ours(bound.info.game) ? Object.entries(bound.info.fields) : null;
                 const argsFor = (values) => {
                     if (heard.changedParams !== undefined) {
                         if (heard.changedParams === 0)
                             return [];
                         if (heard.changedParams === 1)
-                            return [this.pageValue(values.value)];
-                        return [this.pageValue(values.old), this.pageValue(values.value)];
+                            return [values.value];
+                        return [values.old, values.value];
                     }
-                    return [bound && ours(bound.info.game)
-                            ? eventObject(bound.type, Object.fromEntries(Object.entries(bound.info.fields)
-                                .map(([field, purr]) => [field, this.pageValue(values[purr])])))
-                            : Object.freeze(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, this.pageValue(v)])))];
+                    if (eventFields) {
+                        const fields = {};
+                        for (let i = 0; i < eventFields.length; i++) {
+                            const [field, purr] = eventFields[i];
+                            fields[field] = values[purr];
+                        }
+                        return [eventObject(bound.type, fields)];
+                    }
+                    return [Object.freeze({ ...values })];
                 };
                 if (heard.components) {
                     const dispatch = bindRows(heard.method, heard.components);
@@ -774,14 +958,28 @@ export class Simulation {
                     });
             }
             for (const shown of info.shown) {
-                const self = this.schema.types[this.typeOf.get(shown.event) ?? -1]?.fields.find(f => f.name === "self");
+                const schemaFields = this.schema.types[this.typeOf.get(shown.event) ?? -1]?.fields ?? [];
+                const self = schemaFields.find(f => f.name === "self");
+                const captureKeys = schemaFields
+                    .filter(f => f.name !== "self" && f.name !== "line" && f.kind !== "grid")
+                    .map(f => f.name);
                 add(shown.event, shown.verified, (event, values) => {
-                    const captured = {};
-                    for (const [k, v] of Object.entries(values))
-                        if (k !== "self" && k !== "line")
-                            captured[k] = this.pageValue(v);
+                    // A @viewCall: the class's own method, handed the call's values in order
+                    const handed = shown.args === undefined ? null : Array.from({ length: shown.args }, (_, i) => values[`a${i}`]);
+                    let frozenCaptured = null;
+                    if (!handed) {
+                        const captured = {};
+                        for (let i = 0; i < captureKeys.length; i++) {
+                            const k = captureKeys[i];
+                            captured[k] = values[k];
+                        }
+                        frozenCaptured = Object.freeze(captured);
+                    }
                     if (shown.isStatic) {
-                        methods[shown.method].call(type, Object.freeze(captured));
+                        if (handed)
+                            methods[shown.method].apply(type, handed);
+                        else
+                            methods[shown.method].call(type, frozenCaptured);
                         return;
                     }
                     // Its entity, even where the tick that showed it destroyed it
@@ -792,15 +990,37 @@ export class Simulation {
                         return;
                     // The declaring class's lambda, on the entity's object (a class under it, where it's one)
                     const object = this.objectOf(type, entity);
-                    type.prototype[shown.method].call(object, Object.freeze(captured));
+                    if (handed) {
+                        // ...the object's own: a class under it plays its override
+                        object[shown.method].apply(object, handed);
+                        return;
+                    }
+                    type.prototype[shown.method].call(object, frozenCaptured);
                 });
             }
         }
     }
-    /** @internal SimulatedHost's: one of the match's entities is the object of its simulated class. */
+    /** The page's object for a match `PacketEntity`, cached directly on the entity while bound classes haven't changed. */
+    entityObject(entity) {
+        if (entity.pageGen === this.classGen && this.hearersOf === boundClasses.length)
+            return entity.pageObj;
+        const type = this.classOf(entity);
+        if (!type)
+            return entity;
+        const object = this.objectOf(type, entity);
+        entity.pageGen = this.classGen;
+        entity.pageObj = object;
+        return object;
+    }
+    /**
+     * @internal SimulatedHost's: one of the match's entities is the object of its simulated class, also in a list, a Map,
+     * a Set and a struct. A list and a struct of the match's are frozen: the page reads them.
+     */
     pageValue(value) {
+        if (value === null || typeof value !== "object")
+            return value;
         if (Array.isArray(value))
-            return Object.freeze(value.map(v => this.pageValue(v)));
+            return Object.isFrozen(value) ? value : Object.freeze(value.map(v => this.pageValue(v)));
         if (value instanceof Map) {
             const out = new Map();
             for (const [k, v] of value)
@@ -813,10 +1033,16 @@ export class Simulation {
                 out.add(this.pageValue(v));
             return out;
         }
-        if (!(value instanceof PacketEntity))
-            return value;
-        const type = this.classOf(value);
-        return type ? this.objectOf(type, value) : value;
+        if (value instanceof PacketEntity)
+            return this.entityObject(value);
+        // A struct: a plain object of its fields, made by the read and kept for the frame, so it's done once
+        if (value.constructor === Object && !Object.isFrozen(value)) {
+            const struct = value;
+            for (const key in struct)
+                struct[key] = this.pageValue(struct[key]);
+            Object.freeze(struct);
+        }
+        return value;
     }
     /** The session as of the last frame. */
     get status() {
@@ -948,6 +1174,7 @@ export class Simulation {
         if (this.closed)
             return;
         this.closed = true;
+        this.dropWork(asking => new PurrError("PWB0019", `${asking} has no result: the simulation was closed while it ran.`));
         this.page.dispose?.();
         this.devices.close();
         this.listeners.length = 0;
@@ -1021,10 +1248,22 @@ export class Simulation {
         }
         return number;
     }
+    /** @internal SimulatedHost's: resolves and caches a bound component's schema type number. */
+    componentType(component) {
+        let type = this.componentTypeCache.get(component);
+        if (type === undefined) {
+            type = this.typeNumber(component, "a simulated class's field", "component");
+            this.componentTypeCache.set(component, type);
+        }
+        return type;
+    }
+    /** @internal SimulatedHost's: an entity's component by schema type number, read once a frame. */
+    cachedByType(entity, type) {
+        return this.cached(entity, type);
+    }
     /** @internal SimulatedHost's: an entity's component, as the last frame showed it, read once a frame. */
     valuesOf(entity, component) {
-        const type = this.typeNumber(component, "a simulated class's field", "component");
-        return this.cached(entity, type);
+        return this.cached(entity, this.componentType(component));
     }
     /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
     valuesByName(entity, componentName) {
@@ -1039,7 +1278,11 @@ export class Simulation {
     }
     /** @internal SimulatedHost's. */
     singleValues(singleton) {
-        const type = this.typeNumber(singleton, "single", "singleton");
+        let type = this.singletonTypeCache.get(singleton);
+        if (type === undefined) {
+            type = this.typeNumber(singleton, "single", "singleton");
+            this.singletonTypeCache.set(singleton, type);
+        }
         return this.boundSingleton(type);
     }
     /** @internal Resolve the link on demand, preserving the page object's identity. */
@@ -1060,7 +1303,7 @@ export class Simulation {
             if (this.packet.valueOf(type, parent) >= 0)
                 return this.definedObjectOf(info, parent);
         }
-        return this.pageValue(parent);
+        return this.entityObject(parent);
     }
     /** @internal Packet transforms are relative to the parent. */
     localPlaceOf(entity) {
@@ -1239,7 +1482,7 @@ export class Simulation {
         const problem = this.packet.reread(buffer, exports.purr_page_view(), exports.purr_page_view_size());
         if (problem)
             throw this.fail(new PurrError("PWB0007", problem));
-        this.read = new WeakMap();
+        this.takePacketSnapshot();
         this.takeSent();
         return true;
     }
@@ -1254,6 +1497,124 @@ export class Simulation {
         this.sent.set(this.wanted);
         this.sentAll = false;
     }
+    /**
+     * @internal SimulatedHost's: starts the game's worker `worker` with `values` (a class's `@worker`; notes/three/workers.md).
+     * Its inputs are written as the schema lays that worker's inputs out, as a command's values are.
+     */
+    startWork(worker, asking, values, written, priority, resolve, reject) {
+        this.check();
+        const exports = this.page.exports();
+        const memory = this.page.memory();
+        const number = this.workerOf.get(worker);
+        if (!exports?.purr_page_work || !exports.purr_page_work_next || !memory || number === undefined) {
+            throw new PurrError("PWB0018", `${asking} can't start: the running game has no worker ${worker}. ${BUILD_AGAIN}`);
+        }
+        const { inputs, result } = this.schema.workers[number];
+        let at = 0, size = 0;
+        if (inputs >= 0) {
+            const bytes = this.boundValues.write(inputs, asking, values, NO_TEXTS, written);
+            size = bytes.length;
+            at = exports.purr_page_buffer(size);
+            if (!at) {
+                throw new PurrError("PWB0013", `${asking} was passed ${size} bytes of values, and a worker takes 64 MiB at most. Pass less.`);
+            }
+            new Uint8Array(memory.buffer, at, size).set(bytes);
+        }
+        const low = exports.purr_page_work(number, priority, at, size) >>> 0;
+        const high = exports.purr_page_work_high() >>> 0;
+        if (!low && !high) {
+            throw new PurrError("PWB0018", `${asking} can't start: the running game didn't take the worker ${worker}. ${BUILD_AGAIN}`);
+        }
+        const work = { resolve, reject, asking, result, low, high };
+        this.works.set(high * 4294967296 + low, work);
+        return work;
+    }
+    /**
+     * @internal SimulatedHost's: a task was cancelled. Its work is ended in the game (one that waits never starts, one
+     * that runs stops soon) and forgotten here, so nothing is settled. Work that is done, or went with its program
+     * (whose next one counts its work from the same number), isn't among `works` any more, and nothing happens.
+     */
+    endWork(started) {
+        const work = this.awaitedWork(started);
+        if (!work)
+            return;
+        this.works.delete(work.high * 4294967296 + work.low);
+        this.page.exports()?.purr_page_work_end?.(work.low, work.high);
+    }
+    /** @internal SimulatedHost's: the priority of work that still waits for a thread. The game leaves one that runs as it is. */
+    workPriority(started, priority) {
+        const work = this.awaitedWork(started);
+        if (work)
+            this.page.exports()?.purr_page_work_priority?.(work.low, work.high, priority);
+    }
+    /** `started` if it is work this simulation still awaits. */
+    awaitedWork(started) {
+        const work = started;
+        return this.works.get(work.high * 4294967296 + work.low) === work ? work : undefined;
+    }
+    /**
+     * Each work that stopped being pending since this was last asked: its Promise settled with what the worker
+     * returned, read where the game has it, and the game told the page is done with it.
+     */
+    takeWork(exports) {
+        const next = exports.purr_page_work_next, state = exports.purr_page_work_result;
+        if (!next || !state)
+            return;
+        for (;;) {
+            const low = next() >>> 0, high = exports.purr_page_work_high() >>> 0;
+            if (!low && !high)
+                return;
+            const number = high * 4294967296 + low;
+            const work = this.works.get(number);
+            if (!work) {
+                exports.purr_page_work_end(low, high);
+                continue;
+            }
+            const became = state(low, high);
+            this.works.delete(number);
+            let value;
+            let error = null;
+            if (became === WORK_RESULT) {
+                try {
+                    value = this.workValue(exports, work);
+                }
+                catch (thrown) {
+                    error = thrown;
+                }
+            }
+            else if (became === WORK_REFUSED) {
+                error = new PurrError("PWB0018", `${work.asking} was refused: its values aren't what the game's worker takes. ${BUILD_AGAIN}`);
+            }
+            else {
+                error = new PurrError("PWB0019", `${work.asking} has no result: the game was built again while it ran. Start it again.`);
+            }
+            exports.purr_page_work_end(low, high); // The result's bytes were the game's until here
+            if (error)
+                work.reject(error);
+            else
+                work.resolve(value);
+        }
+    }
+    /** What a finished work returned: its result's packet has one section, of the worker's result type, whose `value` it is. */
+    workValue(exports, work) {
+        if (work.result < 0)
+            return undefined;
+        const packet = this.workPacket ??= new FramePacket();
+        const problem = packet.parse(this.page.memory().buffer, exports.purr_page_work_result_bytes(), exports.purr_page_work_result_size());
+        const section = problem ? undefined : packet.sections.get(work.result);
+        if (!section)
+            throw new PurrError("PWB0007", `${work.asking}'s result can't be read. ${problem ?? BUILD_AGAIN}`);
+        return this.boundValues.read(packet, work.result, section.values).value;
+    }
+    /** Every work still awaited ends with no result: the program that ran it is going. */
+    dropWork(why) {
+        if (!this.works.size)
+            return;
+        const dropped = [...this.works.values()];
+        this.works.clear();
+        for (const work of dropped)
+            work.reject(why(work.asking));
+    }
     /** @internal SimulatedHost's: whether `game` is this simulation's current or pre-HMR game. */
     matchesGame(game) { return this.isOurGame(game); }
     /** @internal SimulatedHost's: singleton values looked up by Purr type name (used across HMR). */
@@ -1263,10 +1624,24 @@ export class Simulation {
         return type === undefined ? undefined : this.boundSingleton(type);
     }
     boundSingleton(type) {
+        this.check();
         this.ensureFreshPacket();
         this.wantType(type);
-        const section = this.packet.sections.get(type);
-        return section ? this.boundValues.read(this.packet, type, section.values) : undefined;
+        const section = this.packet.sectionByType[type];
+        if (!section)
+            return undefined;
+        let cache = section.cached;
+        if (cache !== null) {
+            const hit = cache[0];
+            if (hit !== undefined)
+                return hit;
+        }
+        else {
+            section.cached = cache = [undefined];
+        }
+        const values = this.pageValues.read(this.packet, type, section.values);
+        cache[0] = values;
+        return values;
     }
     isOurGame(game) {
         if (!game)
@@ -1277,6 +1652,8 @@ export class Simulation {
     /** Installs a schema (at startup, on layout change, or on live hot reload) and remaps wanted types by name. */
     applySchema(next) {
         this.schema = next;
+        this.workerOf.clear();
+        next.workers?.forEach((worker, i) => this.workerOf.set(worker.name, i));
         this.typeOf.clear();
         next.types.forEach((type, i) => {
             if (!this.typeOf.has(type.name))
@@ -1285,10 +1662,23 @@ export class Simulation {
         this.values = new Values(next.types, next.enums ?? [], this._game.flags ?? []);
         this.boundValues = next.enums?.length
             ? new Values(next.types, next.enums, this._game.flags ?? [], true) : this.values;
+        this.pageValues = new Values(next.types, next.enums ?? [], this._game.flags ?? [], {
+            simulated: true,
+            freeze: true,
+            cloneMaps: true,
+            resolveEntity: entity => this.entityObject(entity),
+        });
+        this.schemaGen++;
+        this.componentTypeCache.clear();
+        this.singletonTypeCache.clear();
         this.transformNumber = this.typeOf.get("Transform") ?? -1;
         this.body3dNumber = this.typeOf.get("Box3D.Body") ?? -1;
         this.body2dNumber = this.typeOf.get("Box2D.Body") ?? -1;
         this.ownerNumber = this.typeOf.get("Owner") ?? -1;
+        this.cameraNumber = this.typeOf.get("PurrPageCamera") ?? -1;
+        const camera = next.types[this.cameraNumber];
+        const at = (name) => camera?.fields.find(f => f.name === name)?.offset ?? -1;
+        this.cameraOffsets = camera ? ["toWorld0", "toWorld1", "toWorld2", "toWorld3", "position", "forward", "screen"].map(at) : [];
         const words = (next.types.length + 63) >>> 6;
         this.wanted = new Uint32Array(words * 2);
         this.sent = new Uint32Array(words * 2);
@@ -1320,30 +1710,38 @@ export class Simulation {
         else {
             this.applySchema(this.schema);
         }
-        this.read = new WeakMap();
+        this.clearReadCache();
         this.onLayoutReload(this.schema);
         if (this.viewWantEnabled)
             this.sendWant();
     }
     /** @internal Hook for bindings (`@purrnet/three`) to refresh cached schema offsets on hot reload. */
     onLayoutReload(_schema) { }
+    clearReadCache() {
+        for (const section of this.packet.sections.values())
+            section.cached = null;
+    }
     cached(entity, type) {
         this.check();
         this.ensureFreshPacket();
         this.wantType(type);
-        if (this.readFrame !== this.packet.frame) {
-            this.readFrame = this.packet.frame;
-            // A new frame: what was read before is stale (entries of a WeakMap can't be cleared, so it's a new one)
-            this.read = new WeakMap();
+        const section = this.packet.sectionByType[type];
+        if (!section || !entity.alive || entity.seen !== this.packet.frame)
+            return undefined;
+        const i = this.packet.entryIndexOf(section, entity);
+        if (i < 0)
+            return undefined;
+        let cache = section.cached;
+        if (cache !== null) {
+            const hit = cache[i];
+            if (hit !== undefined)
+                return hit;
         }
-        let byType = this.read.get(entity);
-        if (!byType)
-            this.read.set(entity, byType = new Map());
-        if (byType.has(type))
-            return byType.get(type);
-        const at = entity.alive ? this.packet.valueOf(type, entity) : -1;
-        const values = at < 0 ? undefined : this.boundValues.read(this.packet, type, at);
-        byType.set(type, values);
+        else {
+            section.cached = cache = new Array(section.count);
+        }
+        const values = this.pageValues.read(this.packet, type, section.values + i * section.stride);
+        cache[i] = values;
         return values;
     }
     check() {
@@ -1357,6 +1755,7 @@ export class Simulation {
     fail(error) {
         if (!this.failure)
             this.failure = error;
+        this.dropWork(() => this.failure); // What awaits a worker hears why none comes back
         return this.failure;
     }
 }
@@ -1385,6 +1784,8 @@ function checkOptions(options, known) {
     if (options.canvas !== undefined && (typeof HTMLElement === "undefined" || !(options.canvas instanceof HTMLElement))) {
         throw new PurrError("PWB0010", `Simulation.load's \`canvas\` must be an element, like renderer.domElement, not ${described(options.canvas)}`);
     }
+    if (options.camera !== undefined)
+        checkCamera(options.camera, "Simulation.load's `camera`");
     for (const key of ["relay", "projectKey"]) {
         if (options[key] !== undefined && typeof options[key] !== "string") {
             throw new PurrError("PWB0010", `Simulation.load's \`${key}\` must be a string, not ${described(options[key])}`);
@@ -1392,6 +1793,19 @@ function checkOptions(options, known) {
     }
     if (options.checkpoint !== undefined && !(options.checkpoint instanceof Uint8Array)) {
         throw new PurrError("PWB0010", `Simulation.load's \`checkpoint\` must be a Uint8Array from sim.saveCheckpoint(), not ${described(options.checkpoint)}`);
+    }
+}
+/** A camera the page names: Three.js's, or anything with its two matrices of 16 numbers. */
+function checkCamera(camera, where) {
+    const matrix = (name) => {
+        const m = camera[name];
+        const e = m?.elements;
+        return !!e && typeof e === "object" && e.length === 16 && typeof e[0] === "number";
+    };
+    if (!camera || typeof camera !== "object" || !matrix("matrixWorld") || !matrix("projectionMatrixInverse")) {
+        throw new PurrError("PWB0010", `${where} must be the camera the page draws with, like the THREE.PerspectiveCamera ` +
+            `it gives renderer.render(scene, camera) (anything with Three.js's matrixWorld and projectionMatrixInverse), ` +
+            `not ${described(camera)}`);
     }
 }
 const SESSION_REQUEST = {

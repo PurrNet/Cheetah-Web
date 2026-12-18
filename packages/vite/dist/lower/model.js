@@ -44,6 +44,7 @@ export function purrType(type) {
         case "enum": return purrWord(type.of.name.text);
         case "void": return "void";
         case "shared": return type.name;
+        case "struct": return type.of.name;
         case "geoMesh": return "Geometry.Mesh";
         case "geoBounds": return "Geometry.Bounds";
         case "navMesh": return "Navigation.NavMesh";
@@ -64,6 +65,9 @@ export function purrType(type) {
         case "set": return `Set<${purrKeyType(type.of)}>`;
         case "entity": return type.of ? `Entity<${type.of.name}>` : "Entity";
         case "devices": return "Devices";
+        case "camera":
+        case "screen": return "PurrPageCamera";
+        case "ray": return "PurrRay";
         case "input": return type.of.name;
         case "event": return type.name;
         case "bodyType": return "BodyType";
@@ -86,6 +90,7 @@ export function spoken(type) {
         case "enum": return `a ${type.of.name.text} value`;
         case "void": return "nothing";
         case "shared": return type.name;
+        case "struct": return articled(type.of.name);
         case "geoMesh": return "a Geometry.Mesh";
         case "geoBounds": return "a Geometry.Bounds";
         case "navMesh": return "a Navigation.NavMesh";
@@ -106,6 +111,9 @@ export function spoken(type) {
         case "set": return "a Set";
         case "entity": return type.of ? `a ${type.of.name}` : "an entity";
         case "devices": return "the devices";
+        case "camera": return "the camera";
+        case "screen": return "the screen";
+        case "ray": return "a Ray";
         case "input": return `a ${type.of.name}`;
         case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
         case "bodyType": return "a BodyType";
@@ -114,11 +122,17 @@ export function spoken(type) {
         case "defined": return `a ${type.of.name}`;
     }
 }
+/** A name with its article: a Cell, an Input. */
+export function articled(name) {
+    return `${/^[AEIOUaeiou]/.test(name) ? "an" : "a"} ${name}`;
+}
 export function sameType(a, b) {
     if (a.k !== b.k)
         return false;
     if (a.k === "shared" && b.k === "shared")
         return a.name === b.name;
+    if (a.k === "struct" && b.k === "struct")
+        return a.of === b.of;
     if (a.k === "enum" && b.k === "enum")
         return a.of === b.of;
     if (a.k === "entity" && b.k === "entity")
@@ -140,6 +154,51 @@ export function sameType(a, b) {
     if (a.k === "defined" && b.k === "defined")
         return a.of === b.of;
     return true;
+}
+/**
+ * Whether a value of `type` holds text or a container, itself or in a struct's field: what purr changes whole in a
+ * list's element, and what an input can't hold. `shared`: a shared library's structs' fields (Shared.fields).
+ */
+export function holdsText(type, shared) {
+    switch (type.k) {
+        case "text":
+        case "list":
+        case "map":
+        case "set":
+        case "geoMesh":
+        case "navMesh":
+        case "navPath": return true;
+        case "struct": return type.of.fields.some(f => holdsText(f.type, shared));
+        case "shared": {
+            for (const [field, of] of shared)
+                if (field.startsWith(type.name + ".") && holdsText(of, shared))
+                    return true;
+            return false;
+        }
+        default: return false;
+    }
+}
+/** What a `@viewCall` method's event carries, as a View's does. */
+export const CARRIED = ["float", "int", "bool", "vec2", "vec3", "quat", "player", "enum", "entity", "text", "list", "map", "set",
+    "struct"];
+/**
+ * A `@viewCall` method's event in Purr, PurrShown_Knight_c0, and its number: its place among its class's own. (A
+ * View's lambda is PurrShown_Knight_0: no name of one is another's.)
+ */
+export function viewCallEvent(method) {
+    const root = viewCallRoot(method);
+    const line = root.owner.methods.filter(m => m.kind === "viewCall" && viewCallRoot(m) === m).indexOf(root);
+    return { event: `PurrShown_${root.owner.name}_c${line}`, line };
+}
+/** The `@viewCall` method a call of `method` sends for: the one that has the mark, where `method` overrides it. */
+export function viewCallRoot(method) {
+    let root = method;
+    for (let at = method.owner.base; at; at = at.base) {
+        const above = at.methods.find(m => m.name === method.name && m.kind === "viewCall");
+        if (above)
+            root = above;
+    }
+    return root;
 }
 export function problemAt(code, node, message) {
     const file = node.getSourceFile();

@@ -34,6 +34,8 @@ export class Shared {
     fields = new Map();
     helpers = new Map();
     enums = new Set();
+    /** The components among `types`: the match's own, which a worker can't take. */
+    components = new Set();
     text;
     constructor(file = "", declarations = [], key = "", packageArgs = []) {
         this.file = file;
@@ -74,6 +76,8 @@ export class Shared {
             this.types.set(d.name, { k: "shared", name: d.name });
             if (d.kind === "enum")
                 this.enums.add(d.name);
+            if (d.kind === "component")
+                this.components.add(d.name);
         }
         const type = (d, name, slot, at) => primitives.get(name) ?? this.types.get(name) ?? refuse(d, slot + " has unsupported type " + name +
             ". Use a shared value type or one of int, float, bool, string, float2, float3, int3 or quaternion.", at);

@@ -122,6 +122,62 @@ In the match's code, a line that reaches the page's objects (a Three.js model, a
 }                      // an @on(Damage) @local method or a @view
 ```
 
+## A View with a name
+
+A method marked `@viewCall` is a View you call: where the match's code calls it, the call is a `View(() => ...)` around that
+call. Write it for an effect several places start, or one with more than a line to it.
+
+- Its body is this machine's, as a View's lambda is: it reaches the page's objects (a Three.js model, a sound, the DOM) and changes nothing of the match.
+- Its arguments are worked out in the match, at the call, and handed to it: numbers, bools, text, enums and vectors.
+  A parameter's default is sent where the call leaves it out.
+- Called on another class that extends `Simulated`'s object, it runs on that object, on each machine that shows it.
+- A static one needs no object: call it from any of the match's code.
+- `@viewCall({ verified: true })` waits until the server has confirmed the tick, at every call.
+- Called from this machine's own code (a `@view` method, a method marked `@on(T) @local`, a View's lambda), it is a plain call.
+- It returns nothing.
+
+Another class that extends `Simulated`'s object is an argument it takes, too.
+
+A parameter's default is a literal (`1`, `0.5`, `true`, `"hit"`).
+
+```ts
+import { MatchEvent, on, Simulated, viewCall, type f32, type i32 } from "@purrnet/cheetah";
+
+export class Damage extends MatchEvent {
+    amount: i32 = 1;
+}
+
+export class Knight extends Simulated {
+    hp: i32 = 10;
+    title: string = "Knight";
+    rival: Knight | null = null;
+
+    @viewCall playHit(amount: i32) {                           // plain TypeScript: the page's own
+        console.log(amount > 3 ? "stagger" : "hit");
+    }
+
+    @viewCall cheer(loud: f32) {
+        console.log("cheer", loud);
+    }
+
+    @viewCall({ verified: true }) playDeath() {                // once the server confirmed the tick
+        console.log(this.title, "fell");
+    }
+
+    @viewCall static flash(who: string, hp: i32) {
+        document.title = `${who} at ${hp}`;
+    }
+
+    @on(Damage) hurt(d: Damage) {                              // the match
+        this.hp -= d.amount;
+        this.playHit(d.amount);                                // a View: this knight's object, on each machine
+        if (this.rival !== null) this.rival.cheer(0.5);        // ...the other knight's object
+        Knight.flash(this.title, this.hp);                     // ...no object
+        if (this.hp <= 0) this.playDeath();
+    }
+}
+```
+
 ## Static views
 
 A static view runs once per matching entity each frame. All its component parameters come from the same

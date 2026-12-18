@@ -35,6 +35,10 @@ export declare class Needs {
     component(cls: SimClass, access: Access): void;
     static(cls: SimClass, access: Access): void;
     param(name: string, access: Access): void;
+    /** What of the match the code reached, as a worker's refusal names it: null for code that has only its own values. */
+    reached(): string | null;
+    /** Forgets what was reached, once a worker's refusal said it: the next line is checked alone. */
+    forget(): void;
     key(): string;
 }
 /** What every method's code is lowered with: the program's classes, and what the writer keeps across methods. */
@@ -62,6 +66,8 @@ export interface Context {
 export interface Compile {
     readonly view: SimClass;
     readonly form: "entry" | "function" | "base";
+    /** The `@worker` that reaches this method, where it is checked as what a worker calls (notes/three/workers.md). */
+    readonly worker?: SimMethod;
 }
 /** The components a function of `owner`'s is handed, in its parameters' order: its own first, then those above. */
 export declare function componentsOf(needs: Needs, owner: SimClass): [SimClass, Access][];
@@ -80,6 +86,8 @@ export declare class Code {
     private readonly out;
     private readonly problems;
     readonly needs: Needs;
+    /** Whether an input's sample reads `devices.camera` or `devices.screen`: it takes PurrPageCamera. */
+    usesCamera: boolean;
     /** Its `View(() => ...)`s, as lowered. */
     readonly shown: Shown[];
     private readonly scopes;
@@ -112,12 +120,28 @@ export declare class Code {
     private readonly hasMatchedEntity;
     /** Nesting depth of `for (... of Foo.findAll())` query loops (Purr forbids `await` inside query loops). */
     private inQueryLoop;
+    /** The `@worker` this code is, or is called by: it has only what it is passed, and nothing of the match. */
+    private readonly worker;
     constructor(ctx: Context, method: SimMethod, out: Out, problems: Problem[], as?: Compile);
     /** A parameter's name in Purr (a Purr keyword gets a _). */
     purrName(name: string): string;
     /** The body's statements, each a line or more of `out`. False once something in it was refused. */
     body(indent: number): boolean;
     private statement;
+    /**
+     * In a worker, or what one calls: refuses what `node`'s code just reached of the match, so the innermost place that
+     * reached it is the one named. Every way to the match is a need (Needs), so nothing gets by unseen.
+     */
+    private alone;
+    /** A worker's refusal at `node`: what it can't do and what to write, said of the method the worker calls where it is one. */
+    private workerCant;
+    /** `await` in a worker, or in what one calls: a worker runs to its end. */
+    private workerAwait;
+    /** A worker, or what one calls, starting the worker `other`. */
+    private workerStarts;
+    /** `Workers.start(Terrain.build, { ... }, ...)` in simulated code or in a worker: refused as the worker's plain call is there. */
+    private workersCall;
+    private statementOf;
     /** A switch of an i32, its cases constants, none falling into the next. */
     private switchStatement;
     private branch;
@@ -126,6 +150,13 @@ export declare class Code {
     /** Whether a variable is ever changed after it's declared: assigned, or a list/map/set of it changed in place. */
     private assigned;
     private forLoop;
+    /** snap() is the match's word for its entity this tick: said by the system or handler itself, as core asks. */
+    private snapHere;
+    /** Every write to a variable keeps it whole: ++, --, or =, +=, -=, *= of a whole value (wholeText). */
+    private writesWhole;
+    /** An expression that is a whole number by what it says: a whole literal, Math.floor/trunc/round/ceil, a length, a
+     *  whole local (or `self`, the variable being asked about), and +, -, *, % or ?: of those. */
+    private wholeText;
     private changes;
     private step;
     /** for (const runner of Runner.findAll()): a query of the class's entities, in the match's order. */
@@ -149,6 +180,13 @@ export declare class Code {
     private assignment;
     /** What an assignment changes: a local, a field of this entity or of the statics, or another entity's. */
     private target;
+    /** `cell.x`, `this.cells[i].x`, `mesh.from.seed` as what an assignment changes: a field of the struct `object` is. */
+    private structTarget;
+    /**
+     * What purr refuses in a list's element (`items[i]`), which it changes one plain field at a time: its text and
+     * containers, set or changed where they are.
+     */
+    private elementWhole;
     private ownReceiver;
     private requireTransform;
     private parentArgument;
@@ -166,6 +204,7 @@ export declare class Code {
     private instanceField;
     private condition;
     private expression;
+    private expressionOf;
     /** Whether TypeScript says `node` is an array: a list, where the match has one. */
     private isList;
     /** Whether TypeScript says `node` is a Map (or ReadonlyMap). */
@@ -200,6 +239,17 @@ export declare class Code {
      * match puts a copy, so it's a new container or a copy written as one (`[...items]`, `new Map(m)`, `new Set(s)`).
      */
     private notShared;
+    /** Whether `node` is a Map's `get(key)`: in TypeScript the value the Map holds, not a copy of it. */
+    private mapValue;
+    /** Whether what `node` gives may be a Map's own value: its `get(key)`, or one side of a `?:` or a `??` that is. */
+    private holdsMapValue;
+    /** A value put in a list (push, splice, a literal's item): a struct is new there, or a copy written as one. */
+    private stored;
+    /**
+     * `{ x: 1, y: 2 }` where a struct is expected: Purr's struct literal, every field given. `{ ...cell }` is a copy
+     * of one, as `[...items]` is of a list.
+     */
+    private structLiteral;
     private number;
     private identifier;
     private isConstant;
@@ -210,6 +260,13 @@ export declare class Code {
     private classAt;
     private entityAt;
     private call;
+    /**
+     * `camera.pointerRay()`, `camera.screenToWorld(point, depth)` and `ray.pointAtHeight(y)`: worked out in Sample from
+     * the camera the page wrote this frame (PurrPageCamera) and the player's pointer.
+     */
+    private cameraMethod;
+    /** Whose a name that simulated code can't use is, as a refusal says it. */
+    private declaredWhere;
     /** `target.giveOwnership(player)` -> `target.Add(Owner { player = p })`; `target.removeOwnership()` -> `target.Remove(Owner)`. */
     private ownershipCall;
     /** The event class `node` names, or undefined. */
@@ -227,6 +284,8 @@ export declare class Code {
     private parentSpawn;
     private spawn;
     /** `Crate.spawn({ position: ..., crate: { hp: 50 } })` -> `Spawn(...)` (wrapped in `purrAttachParts_Crate` if compound). */
+    /** A worker, or what one calls, spawning an entity: the match's alone to do. */
+    private workerSpawn;
     private spawnEntity;
     /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
     private renderPhysicsOption;
@@ -276,6 +335,11 @@ export declare class Code {
     private geoMeshMethod;
     private geoBoundsMethod;
     private behaviorTreeCall;
+    /**
+     * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
+     * default where the call leaves one out) to the page's method, on `self`'s object (notes/three/view-calls.md).
+     */
+    private viewCallSend;
     /** A method the match's code may call: one with no mark. */
     private unmarked;
     /**
@@ -296,6 +360,8 @@ export declare class Code {
     /** The type two numbers are worked in: i32 when both are (or an i32 with an integer literal), f32 otherwise. */
     private arith;
     private common;
+    /** A value that may be missing used as a value: what to write instead. */
+    private mayBeMissing;
     /** A value where a number of `type` is: an i32 in an f32's place as it is (Purr widens it). */
     private operand;
     /** A value given to a place of `type` (a variable, a field, a parameter): said where it can't be. */

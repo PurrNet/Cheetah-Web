@@ -105,6 +105,139 @@ export function rotation(_member, _context) { }
  * `@on(Died) @local @verified showDeath(d: Died)`
  */
 export function verified(_method, _context) { }
+export function worker(first, _context) {
+    if (typeof first !== "function")
+        return () => { };
+}
+/** Starts a class's `@worker` where a plain call isn't enough: with this call's own priority, and a task to cancel. */
+export var Workers;
+(function (Workers) {
+    /**
+     * Starts `worker` with `values` and returns its task: `Workers.start(Terrain.buildHeights, { priority: "urgent" },
+     * seed, 32)`. `{}` keeps the worker's own priority. The task is awaited like the plain call, and `task.cancel()`
+     * stops it.
+     */
+    function start(worker, options, ...values) {
+        const begin = typeof worker === "function" ? worker[BEGIN] : undefined;
+        if (!begin) {
+            throw new PurrError("PWB0013", `Workers.start's first value must be a class's @worker method, as in ` +
+                `Workers.start(Terrain.buildHeights, { priority: "urgent" }, seed, 32), not ${described(worker)}. ` +
+                "A @worker is a `static async` method of a class that extends Simulated, in a project built with purr() of @purrnet/vite.");
+        }
+        if (options === null || typeof options !== "object") {
+            throw new PurrError("PWB0013", `Workers.start's second value must be its options, { priority: "urgent" } or {}, ` +
+                `not ${described(options)}. The worker's own values come after it: Workers.start(worker, {}, ...values).`);
+        }
+        const priority = options.priority === undefined ? -1 : priorityNumber(options.priority, "Workers.start's priority");
+        return new Task(begin, values, priority);
+    }
+    Workers.start = start;
+})(Workers || (Workers = {}));
+const PRIORITIES = ["normal", "urgent", "background"];
+/** A priority as the game counts it (0 normal, 1 urgent, 2 background). */
+function priorityNumber(priority, what) {
+    const number = PRIORITIES.indexOf(priority);
+    if (number < 0) {
+        throw new PurrError("PWB0013", `${what} must be "normal", "urgent" or "background", not ${described(priority)}`);
+    }
+    return number;
+}
+/** A bound `@worker`'s static method carries what starts it with a priority and hears its end (bindSimulated). */
+const BEGIN = Symbol("purr.beginWork");
+/** The call of a `@view async` method that runs now, here or in what goes on after one of its awaits of a worker. */
+let running = null;
+/**
+ * Calls `call` as part of the view call `wait` was when `serial` was read, and so does what `call` wakes (an `await`
+ * goes on in a microtask of its own, queued by `call`): a task that code awaits is that view's. JavaScript carries
+ * nothing across an `await`, so the two microtasks around what `call` queued do.
+ */
+function resumed(wait, serial, call, value) {
+    if (wait.serial !== serial || !wait.pending)
+        return call(value);
+    let outside = null;
+    queueMicrotask(() => {
+        outside = running;
+        running = wait;
+    });
+    const before = running;
+    running = wait;
+    try {
+        return call(value);
+    }
+    finally {
+        running = before;
+        queueMicrotask(() => { running = outside; });
+    }
+}
+/** A WorkerTask: the work `Workers.start` started, or a rejection where it couldn't start. */
+class Task {
+    promise;
+    /** The running game and its handle to the work, until the work is done or cancelled. */
+    host = null;
+    work = null;
+    /** The view calls that await this, each with the call's number, until it is done or cancelled. */
+    awaited = [];
+    constructor(begin, given, priority) {
+        this.promise = new Promise((resolve, reject) => {
+            const started = begin(given, priority, value => {
+                this.over();
+                resolve(value);
+            }, error => {
+                this.over();
+                reject(error);
+            });
+            this.host = started.host;
+            this.work = started.work;
+        });
+        if (!this.work)
+            this.over(); // It couldn't start: the Promise says why
+    }
+    over() {
+        this.host = null;
+        this.work = null;
+        this.awaited = null;
+    }
+    /**
+     * Read where the task is awaited (`await task` reads it at that line), so a view call that awaits it is known
+     * here, and is called again if the task is cancelled.
+     */
+    get then() {
+        const promise = this.promise;
+        const wait = running;
+        if (!wait)
+            return (done, failed) => promise.then(done, failed);
+        const serial = wait.serial;
+        const awaited = this.awaited;
+        if (awaited && !awaited.some(one => one.wait === wait && one.serial === serial))
+            awaited.push({ wait, serial });
+        return (done, failed) => promise.then(done ? value => resumed(wait, serial, done, value) : done, failed ? error => resumed(wait, serial, failed, error) : failed);
+    }
+    catch(failed) {
+        return this.then(undefined, failed);
+    }
+    finally(after) {
+        if (!after)
+            return this.then();
+        return this.then(value => Promise.resolve(after()).then(() => value), error => Promise.resolve(after()).then(() => { throw error; }));
+    }
+    cancel() {
+        const { host, work, awaited } = this;
+        if (!host || !work)
+            return;
+        this.over();
+        host.endWork(work);
+        // What awaits this never goes on: a view that does is called again
+        for (const { wait, serial } of awaited ?? []) {
+            if (wait.serial === serial && wait.pending)
+                wait.forget();
+        }
+    }
+    setPriority(priority) {
+        const number = priorityNumber(priority, "A task's priority");
+        if (this.host && this.work)
+            this.host.workPriority(this.work, number);
+    }
+}
 /** Parts of the tick to use with `@before` and `@after`. */
 export var Stages;
 (function (Stages) {
@@ -127,6 +260,10 @@ export function before(..._what) {
 }
 export function View(_first, _second) {
     throw simulatedOnly("View(() => ...)", "Page code can call the function directly.");
+}
+export function viewCall(first, _context) {
+    if (typeof first !== "function")
+        return () => { };
 }
 /**
  * An event in the match. Extend it and add fields for its values. Simulated code sends it with
@@ -396,9 +533,20 @@ export function bindSimulated(type, info) {
     boundClasses.push({ type, info });
     const proto = type.prototype;
     for (const [field, purr] of Object.entries(info.fields)) {
+        let lastHost;
+        let lastGen = -1;
+        let lastType = -1;
         Object.defineProperty(proto, field, {
             configurable: true,
-            get() { return this[HOST].pageValue(this[HOST].valuesOf(this[ENTITY], info.component)?.[purr]); },
+            get() {
+                const host = this[HOST];
+                if (host !== lastHost || host.schemaGen !== lastGen) {
+                    lastHost = host;
+                    lastGen = host.schemaGen;
+                    lastType = host.componentType(info.component);
+                }
+                return host.cachedByType(this[ENTITY], lastType)?.[purr];
+            },
             set(_) { throw pageWrites(this, field); },
         });
     }
@@ -409,7 +557,7 @@ export function bindSimulated(type, info) {
             get() {
                 const host = hosts.find(h => h.matchesGame(info.game));
                 const val = host && info.statics ? host.singleValues(info.statics)?.[purr] : undefined;
-                return val !== undefined ? host.pageValue(val) : fallback;
+                return val !== undefined ? val : fallback;
             },
             set(_) {
                 throw new PurrError("PWB0015", `The page can't set ${info.name}.${field}. Change it in a @command method the page calls.`);
@@ -436,6 +584,142 @@ export function bindSimulated(type, info) {
             },
         });
     }
+    // A @worker: the build left its body out of the bundle (the game has it), and its call starts it there
+    for (const { method, worker, values: named, priority } of info.workers ?? []) {
+        const values = Object.keys(named), sentAs = Object.values(named);
+        const asking = `${info.name}.${method}`;
+        const own = priority ? PRIORITIES.indexOf(priority) : 0;
+        // A value whose name is a word of the game's (`input`) is `input_` there: a message says the name written
+        const written = {};
+        values.forEach((value, i) => { if (sentAs[i] !== value)
+            written[sentAs[i]] = value; });
+        const begin = (given, asked, done, failed) => {
+            const host = hosts.find(h => h.matchesGame(info.game));
+            if (!host) {
+                throw new PurrError("PWB0018", `${asking} is a worker, which runs in the running game, and no game ` +
+                    "is running. Start the match first: await Simulation.load(game).");
+            }
+            const sent = {};
+            for (let i = 0; i < values.length; i++) {
+                if (given[i] === undefined)
+                    throw new PurrError("PWB0013", `${asking} needs ${values[i]}. It takes ${values.join(", ")}.`);
+                sent[sentAs[i]] = given[i];
+            }
+            if (given.length > values.length) {
+                throw new PurrError("PWB0013", `${asking} takes ${values.length ? values.join(", ") : "nothing"}, ` +
+                    `not ${given.length} values`);
+            }
+            return { host, work: host.startWork(worker, asking, sent, written, asked < 0 ? own : asked, done, failed) };
+        };
+        // The plain call: a Promise, at the worker's own priority. What it throws on its way to start is its rejection
+        const call = (...given) => new Promise((resolve, reject) => {
+            const wait = running;
+            if (!wait) {
+                begin(given, -1, resolve, reject);
+                return;
+            }
+            // Called in a view's call: what awaits it goes on as part of that call, so a task awaited after it is the view's
+            const serial = wait.serial;
+            const failed = (error) => { resumed(wait, serial, reject, error); };
+            try {
+                begin(given, -1, value => { resumed(wait, serial, resolve, value); }, failed);
+            }
+            catch (error) {
+                failed(error);
+            }
+        });
+        Object.defineProperty(call, BEGIN, { value: begin });
+        Object.defineProperty(call, "name", { value: method });
+        Object.defineProperty(type, method, { configurable: true, writable: true, value: call });
+    }
+    // A `@view async` method: not called again for an object while its last call there waits (three calls it each frame)
+    for (const name of info.waits ?? []) {
+        const view = Object.getOwnPropertyDescriptor(proto, name)?.value;
+        if (typeof view !== "function")
+            continue;
+        const waits = new ViewWaits();
+        Object.defineProperty(proto, name, {
+            configurable: true,
+            writable: true,
+            value(model) {
+                if (waits.waiting(this))
+                    return;
+                const wait = waits.enter(this);
+                let returned;
+                try {
+                    returned = view.call(this, model);
+                }
+                finally {
+                    waits.leave(wait, returned);
+                }
+            },
+        });
+    }
+}
+/**
+ * @internal Which objects a `@view async` method still waits for: it isn't called again for one until the Promise its
+ * last call there returned is settled. What it rejects with is reported once, as an error nothing caught is.
+ */
+export class ViewWaits {
+    states = new WeakMap();
+    waiting(of) {
+        return this.states.get(of)?.pending === true;
+    }
+    /**
+     * `of`'s view is about to be called: its call is the one that runs until `leave`, so a worker's task awaited in
+     * it is known to be this call's. One state an object, so a frame's call makes no closure.
+     */
+    enter(of) {
+        let wait = this.states.get(of);
+        if (!wait) {
+            const states = this.states;
+            const made = {
+                pending: false,
+                serial: 0,
+                before: null,
+                // A task this call awaits was cancelled, so the call never goes on: the next frame calls the view again,
+                // with a state of its own, and nothing this call still does is taken for that one
+                forget: () => {
+                    made.pending = false;
+                    if (states.get(of) === made)
+                        states.delete(of);
+                },
+                done: () => { made.pending = false; },
+                failed: (error) => {
+                    made.pending = false;
+                    reportViewError(error);
+                },
+            };
+            this.states.set(of, wait = made);
+        }
+        wait.pending = true;
+        wait.serial++;
+        wait.before = running;
+        running = wait;
+        return wait;
+    }
+    /** The call `enter` began returned `returned` (nothing where it threw): a Promise is waited for. */
+    leave(wait, returned) {
+        running = wait.before;
+        wait.before = null;
+        if (!returned || typeof returned.then !== "function") {
+            wait.pending = false;
+            return;
+        }
+        returned.then(wait.done, wait.failed);
+    }
+}
+/** What a `@view async` method rejected with, said once: as the page hears an error nothing caught. */
+function reportViewError(error) {
+    // The work went with its game (built again, or closed): where the view is called again, it starts it again
+    // ...and a program that stopped says so from every frame() already
+    if (error instanceof PurrError && (error.code === "PWB0019" || error.code === "PWB0005"))
+        return;
+    const report = globalThis.reportError;
+    if (typeof report === "function")
+        report(error);
+    else
+        setTimeout(() => { throw error; });
 }
 /**
  * @internal After a live hot reload changes a component or static singleton's layout, define getters on existing
@@ -454,9 +738,20 @@ export function refreshSimulatedBindings(host, schemaTypes) {
                 if (f.name in proto)
                     continue;
                 const purrName = f.name;
+                let lastHost;
+                let lastGen = -1;
+                let lastType = -1;
                 Object.defineProperty(proto, purrName, {
                     configurable: true,
-                    get() { return this[HOST].pageValue(this[HOST].valuesOf(this[ENTITY], info.component)?.[purrName]); },
+                    get() {
+                        const host = this[HOST];
+                        if (host !== lastHost || host.schemaGen !== lastGen) {
+                            lastHost = host;
+                            lastGen = host.schemaGen;
+                            lastType = host.componentType(info.component);
+                        }
+                        return host.cachedByType(this[ENTITY], lastType)?.[purrName];
+                    },
                     set(_) { throw pageWrites(this, purrName); },
                 });
             }
@@ -474,8 +769,7 @@ export function refreshSimulatedBindings(host, schemaTypes) {
                     configurable: true,
                     get() {
                         const active = hosts.find(h => h.matchesGame(info.game));
-                        const val = active ? active.singleValuesByName(staticsName)?.[purrName] : undefined;
-                        return val !== undefined ? active.pageValue(val) : undefined;
+                        return active ? active.singleValuesByName(staticsName)?.[purrName] : undefined;
                     },
                     set(_) {
                         throw new PurrError("PWB0015", `The page can't set ${info.name}.${purrName}. Change it in a @command method the page calls.`);

@@ -42,7 +42,7 @@ export namespace Geometry {
         addGrid(_cellsX: i32, _cellsZ: i32, _size: Vec2, _heights?: f32[] | null): void;
         addGrid(_center: Vec3, _size: Vec2, _cellsX: i32, _cellsZ: i32, _heights?: f32[] | null): void;
         addGrid(..._args: unknown[]): void { throw simulatedOnly("Geometry.Mesh.addGrid"); }
-        addSphere(_center: Vec3, _radius: f32, _rings: i32, _segments: i32): void { throw simulatedOnly("Geometry.Mesh.addSphere"); }
+        addSphere(_center: Vec3, _radius: f32, _segments: i32, _rings: i32): void { throw simulatedOnly("Geometry.Mesh.addSphere"); }
         addCylinder(_center: Vec3, _radius: f32, _height: f32, _segments: i32): void { throw simulatedOnly("Geometry.Mesh.addCylinder"); }
         append(_other: Mesh): void { throw simulatedOnly("Geometry.Mesh.append"); }
         weld(_tolerance: f32 = 0): void { throw simulatedOnly("Geometry.Mesh.weld"); }

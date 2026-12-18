@@ -229,12 +229,46 @@ export interface Pointer {
     /** True when the pointer is a touch. */
     readonly touch: boolean;
 }
+/** A ray in the world: where it starts and the way it goes (a unit vector). */
+export interface Ray {
+    readonly origin: import("./math.js").Vec3;
+    readonly direction: import("./math.js").Vec3;
+    /**
+     * Where the ray meets the level plane `y = height`, or `null` where it never does: it points away from the plane,
+     * runs level with it, or the page hasn't said which camera it draws with yet (as Unity's `Plane.Raycast` gives
+     * false). Check it before using it: `const p = ray.pointAtHeight(0); if (p) this.aim = p;`.
+     */
+    pointAtHeight(height: f32): import("./math.js").Vec3 | null;
+}
+/**
+ * The camera the page draws the game with, as the player's own machine has it each tick (with `@purrnet/three`, the
+ * camera the scene was last drawn with). What `sample` works out with it is sent as the player's input, so every
+ * machine uses the owner's answer.
+ */
+export interface Camera {
+    /** The ray from the camera through the pointer (the mouse, or the finger on a touchscreen). */
+    pointerRay(): Ray;
+    /**
+     * The place in the world at `screenPoint` (pixels from the bottom left, as `mouse.position`), `depth` along the
+     * camera's view from the camera.
+     */
+    screenToWorld(screenPoint: import("./math.js").Vec2, depth: f32): import("./math.js").Vec3;
+}
+/** The game's screen on the player's machine: the canvas, or the page's window. */
+export interface Screen {
+    /** In pixels, as `mouse.position` counts them. */
+    readonly width: f32;
+    readonly height: f32;
+}
 /** The player's devices, read in an input's `sample`. */
 export interface Devices {
     readonly keyboard: Keyboard;
     readonly mouse: Mouse;
     readonly gamepad: Gamepad;
     readonly pointer: Pointer;
+    /** The camera the page draws with, on this player's machine. */
+    readonly camera: Camera;
+    readonly screen: Screen;
 }
 /**
  * A player's input. `sample` fills its fields from the player's devices each tick, on their machine. A method like
@@ -276,6 +310,61 @@ export declare function rotation(_member: undefined, _context: ClassFieldDecorat
  * `@on(Died) @local @verified showDeath(d: Died)`
  */
 export declare function verified(_method: Function, _context: ClassMethodDecoratorContext): void;
+/**
+ * Long work off the page's thread, as building a terrain's heights: a `static async` method that returns what it made.
+ * Its body is simulated code that has only what it is passed. Calling it starts it in the running game, and a `@view`
+ * or the page's own code awaits it: `const heights = await Terrain.buildHeights(seed, 32)`. Never part of the match.
+ * `@worker({ priority: "background" })` is the priority of every call of it that doesn't say its own.
+ */
+export declare function worker(method: Function, context: ClassMethodDecoratorContext): void;
+export declare function worker(options: WorkerStartOptions): (method: Function, context: ClassMethodDecoratorContext) => void;
+/**
+ * Which work gets a free thread first: `"urgent"` before `"normal"` before `"background"`. Work that already runs is
+ * never interrupted for it.
+ */
+export type WorkerPriority = "normal" | "urgent" | "background";
+/** What `@worker({ ... })` and `Workers.start(worker, { ... }, ...)` take. */
+export interface WorkerStartOptions {
+    /** Without it: the worker's own (`@worker({ priority })`), which is `"normal"` where it says none. */
+    readonly priority?: WorkerPriority;
+}
+/**
+ * A worker's work that was started with `Workers.start`: awaited like a Promise (`const heights = await task`), and
+ * stopped with `cancel()`.
+ */
+export interface WorkerTask<R> extends PromiseLike<R> {
+    then<A = R, B = never>(done?: ((value: R) => A | PromiseLike<A>) | null, failed?: ((error: unknown) => B | PromiseLike<B>) | null): Promise<A | B>;
+    catch<B = never>(failed?: ((error: unknown) => B | PromiseLike<B>) | null): Promise<R | B>;
+    finally(after?: (() => void) | null): Promise<R>;
+    /**
+     * Stops the work: one that waits for a thread never starts, and one that runs stops soon. What awaits the task
+     * never goes on (it isn't rejected), and a `@view async` that awaits it is called again. Does nothing once the
+     * work is done or cancelled.
+     */
+    cancel(): void;
+    /** Changes the priority of work that still waits for a thread. Does nothing once it runs, is done or is cancelled. */
+    setPriority(priority: WorkerPriority): void;
+}
+/** Starts a class's `@worker` where a plain call isn't enough: with this call's own priority, and a task to cancel. */
+export declare namespace Workers {
+    /**
+     * Starts `worker` with `values` and returns its task: `Workers.start(Terrain.buildHeights, { priority: "urgent" },
+     * seed, 32)`. `{}` keeps the worker's own priority. The task is awaited like the plain call, and `task.cancel()`
+     * stops it.
+     */
+    function start<A extends readonly unknown[], R>(worker: (...values: A) => Promise<R>, options: WorkerStartOptions, ...values: A): WorkerTask<R>;
+}
+/** @internal One object's wait in a `@view async` method (ViewWaits). */
+export interface ViewWait {
+    pending: boolean;
+    /** Counts the view's calls for this object, so a task an older call awaited can't end a newer call's wait. */
+    serial: number;
+    /** What ran when this call began, put back when it returns. */
+    before: ViewWait | null;
+    readonly forget: () => void;
+    readonly done: () => void;
+    readonly failed: (error: unknown) => void;
+}
 declare const stageBrand: unique symbol;
 /** A part of the tick to use with `@before` and `@after`, like `Stages.Tick`. */
 export interface Stage {
@@ -313,6 +402,14 @@ export interface ViewOptions {
  */
 export declare function View(show: () => void): void;
 export declare function View(options: ViewOptions, show: () => void): void;
+/**
+ * A View with a name: page code simulated code calls. `@viewCall playHit(amount: i32) { hitSound.play(); }`, called as
+ * `this.playHit(3)`, `rival.playHit(1)` or, a static one, `Hud.flash(2)`, runs on each machine after the tick, on that
+ * entity's object, with the arguments as that line had them. Page code that calls it runs it at once.
+ * `@viewCall({ verified: true })` waits until the server confirms the tick.
+ */
+export declare function viewCall(method: Function, context: ClassMethodDecoratorContext): void;
+export declare function viewCall(options: ViewOptions): (method: Function, context: ClassMethodDecoratorContext) => void;
 /**
  * An event in the match. Extend it and add fields for its values. Simulated code sends it with
  * `target.send(Hit, { damage: 2 })` or `Match.send(Hit, { ... })`. Handle it with `@on(Hit)` in the match, or
@@ -356,13 +453,27 @@ export interface SimulatedInfo {
         readonly values: Readonly<Record<string, string>>;
     }>>;
     readonly views: readonly string[];
+    /** `waits`: an `async` one, which isn't called again for an entity while its last call there waits. */
     readonly staticViews?: readonly {
         readonly method: string;
         readonly components: readonly string[];
+        readonly waits?: boolean;
+    }[];
+    /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
+    readonly waits?: readonly string[];
+    /**
+     * Its `@worker`s: the static method, the worker's name in the game, its values in the order they're passed, and
+     * the priority of its calls where the mark says one that isn't normal.
+     */
+    readonly workers?: readonly {
+        readonly method: string;
+        readonly worker: string;
+        readonly values: Readonly<Record<string, string>>;
+        readonly priority?: "urgent" | "background";
     }[];
     /** Its `@on(...) @local` methods: the event's name in the game, and whether the method is static. */
     readonly heard: readonly HeardInfo[];
-    /** Its `View(() => ...)`s: each one's event in the game, and the method the build made of it. */
+    /** Its `View(() => ...)`s: each one's event in the game, and the method the build made of it; and its `@viewCall`s. */
     readonly shown: readonly HeardInfo[];
 }
 /** @internal One method of the page's that hears an event of the game's. */
@@ -376,6 +487,8 @@ export interface HeardInfo {
     readonly verified: boolean;
     /** Present for `@onChanged(field) @local`: number of callback arguments (`0`, `1` for `(newValue)`, or `2` for `(oldValue, newValue)`). */
     readonly changedParams?: 0 | 1 | 2;
+    /** Present for a `@viewCall` method among `shown`: the method is the class's own, handed this many values (a0 on). */
+    readonly args?: number;
 }
 /** @internal What the build binds to an event class: its name in the game, and its fields'. */
 export interface EventInfo {
@@ -386,7 +499,11 @@ export interface EventInfo {
 /** @internal What an object of a simulated class reads the match through: the running Simulation. */
 export interface SimulatedHost {
     readonly game: Game;
+    /** Incremented whenever the schema layout changes (hot reload), invalidating cached type numbers. */
+    readonly schemaGen: number;
     matchesGame(game: Game): boolean;
+    componentType(component: Component): number;
+    cachedByType(entity: object, type: number): Record<string, unknown> | undefined;
     valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
@@ -405,6 +522,18 @@ export interface SimulatedHost {
     isOwner(entity: object): boolean;
     isAlive(entity: object): boolean;
     sendCommand(command: Command, values: Record<string, unknown>, entity: object): void;
+    /**
+     * Starts the game's worker `worker` with `values`, by their names in the game, at `priority` (0 normal, 1 urgent,
+     * 2 background); `asking` names the call in messages, and `written` each value as the method declares it, where
+     * the game has another name for it. Throws where it can't start. `done` is called with what it
+     * returned in the frame its result comes back, before that frame's views, or `failed` with why there is none.
+     * Returns the work, for the two below.
+     */
+    startWork(worker: string, asking: string, values: Record<string, unknown>, written: Readonly<Record<string, string>>, priority: number, done: (value: unknown) => void, failed: (error: unknown) => void): object;
+    /** Ends work that isn't done: one that waits never starts, one that runs stops soon, and neither `done` nor `failed` is called. */
+    endWork(work: object): void;
+    /** Changes the priority of work that still waits for a thread. */
+    workPriority(work: object, priority: number): void;
     /** A value as the page reads it. Entities become objects of their simulated class. */
     pageValue(value: unknown): unknown;
     /** The page's object for an entity and class. */
@@ -594,6 +723,21 @@ export declare function hostStopped(host: SimulatedHost): void;
  * in the game's module, so the page reads its fields from the match and its commands are sent.
  */
 export declare function bindSimulated(type: abstract new () => Simulated, info: SimulatedInfo): void;
+/**
+ * @internal Which objects a `@view async` method still waits for: it isn't called again for one until the Promise its
+ * last call there returned is settled. What it rejects with is reported once, as an error nothing caught is.
+ */
+export declare class ViewWaits {
+    private readonly states;
+    waiting(of: object): boolean;
+    /**
+     * `of`'s view is about to be called: its call is the one that runs until `leave`, so a worker's task awaited in
+     * it is known to be this call's. One state an object, so a frame's call makes no closure.
+     */
+    enter(of: object): ViewWait;
+    /** The call `enter` began returned `returned` (nothing where it threw): a Promise is waited for. */
+    leave(wait: ViewWait, returned: unknown): void;
+}
 /**
  * @internal After a live hot reload changes a component or static singleton's layout, define getters on existing
  * bound classes for any fields added in the reloaded schema so page code can read them without a full page reload.

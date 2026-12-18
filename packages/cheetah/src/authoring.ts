@@ -160,12 +160,49 @@ export interface Pointer {
     readonly touch: boolean;
 }
 
+/** A ray in the world: where it starts and the way it goes (a unit vector). */
+export interface Ray {
+    readonly origin: import("./math.js").Vec3;
+    readonly direction: import("./math.js").Vec3;
+    /**
+     * Where the ray meets the level plane `y = height`, or `null` where it never does: it points away from the plane,
+     * runs level with it, or the page hasn't said which camera it draws with yet (as Unity's `Plane.Raycast` gives
+     * false). Check it before using it: `const p = ray.pointAtHeight(0); if (p) this.aim = p;`.
+     */
+    pointAtHeight(height: f32): import("./math.js").Vec3 | null;
+}
+
+/**
+ * The camera the page draws the game with, as the player's own machine has it each tick (with `@purrnet/three`, the
+ * camera the scene was last drawn with). What `sample` works out with it is sent as the player's input, so every
+ * machine uses the owner's answer.
+ */
+export interface Camera {
+    /** The ray from the camera through the pointer (the mouse, or the finger on a touchscreen). */
+    pointerRay(): Ray;
+    /**
+     * The place in the world at `screenPoint` (pixels from the bottom left, as `mouse.position`), `depth` along the
+     * camera's view from the camera.
+     */
+    screenToWorld(screenPoint: import("./math.js").Vec2, depth: f32): import("./math.js").Vec3;
+}
+
+/** The game's screen on the player's machine: the canvas, or the page's window. */
+export interface Screen {
+    /** In pixels, as `mouse.position` counts them. */
+    readonly width: f32;
+    readonly height: f32;
+}
+
 /** The player's devices, read in an input's `sample`. */
 export interface Devices {
     readonly keyboard: Keyboard;
     readonly mouse: Mouse;
     readonly gamepad: Gamepad;
     readonly pointer: Pointer;
+    /** The camera the page draws with, on this player's machine. */
+    readonly camera: Camera;
+    readonly screen: Screen;
 }
 
 /**
@@ -228,6 +265,206 @@ export function rotation(_member: undefined, _context: ClassFieldDecoratorContex
  */
 export function verified(_method: Function, _context: ClassMethodDecoratorContext): void {}
 
+/**
+ * Long work off the page's thread, as building a terrain's heights: a `static async` method that returns what it made.
+ * Its body is simulated code that has only what it is passed. Calling it starts it in the running game, and a `@view`
+ * or the page's own code awaits it: `const heights = await Terrain.buildHeights(seed, 32)`. Never part of the match.
+ * `@worker({ priority: "background" })` is the priority of every call of it that doesn't say its own.
+ */
+export function worker(method: Function, context: ClassMethodDecoratorContext): void;
+export function worker(options: WorkerStartOptions): (method: Function, context: ClassMethodDecoratorContext) => void;
+export function worker(first: Function | WorkerStartOptions, _context?: ClassMethodDecoratorContext):
+    void | ((method: Function, context: ClassMethodDecoratorContext) => void) {
+    if (typeof first !== "function") return () => {};
+}
+
+/**
+ * Which work gets a free thread first: `"urgent"` before `"normal"` before `"background"`. Work that already runs is
+ * never interrupted for it.
+ */
+export type WorkerPriority = "normal" | "urgent" | "background";
+
+/** What `@worker({ ... })` and `Workers.start(worker, { ... }, ...)` take. */
+export interface WorkerStartOptions {
+    /** Without it: the worker's own (`@worker({ priority })`), which is `"normal"` where it says none. */
+    readonly priority?: WorkerPriority;
+}
+
+/**
+ * A worker's work that was started with `Workers.start`: awaited like a Promise (`const heights = await task`), and
+ * stopped with `cancel()`.
+ */
+export interface WorkerTask<R> extends PromiseLike<R> {
+    then<A = R, B = never>(done?: ((value: R) => A | PromiseLike<A>) | null,
+        failed?: ((error: unknown) => B | PromiseLike<B>) | null): Promise<A | B>;
+    catch<B = never>(failed?: ((error: unknown) => B | PromiseLike<B>) | null): Promise<R | B>;
+    finally(after?: (() => void) | null): Promise<R>;
+    /**
+     * Stops the work: one that waits for a thread never starts, and one that runs stops soon. What awaits the task
+     * never goes on (it isn't rejected), and a `@view async` that awaits it is called again. Does nothing once the
+     * work is done or cancelled.
+     */
+    cancel(): void;
+    /** Changes the priority of work that still waits for a thread. Does nothing once it runs, is done or is cancelled. */
+    setPriority(priority: WorkerPriority): void;
+}
+
+/** Starts a class's `@worker` where a plain call isn't enough: with this call's own priority, and a task to cancel. */
+export namespace Workers {
+    /**
+     * Starts `worker` with `values` and returns its task: `Workers.start(Terrain.buildHeights, { priority: "urgent" },
+     * seed, 32)`. `{}` keeps the worker's own priority. The task is awaited like the plain call, and `task.cancel()`
+     * stops it.
+     */
+    export function start<A extends readonly unknown[], R>(
+        worker: (...values: A) => Promise<R>, options: WorkerStartOptions, ...values: A): WorkerTask<R> {
+        const begin = typeof worker === "function" ? (worker as { [BEGIN]?: BeginWork })[BEGIN] : undefined;
+        if (!begin) {
+            throw new PurrError("PWB0013", `Workers.start's first value must be a class's @worker method, as in ` +
+                `Workers.start(Terrain.buildHeights, { priority: "urgent" }, seed, 32), not ${described(worker)}. ` +
+                "A @worker is a `static async` method of a class that extends Simulated, in a project built with purr() of @purrnet/vite.");
+        }
+        if (options === null || typeof options !== "object") {
+            throw new PurrError("PWB0013", `Workers.start's second value must be its options, { priority: "urgent" } or {}, ` +
+                `not ${described(options)}. The worker's own values come after it: Workers.start(worker, {}, ...values).`);
+        }
+        const priority = options.priority === undefined ? -1 : priorityNumber(options.priority, "Workers.start's priority");
+        return new Task<R>(begin, values, priority);
+    }
+}
+
+const PRIORITIES: readonly WorkerPriority[] = ["normal", "urgent", "background"];
+
+/** A priority as the game counts it (0 normal, 1 urgent, 2 background). */
+function priorityNumber(priority: unknown, what: string): number {
+    const number = PRIORITIES.indexOf(priority as WorkerPriority);
+    if (number < 0) {
+        throw new PurrError("PWB0013", `${what} must be "normal", "urgent" or "background", not ${described(priority)}`);
+    }
+    return number;
+}
+
+/** A bound `@worker`'s static method carries what starts it with a priority and hears its end (bindSimulated). */
+const BEGIN: unique symbol = Symbol("purr.beginWork");
+
+/**
+ * Starts the worker with what it was `given`, at `priority` (-1: its own), and returns the game's handle to it. Throws
+ * where it can't start. `done` or `failed` is called once, in the frame it ends, unless the work was ended first.
+ */
+type BeginWork = (given: readonly unknown[], priority: number, done: (value: unknown) => void,
+    failed: (error: unknown) => void) => { readonly host: SimulatedHost; readonly work: object };
+
+/** The call of a `@view async` method that runs now, here or in what goes on after one of its awaits of a worker. */
+let running: ViewWait | null = null;
+
+/** @internal One object's wait in a `@view async` method (ViewWaits). */
+export interface ViewWait {
+    pending: boolean;
+    /** Counts the view's calls for this object, so a task an older call awaited can't end a newer call's wait. */
+    serial: number;
+    /** What ran when this call began, put back when it returns. */
+    before: ViewWait | null;
+    readonly forget: () => void;
+    readonly done: () => void;
+    readonly failed: (error: unknown) => void;
+}
+
+/**
+ * Calls `call` as part of the view call `wait` was when `serial` was read, and so does what `call` wakes (an `await`
+ * goes on in a microtask of its own, queued by `call`): a task that code awaits is that view's. JavaScript carries
+ * nothing across an `await`, so the two microtasks around what `call` queued do.
+ */
+function resumed<V, T>(wait: ViewWait, serial: number, call: (value: V) => T, value: V): T {
+    if (wait.serial !== serial || !wait.pending) return call(value);
+    let outside: ViewWait | null = null;
+    queueMicrotask(() => {
+        outside = running;
+        running = wait;
+    });
+    const before = running;
+    running = wait;
+    try {
+        return call(value);
+    } finally {
+        running = before;
+        queueMicrotask(() => { running = outside; });
+    }
+}
+
+/** A WorkerTask: the work `Workers.start` started, or a rejection where it couldn't start. */
+class Task<R> implements WorkerTask<R> {
+    private readonly promise: Promise<R>;
+    /** The running game and its handle to the work, until the work is done or cancelled. */
+    private host: SimulatedHost | null = null;
+    private work: object | null = null;
+    /** The view calls that await this, each with the call's number, until it is done or cancelled. */
+    private awaited: { readonly wait: ViewWait; readonly serial: number }[] | null = [];
+
+    constructor(begin: BeginWork, given: readonly unknown[], priority: number) {
+        this.promise = new Promise<R>((resolve, reject) => {
+            const started = begin(given, priority, value => {
+                this.over();
+                resolve(value as R);
+            }, error => {
+                this.over();
+                reject(error);
+            });
+            this.host = started.host;
+            this.work = started.work;
+        });
+        if (!this.work) this.over(); // It couldn't start: the Promise says why
+    }
+
+    private over(): void {
+        this.host = null;
+        this.work = null;
+        this.awaited = null;
+    }
+
+    /**
+     * Read where the task is awaited (`await task` reads it at that line), so a view call that awaits it is known
+     * here, and is called again if the task is cancelled.
+     */
+    get then(): WorkerTask<R>["then"] {
+        const promise = this.promise;
+        const wait = running;
+        if (!wait) return (done, failed) => promise.then(done, failed);
+        const serial = wait.serial;
+        const awaited = this.awaited;
+        if (awaited && !awaited.some(one => one.wait === wait && one.serial === serial)) awaited.push({ wait, serial });
+        return (done, failed) => promise.then(
+            done ? value => resumed(wait, serial, done, value) : done,
+            failed ? error => resumed(wait, serial, failed, error) : failed);
+    }
+
+    catch<B = never>(failed?: ((error: unknown) => B | PromiseLike<B>) | null): Promise<R | B> {
+        return this.then(undefined, failed);
+    }
+
+    finally(after?: (() => void) | null): Promise<R> {
+        if (!after) return this.then();
+        return this.then(
+            value => Promise.resolve(after()).then(() => value),
+            error => Promise.resolve(after()).then(() => { throw error; }));
+    }
+
+    cancel(): void {
+        const { host, work, awaited } = this;
+        if (!host || !work) return;
+        this.over();
+        host.endWork(work);
+        // What awaits this never goes on: a view that does is called again
+        for (const { wait, serial } of awaited ?? []) {
+            if (wait.serial === serial && wait.pending) wait.forget();
+        }
+    }
+
+    setPriority(priority: WorkerPriority): void {
+        const number = priorityNumber(priority, "A task's priority");
+        if (this.host && this.work) this.host.workPriority(this.work, number);
+    }
+}
+
 declare const stageBrand: unique symbol;
 
 /** A part of the tick to use with `@before` and `@after`, like `Stages.Tick`. */
@@ -279,6 +516,19 @@ export function View(_first: (() => void) | ViewOptions, _second?: () => void): 
 }
 
 /**
+ * A View with a name: page code simulated code calls. `@viewCall playHit(amount: i32) { hitSound.play(); }`, called as
+ * `this.playHit(3)`, `rival.playHit(1)` or, a static one, `Hud.flash(2)`, runs on each machine after the tick, on that
+ * entity's object, with the arguments as that line had them. Page code that calls it runs it at once.
+ * `@viewCall({ verified: true })` waits until the server confirms the tick.
+ */
+export function viewCall(method: Function, context: ClassMethodDecoratorContext): void;
+export function viewCall(options: ViewOptions): (method: Function, context: ClassMethodDecoratorContext) => void;
+export function viewCall(first: Function | ViewOptions, _context?: ClassMethodDecoratorContext):
+    void | ((method: Function, context: ClassMethodDecoratorContext) => void) {
+    if (typeof first !== "function") return () => {};
+}
+
+/**
  * An event in the match. Extend it and add fields for its values. Simulated code sends it with
  * `target.send(Hit, { damage: 2 })` or `Match.send(Hit, { ... })`. Handle it with `@on(Hit)` in the match, or
  * `@on(Hit) @local` to show it on each machine.
@@ -326,10 +576,23 @@ export interface SimulatedInfo {
     readonly staticFields: Readonly<Record<string, string>>;
     readonly commands: Readonly<Record<string, { readonly command: Command; readonly values: Readonly<Record<string, string>> }>>;
     readonly views: readonly string[];
-    readonly staticViews?: readonly { readonly method: string; readonly components: readonly string[] }[];
+    /** `waits`: an `async` one, which isn't called again for an entity while its last call there waits. */
+    readonly staticViews?: readonly { readonly method: string; readonly components: readonly string[]; readonly waits?: boolean }[];
+    /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
+    readonly waits?: readonly string[];
+    /**
+     * Its `@worker`s: the static method, the worker's name in the game, its values in the order they're passed, and
+     * the priority of its calls where the mark says one that isn't normal.
+     */
+    readonly workers?: readonly {
+        readonly method: string;
+        readonly worker: string;
+        readonly values: Readonly<Record<string, string>>;
+        readonly priority?: "urgent" | "background";
+    }[];
     /** Its `@on(...) @local` methods: the event's name in the game, and whether the method is static. */
     readonly heard: readonly HeardInfo[];
-    /** Its `View(() => ...)`s: each one's event in the game, and the method the build made of it. */
+    /** Its `View(() => ...)`s: each one's event in the game, and the method the build made of it; and its `@viewCall`s. */
     readonly shown: readonly HeardInfo[];
 }
 
@@ -344,6 +607,8 @@ export interface HeardInfo {
     readonly verified: boolean;
     /** Present for `@onChanged(field) @local`: number of callback arguments (`0`, `1` for `(newValue)`, or `2` for `(oldValue, newValue)`). */
     readonly changedParams?: 0 | 1 | 2;
+    /** Present for a `@viewCall` method among `shown`: the method is the class's own, handed this many values (a0 on). */
+    readonly args?: number;
 }
 
 /** @internal What the build binds to an event class: its name in the game, and its fields'. */
@@ -356,7 +621,11 @@ export interface EventInfo {
 /** @internal What an object of a simulated class reads the match through: the running Simulation. */
 export interface SimulatedHost {
     readonly game: Game;
+    /** Incremented whenever the schema layout changes (hot reload), invalidating cached type numbers. */
+    readonly schemaGen: number;
     matchesGame(game: Game): boolean;
+    componentType(component: Component): number;
+    cachedByType(entity: object, type: number): Record<string, unknown> | undefined;
     valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
@@ -368,6 +637,19 @@ export interface SimulatedHost {
     isOwner(entity: object): boolean;
     isAlive(entity: object): boolean;
     sendCommand(command: Command, values: Record<string, unknown>, entity: object): void;
+    /**
+     * Starts the game's worker `worker` with `values`, by their names in the game, at `priority` (0 normal, 1 urgent,
+     * 2 background); `asking` names the call in messages, and `written` each value as the method declares it, where
+     * the game has another name for it. Throws where it can't start. `done` is called with what it
+     * returned in the frame its result comes back, before that frame's views, or `failed` with why there is none.
+     * Returns the work, for the two below.
+     */
+    startWork(worker: string, asking: string, values: Record<string, unknown>, written: Readonly<Record<string, string>>,
+        priority: number, done: (value: unknown) => void, failed: (error: unknown) => void): object;
+    /** Ends work that isn't done: one that waits never starts, one that runs stops soon, and neither `done` nor `failed` is called. */
+    endWork(work: object): void;
+    /** Changes the priority of work that still waits for a thread. */
+    workPriority(work: object, priority: number): void;
     /** A value as the page reads it. Entities become objects of their simulated class. */
     pageValue(value: unknown): unknown;
     /** The page's object for an entity and class. */
@@ -752,9 +1034,20 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
     boundClasses.push({ type, info });
     const proto = type.prototype as Record<string, unknown>;
     for (const [field, purr] of Object.entries(info.fields)) {
+        let lastHost: SimulatedHost | undefined;
+        let lastGen = -1;
+        let lastType = -1;
         Object.defineProperty(proto, field, {
             configurable: true,
-            get(this: Simulated) { return this[HOST].pageValue(this[HOST].valuesOf(this[ENTITY], info.component)?.[purr]); },
+            get(this: Simulated) {
+                const host = this[HOST];
+                if (host !== lastHost || host.schemaGen !== lastGen) {
+                    lastHost = host;
+                    lastGen = host.schemaGen;
+                    lastType = host.componentType(info.component);
+                }
+                return host.cachedByType(this[ENTITY], lastType)?.[purr];
+            },
             set(this: Simulated, _: unknown) { throw pageWrites(this, field); },
         });
     }
@@ -765,7 +1058,7 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
             get() {
                 const host = hosts.find(h => h.matchesGame(info.game));
                 const val = host && info.statics ? host.singleValues(info.statics)?.[purr] : undefined;
-                return val !== undefined ? host!.pageValue(val) : fallback;
+                return val !== undefined ? val : fallback;
             },
             set(_: unknown) {
                 throw new PurrError("PWB0015", `The page can't set ${info.name}.${field}. Change it in a @command method the page calls.`);
@@ -791,6 +1084,137 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
             },
         });
     }
+    // A @worker: the build left its body out of the bundle (the game has it), and its call starts it there
+    for (const { method, worker, values: named, priority } of info.workers ?? []) {
+        const values = Object.keys(named), sentAs = Object.values(named);
+        const asking = `${info.name}.${method}`;
+        const own = priority ? PRIORITIES.indexOf(priority) : 0;
+        // A value whose name is a word of the game's (`input`) is `input_` there: a message says the name written
+        const written: Record<string, string> = {};
+        values.forEach((value, i) => { if (sentAs[i] !== value) written[sentAs[i]!] = value; });
+        const begin: BeginWork = (given, asked, done, failed) => {
+            const host = hosts.find(h => h.matchesGame(info.game));
+            if (!host) {
+                throw new PurrError("PWB0018", `${asking} is a worker, which runs in the running game, and no game ` +
+                    "is running. Start the match first: await Simulation.load(game).");
+            }
+            const sent: Record<string, unknown> = {};
+            for (let i = 0; i < values.length; i++) {
+                if (given[i] === undefined) throw new PurrError("PWB0013", `${asking} needs ${values[i]}. It takes ${values.join(", ")}.`);
+                sent[sentAs[i]!] = given[i];
+            }
+            if (given.length > values.length) {
+                throw new PurrError("PWB0013", `${asking} takes ${values.length ? values.join(", ") : "nothing"}, ` +
+                    `not ${given.length} values`);
+            }
+            return { host, work: host.startWork(worker, asking, sent, written, asked < 0 ? own : asked, done, failed) };
+        };
+        // The plain call: a Promise, at the worker's own priority. What it throws on its way to start is its rejection
+        const call = (...given: unknown[]): Promise<unknown> => new Promise<unknown>((resolve, reject) => {
+            const wait = running;
+            if (!wait) {
+                begin(given, -1, resolve, reject);
+                return;
+            }
+            // Called in a view's call: what awaits it goes on as part of that call, so a task awaited after it is the view's
+            const serial = wait.serial;
+            const failed = (error: unknown) => { resumed(wait, serial, reject, error); };
+            try {
+                begin(given, -1, value => { resumed(wait, serial, resolve, value); }, failed);
+            } catch (error) {
+                failed(error);
+            }
+        });
+        Object.defineProperty(call, BEGIN, { value: begin });
+        Object.defineProperty(call, "name", { value: method });
+        Object.defineProperty(type, method, { configurable: true, writable: true, value: call });
+    }
+    // A `@view async` method: not called again for an object while its last call there waits (three calls it each frame)
+    for (const name of info.waits ?? []) {
+        const view = Object.getOwnPropertyDescriptor(proto, name)?.value as ((this: object, model?: unknown) => unknown) | undefined;
+        if (typeof view !== "function") continue;
+        const waits = new ViewWaits();
+        Object.defineProperty(proto, name, {
+            configurable: true,
+            writable: true,
+            value(this: object, model?: unknown): void {
+                if (waits.waiting(this)) return;
+                const wait = waits.enter(this);
+                let returned: unknown;
+                try {
+                    returned = view.call(this, model);
+                } finally {
+                    waits.leave(wait, returned);
+                }
+            },
+        });
+    }
+}
+
+/**
+ * @internal Which objects a `@view async` method still waits for: it isn't called again for one until the Promise its
+ * last call there returned is settled. What it rejects with is reported once, as an error nothing caught is.
+ */
+export class ViewWaits {
+    private readonly states = new WeakMap<object, ViewWait>();
+
+    waiting(of: object): boolean {
+        return this.states.get(of)?.pending === true;
+    }
+
+    /**
+     * `of`'s view is about to be called: its call is the one that runs until `leave`, so a worker's task awaited in
+     * it is known to be this call's. One state an object, so a frame's call makes no closure.
+     */
+    enter(of: object): ViewWait {
+        let wait = this.states.get(of);
+        if (!wait) {
+            const states = this.states;
+            const made: ViewWait = {
+                pending: false,
+                serial: 0,
+                before: null,
+                // A task this call awaits was cancelled, so the call never goes on: the next frame calls the view again,
+                // with a state of its own, and nothing this call still does is taken for that one
+                forget: () => {
+                    made.pending = false;
+                    if (states.get(of) === made) states.delete(of);
+                },
+                done: () => { made.pending = false; },
+                failed: (error: unknown) => {
+                    made.pending = false;
+                    reportViewError(error);
+                },
+            };
+            this.states.set(of, wait = made);
+        }
+        wait.pending = true;
+        wait.serial++;
+        wait.before = running;
+        running = wait;
+        return wait;
+    }
+
+    /** The call `enter` began returned `returned` (nothing where it threw): a Promise is waited for. */
+    leave(wait: ViewWait, returned: unknown): void {
+        running = wait.before;
+        wait.before = null;
+        if (!returned || typeof (returned as PromiseLike<unknown>).then !== "function") {
+            wait.pending = false;
+            return;
+        }
+        (returned as PromiseLike<unknown>).then(wait.done, wait.failed);
+    }
+}
+
+/** What a `@view async` method rejected with, said once: as the page hears an error nothing caught. */
+function reportViewError(error: unknown): void {
+    // The work went with its game (built again, or closed): where the view is called again, it starts it again
+    // ...and a program that stopped says so from every frame() already
+    if (error instanceof PurrError && (error.code === "PWB0019" || error.code === "PWB0005")) return;
+    const report = (globalThis as { reportError?: (error: unknown) => void }).reportError;
+    if (typeof report === "function") report(error);
+    else setTimeout(() => { throw error; });
 }
 
 /**
@@ -810,9 +1234,20 @@ export function refreshSimulatedBindings(
                 if (f.name.startsWith("_")) continue;
                 if (f.name in proto) continue;
                 const purrName = f.name;
+                let lastHost: SimulatedHost | undefined;
+                let lastGen = -1;
+                let lastType = -1;
                 Object.defineProperty(proto, purrName, {
                     configurable: true,
-                    get(this: Simulated) { return this[HOST].pageValue(this[HOST].valuesOf(this[ENTITY], info.component)?.[purrName]); },
+                    get(this: Simulated) {
+                        const host = this[HOST];
+                        if (host !== lastHost || host.schemaGen !== lastGen) {
+                            lastHost = host;
+                            lastGen = host.schemaGen;
+                            lastType = host.componentType(info.component);
+                        }
+                        return host.cachedByType(this[ENTITY], lastType)?.[purrName];
+                    },
                     set(this: Simulated, _: unknown) { throw pageWrites(this, purrName); },
                 });
             }
@@ -828,8 +1263,7 @@ export function refreshSimulatedBindings(
                     configurable: true,
                     get() {
                         const active = hosts.find(h => h.matchesGame(info.game));
-                        const val = active ? active.singleValuesByName(staticsName)?.[purrName] : undefined;
-                        return val !== undefined ? active!.pageValue(val) : undefined;
+                        return active ? active.singleValuesByName(staticsName)?.[purrName] : undefined;
                     },
                     set(_: unknown) {
                         throw new PurrError("PWB0015", `The page can't set ${info.name}.${purrName}. Change it in a @command method the page calls.`);

@@ -59,6 +59,20 @@ export interface LoadOptions {
      * Default: the whole window.
      */
     readonly canvas?: HTMLElement;
+    /**
+     * The camera the page draws the game with, like the `THREE.PerspectiveCamera` it gives `renderer.render(scene,
+     * camera)`: what `devices.camera` asks in an input's `sample`. A page with its own renderer names it here or with
+     * `sim.camera(camera)`; `@purrnet/three` hears the camera its scene is drawn with and needs neither. Anything with
+     * Three.js's `matrixWorld` and `projectionMatrixInverse` will do.
+     */
+    readonly camera?: {
+        readonly matrixWorld: {
+            readonly elements: ArrayLike<number>;
+        };
+        readonly projectionMatrixInverse: {
+            readonly elements: ArrayLike<number>;
+        };
+    };
     /** Runs every tick twice and reports fields that differ, to find nondeterministic code. */
     readonly desyncCheck?: boolean;
     /** Keeps recent ticks and records the match for time travel (`sim.pause()`, `sim.showTick(...)`, `sim.recording()`). */
@@ -169,13 +183,28 @@ export interface PageExports {
     purr_page_check_proof?(): number;
     purr_page_check_size?(): number;
     purr_page_check_answer?(id: number, account: number, size: number, message: number): number;
+    purr_page_local_value?(type: number, birthLow: number, birthHigh: number, lineageLow: number, lineageHigh: number, value: number, size: number): number;
     purr_page_command(type: number, birthLow: number, birthHigh: number, lineageLow: number, lineageHigh: number, value: number, size: number): number;
+    purr_page_work?(worker: number, priority: number, value: number, size: number): number;
+    purr_page_work_next?(): number;
+    purr_page_work_high?(): number;
+    purr_page_work_result?(low: number, high: number): number;
+    purr_page_work_result_bytes?(): number;
+    purr_page_work_result_size?(): number;
+    purr_page_work_end?(low: number, high: number): void;
+    purr_page_work_priority?(low: number, high: number, priority: number): void;
 }
 /** @internal The schema the program says its types by (purr_schema_json). */
 export interface Schema {
     readonly typesHash: string;
     readonly types: readonly SchemaType[];
     readonly enums: readonly SchemaEnum[];
+    /** The workers the page starts, each one's place its number: its inputs' type and its result's, -1 for none. */
+    readonly workers?: readonly {
+        readonly name: string;
+        readonly inputs: number;
+        readonly result: number;
+    }[];
 }
 /** The arguments `send` takes after the command: its values, which may be left out when all have defaults, then the
  * entity it's for, when its code takes an entity's components. */
@@ -200,13 +229,40 @@ export declare class Simulation implements SimulatedHost {
     private readonly objects;
     /** Each defined entity bundle's live objects, one per entity, made as the page first asks for it. */
     private readonly definedObjects;
-    /** The values the page read of an entity this frame, by component: read once a frame. */
-    private read;
-    private readFrame;
+    /** @internal Incremented whenever `applySchema` runs, invalidating inline type caches on getters. */
+    schemaGen: number;
+    private readonly componentTypeCache;
+    private readonly singletonTypeCache;
+    private classGen;
+    private pageExports;
+    private packetBuffer;
+    private packetAt;
+    private packetSize;
+    private packetTick;
+    private packetAlphaBits;
+    private packetCount;
     private transformNumber;
     private body3dNumber;
     private body2dNumber;
     private ownerNumber;
+    /** The game's PurrPageCamera, where an input's sample reads `devices.camera` or `devices.screen`; -1 for none. */
+    private cameraNumber;
+    /** The camera the page draws with (pageCamera): clip space to the world by columns, where it is, the way it looks. */
+    private cameraToWorld;
+    private readonly cameraPlace;
+    /** Frames run with the camera asked of and none given, to say once that none is. */
+    private cameraMissing;
+    /** The camera the page named (load's `camera`, or `sim.camera(...)`): asked each frame, over the one drawn. */
+    protected namedCamera: {
+        readonly matrixWorld: {
+            readonly elements: ArrayLike<number>;
+        };
+        readonly projectionMatrixInverse: {
+            readonly elements: ArrayLike<number>;
+        };
+    } | null;
+    /** Where PurrPageCamera's fields are: toWorld0..3, position, forward, screen (-1 for one it hasn't). */
+    private cameraOffsets;
     private page;
     private readonly options;
     private readonly previousHashes;
@@ -225,11 +281,21 @@ export declare class Simulation implements SimulatedHost {
     private verifiedHearers;
     private hearersOf;
     private readonly staticViews;
+    /** Each static `@view async` method's waits, by `Class.method`: kept when the hearers are bound again. */
+    private readonly viewWaits;
+    /** The game's workers by name, each one's place in the schema's list, which is its number. */
+    private readonly workerOf;
+    /** The work the page started and still awaits, by its number. Empty, a frame asks the game nothing of work. */
+    private readonly works;
+    /** Where a result's packet is read: its own, apart from the frame's. */
+    private workPacket;
     /** The bound classes of this game, with their component's type. */
     private classes;
     private values;
     /** Simulated TypeScript sees numeric enums. Raw game.js descriptors expose their string unions. */
     private boundValues;
+    /** Page-bound reads: numeric enums, entities resolved to their Simulated objects, structs and lists frozen. */
+    private pageValues;
     private readonly listeners;
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     private wanted;
@@ -321,11 +387,45 @@ export declare class Simulation implements SimulatedHost {
      * from the page's loop (`renderer.setAnimationLoop`), before drawing.
      */
     frame(): void;
+    /**
+     * @internal The camera the page draws with, which `devices.camera` asks in an input's sample: `toWorld` (16
+     * numbers, by columns, as Three.js's Matrix4.elements) takes clip space to the world (the camera's world matrix
+     * times its projection's inverse), `position` where it is and `forward` the way it looks. `@purrnet/three` gives
+     * the camera each frame was drawn with.
+     */
+    pageCamera(toWorld: ArrayLike<number>, position: {
+        x: number;
+        y: number;
+        z: number;
+    }, forward: {
+        x: number;
+        y: number;
+        z: number;
+    }): void;
+    /**
+     * Names the camera the page draws the game with, like the `THREE.PerspectiveCamera` it gives `renderer.render(scene,
+     * camera)`: what `devices.camera` asks in an input's `sample` from the next frame on. Call it again to switch
+     * cameras. With `@purrnet/three` the camera the scene is drawn with is heard by itself; one named here is asked
+     * instead.
+     */
+    camera(camera: {
+        readonly matrixWorld: {
+            readonly elements: ArrayLike<number>;
+        };
+        readonly projectionMatrixInverse: {
+            readonly elements: ArrayLike<number>;
+        };
+    }): void;
+    /** The named camera, as its world matrix was last worked out (as Three.js does to draw it). */
+    private askNamedCamera;
+    /** PurrPageCamera, this frame's: the camera the page last drew with and the screen's size. */
+    private writeCamera;
     /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
     backgroundFrame(): void;
     private syncPacket;
-    /** Each match gone from since the last frame. Only one it left for another is there beside a later one, in a frame. */
+    /** Each match gone from since the last frame (one left for another it started or joined isn't counted). One that ended in a frame where another began is heard as left. */
     private hearDisconnects;
+    private takePacketSnapshot;
     /** Re-parses if a background frame rewrote the packet buffer in WASM memory before the page's next `frame()`. */
     private ensureFreshPacket;
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
@@ -338,7 +438,12 @@ export declare class Simulation implements SimulatedHost {
     /** The entity's class, found now where it wasn't yet (a reference read before the entity's first frame here). */
     private classOf;
     private bindHearers;
-    /** @internal SimulatedHost's: one of the match's entities is the object of its simulated class. */
+    /** The page's object for a match `PacketEntity`, cached directly on the entity while bound classes haven't changed. */
+    private entityObject;
+    /**
+     * @internal SimulatedHost's: one of the match's entities is the object of its simulated class, also in a list, a Map,
+     * a Set and a struct. A list and a struct of the match's are frozen: the page reads them.
+     */
     pageValue(value: unknown): unknown;
     /** The session as of the last frame. */
     get status(): Status;
@@ -380,6 +485,10 @@ export declare class Simulation implements SimulatedHost {
      * `kind`, where given, is the one it must be.
      */
     typeNumber(type: ComponentOf<unknown> | Singleton | Command | string, asking: string, kind?: "component" | "singleton" | "command"): number;
+    /** @internal SimulatedHost's: resolves and caches a bound component's schema type number. */
+    componentType(component: Component): number;
+    /** @internal SimulatedHost's: an entity's component by schema type number, read once a frame. */
+    cachedByType(entity: object, type: number): Record<string, unknown> | undefined;
     /** @internal SimulatedHost's: an entity's component, as the last frame showed it, read once a frame. */
     valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
     /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
@@ -423,6 +532,30 @@ export declare class Simulation implements SimulatedHost {
     private reread;
     /** Records what bitset the packet currently in hand was written with. */
     private takeSent;
+    /**
+     * @internal SimulatedHost's: starts the game's worker `worker` with `values` (a class's `@worker`; notes/three/workers.md).
+     * Its inputs are written as the schema lays that worker's inputs out, as a command's values are.
+     */
+    startWork(worker: string, asking: string, values: Record<string, unknown>, written: Readonly<Record<string, string>>, priority: number, resolve: (value: unknown) => void, reject: (error: unknown) => void): object;
+    /**
+     * @internal SimulatedHost's: a task was cancelled. Its work is ended in the game (one that waits never starts, one
+     * that runs stops soon) and forgotten here, so nothing is settled. Work that is done, or went with its program
+     * (whose next one counts its work from the same number), isn't among `works` any more, and nothing happens.
+     */
+    endWork(started: object): void;
+    /** @internal SimulatedHost's: the priority of work that still waits for a thread. The game leaves one that runs as it is. */
+    workPriority(started: object, priority: number): void;
+    /** `started` if it is work this simulation still awaits. */
+    private awaitedWork;
+    /**
+     * Each work that stopped being pending since this was last asked: its Promise settled with what the worker
+     * returned, read where the game has it, and the game told the page is done with it.
+     */
+    private takeWork;
+    /** What a finished work returned: its result's packet has one section, of the worker's result type, whose `value` it is. */
+    private workValue;
+    /** Every work still awaited ends with no result: the program that ran it is going. */
+    private dropWork;
     /** @internal SimulatedHost's: whether `game` is this simulation's current or pre-HMR game. */
     matchesGame(game: Game): boolean;
     /** @internal SimulatedHost's: singleton values looked up by Purr type name (used across HMR). */
@@ -435,6 +568,7 @@ export declare class Simulation implements SimulatedHost {
     private reloadLayout;
     /** @internal Hook for bindings (`@purrnet/three`) to refresh cached schema offsets on hot reload. */
     protected onLayoutReload(_schema: Schema): void;
+    private clearReadCache;
     private cached;
     private check;
     /** @internal The program stopped: every later call says so. */

@@ -5,42 +5,102 @@ import { entityOfObject } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
 const VECTOR = ["x", "y", "z", "w"];
+const EMPTY_FROZEN_ARRAY = Object.freeze([]);
+const EMPTY_FROZEN_OBJECT = Object.freeze({});
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
+const textScratch = new Uint8Array(4096);
+function decodeText(view, start, length) {
+    const buf = view.buffer;
+    if (typeof SharedArrayBuffer !== "undefined" && buf instanceof SharedArrayBuffer) {
+        const src = new Uint8Array(buf, start, length);
+        if (length <= textScratch.length) {
+            textScratch.set(src);
+            return decoder.decode(textScratch.subarray(0, length));
+        }
+        return decoder.decode(src.slice());
+    }
+    return decoder.decode(new Uint8Array(buf, start, length));
+}
+const SCALAR_BOOL = { size: 1, isNumber: false, get: (v, at) => v.getUint8(at) !== 0, set: (v, at, x) => v.setUint8(at, x ? 1 : 0) };
+const SCALAR_I64 = { size: 8, isNumber: false, get: (v, at) => v.getBigInt64(at, true), set: (v, at, x) => v.setBigInt64(at, BigInt(x), true) };
+const SCALAR_U64 = { size: 8, isNumber: false, get: (v, at) => v.getBigUint64(at, true), set: (v, at, x) => v.setBigUint64(at, BigInt(x), true) };
+const SCALAR_F64 = { size: 8, isNumber: true, get: (v, at) => v.getFloat64(at, true), set: (v, at, x) => v.setFloat64(at, Number(x), true) };
+const SCALAR_F32 = { size: 4, isNumber: true, typed: Float32Array, get: (v, at) => v.getFloat32(at, true), set: (v, at, x) => v.setFloat32(at, Number(x), true) };
+const SCALAR_I8 = { size: 1, isNumber: true, get: (v, at) => v.getInt8(at), set: (v, at, x) => v.setInt8(at, Number(x)) };
+const SCALAR_U8 = { size: 1, isNumber: true, get: (v, at) => v.getUint8(at), set: (v, at, x) => v.setUint8(at, Number(x)) };
+const SCALAR_I16 = { size: 2, isNumber: true, get: (v, at) => v.getInt16(at, true), set: (v, at, x) => v.setInt16(at, Number(x), true) };
+const SCALAR_U16 = { size: 2, isNumber: true, get: (v, at) => v.getUint16(at, true), set: (v, at, x) => v.setUint16(at, Number(x), true) };
+const SCALAR_I32 = { size: 4, isNumber: true, typed: Int32Array, get: (v, at) => v.getInt32(at, true), set: (v, at, x) => v.setInt32(at, Number(x), true) };
+const SCALAR_U32 = { size: 4, isNumber: true, typed: Uint32Array, get: (v, at) => v.getUint32(at, true), set: (v, at, x) => v.setUint32(at, Number(x), true) };
+const READ_BOOL = (_p, v, at) => v.getUint8(at) !== 0;
+const READ_I64 = (_p, v, at) => v.getBigInt64(at, true);
+const READ_U64 = (_p, v, at) => v.getBigUint64(at, true);
+const READ_F64 = (_p, v, at) => v.getFloat64(at, true);
+const READ_F32 = (_p, v, at) => v.getFloat32(at, true);
+const READ_I8 = (_p, v, at) => v.getInt8(at);
+const READ_U8 = (_p, v, at) => v.getUint8(at);
+const READ_I16 = (_p, v, at) => v.getInt16(at, true);
+const READ_U16 = (_p, v, at) => v.getUint16(at, true);
+const READ_I32 = (_p, v, at) => v.getInt32(at, true);
+const READ_U32 = (_p, v, at) => v.getUint32(at, true);
+const READ_VEC2_F32 = (_p, v, at) => new Vec2(v.getFloat32(at, true), v.getFloat32(at + 4, true));
+const READ_VEC3_F32 = (_p, v, at) => new Vec3(v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true));
+const READ_QUAT_F32 = (_p, v, at) => new Quat(v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true), v.getFloat32(at + 12, true));
+const READ_TEXT = (packet, view, at) => {
+    const handle = view.getUint32(at, true);
+    if (!handle || packet.strings < 0 || handle > packet.stringsCount)
+        return "";
+    const entryAt = packet.stringsEntries + (handle - 1) * 8;
+    const length = view.getUint32(entryAt + 4, true);
+    if (!length)
+        return "";
+    const offset = view.getUint32(entryAt, true);
+    return decodeText(view, view.byteOffset + packet.stringsData + offset, length);
+};
+const READ_ENTITY_RAW = (packet, view, at) => packet.entityOf(view.getUint32(at, true), view.getUint32(at + 4, true), view.getUint32(at + 8, true), view.getUint32(at + 12, true));
+function scalarFieldReader(scalar) {
+    if (scalar === SCALAR_I32)
+        return READ_I32;
+    if (scalar === SCALAR_F32)
+        return READ_F32;
+    if (scalar === SCALAR_U32)
+        return READ_U32;
+    if (scalar === SCALAR_BOOL)
+        return READ_BOOL;
+    if (scalar === SCALAR_F64)
+        return READ_F64;
+    if (scalar === SCALAR_I64)
+        return READ_I64;
+    if (scalar === SCALAR_U64)
+        return READ_U64;
+    if (scalar === SCALAR_U8)
+        return READ_U8;
+    if (scalar === SCALAR_I8)
+        return READ_I8;
+    if (scalar === SCALAR_I16)
+        return READ_I16;
+    if (scalar === SCALAR_U16)
+        return READ_U16;
+    const get = scalar.get;
+    return (_p, v, at) => get(v, at);
+}
 function scalarOf(kind, type, size) {
     const base = type.replace(/[0-9]+$/, ""); // float3's numbers are floats
-    if (kind === "bool" || base === "bool") {
-        return { size: 1, get: (v, at) => v.getUint8(at) !== 0, set: (v, at, x) => v.setUint8(at, x ? 1 : 0) };
-    }
-    if (kind === "long" || base === "long" || base === "ulong") {
-        const unsigned = base === "ulong";
-        return {
-            size: 8,
-            get: (v, at) => unsigned ? v.getBigUint64(at, true) : v.getBigInt64(at, true),
-            set: (v, at, x) => unsigned ? v.setBigUint64(at, BigInt(x), true) : v.setBigInt64(at, BigInt(x), true),
-        };
-    }
-    if (kind === "double" || base === "double" || (kind === "float" && size === 8)) {
-        return { size: 8, get: (v, at) => v.getFloat64(at, true), set: (v, at, x) => v.setFloat64(at, Number(x), true) };
-    }
-    if (kind === "float" || base === "float") {
-        return { size: 4, get: (v, at) => v.getFloat32(at, true), set: (v, at, x) => v.setFloat32(at, Number(x), true) };
-    }
-    if (kind === "byte" || base === "byte" || size === 1) {
-        return base === "sbyte"
-            ? { size: 1, get: (v, at) => v.getInt8(at), set: (v, at, x) => v.setInt8(at, Number(x)) }
-            : { size: 1, get: (v, at) => v.getUint8(at), set: (v, at, x) => v.setUint8(at, Number(x)) };
-    }
-    if (size === 2) {
-        return base === "ushort"
-            ? { size: 2, get: (v, at) => v.getUint16(at, true), set: (v, at, x) => v.setUint16(at, Number(x), true) }
-            : { size: 2, get: (v, at) => v.getInt16(at, true), set: (v, at, x) => v.setInt16(at, Number(x), true) };
-    }
-    if (size === 4) {
-        return base === "uint" || base === "PlayerID"
-            ? { size: 4, get: (v, at) => v.getUint32(at, true), set: (v, at, x) => v.setUint32(at, Number(x), true) }
-            : { size: 4, get: (v, at) => v.getInt32(at, true), set: (v, at, x) => v.setInt32(at, Number(x), true) };
-    }
+    if (kind === "bool" || base === "bool")
+        return SCALAR_BOOL;
+    if (kind === "long" || base === "long" || base === "ulong")
+        return base === "ulong" ? SCALAR_U64 : SCALAR_I64;
+    if (kind === "double" || base === "double" || (kind === "float" && size === 8))
+        return SCALAR_F64;
+    if (kind === "float" || base === "float")
+        return SCALAR_F32;
+    if (kind === "byte" || base === "byte" || size === 1)
+        return base === "sbyte" ? SCALAR_I8 : SCALAR_U8;
+    if (size === 2)
+        return base === "ushort" ? SCALAR_U16 : SCALAR_I16;
+    if (size === 4)
+        return base === "uint" || base === "PlayerID" ? SCALAR_U32 : SCALAR_I32;
     return null;
 }
 /** Drops layout-version tags (e.g. "Map<string, int>#map-order-2" -> "Map<string, int>"). */
@@ -68,18 +128,76 @@ function splitMapTypes(text) {
     }
     return null;
 }
+/** Whether a list's element is a number, a bool or a vector of them: read and written with one reader for the whole list. */
+function plainScalar(element) {
+    if (element.kind === "enum" || element.kind === "text" || element.kind === "entity" || element.type === "quaternion")
+        return null;
+    const dim = Math.max(1, element.dim);
+    return dim > 3 ? null : scalarOf(element.kind, element.type, element.size / dim);
+}
+/**
+ * Writes a list of 4-byte numbers, or of vectors of them, into `bytes` (new, so aligned) as one array. False, with
+ * nothing decided, where an element isn't a finite number or a vector of them: writing each alone says which.
+ */
+function plainListInto(bytes, given, element) {
+    const scalar = plainScalar(element);
+    const dim = Math.max(1, element.dim);
+    if (!scalar?.typed || element.size !== dim * 4)
+        return false;
+    const typed = new scalar.typed(bytes.buffer);
+    if (dim === 1) {
+        for (let i = 0; i < given.length; i++) {
+            const value = given[i];
+            if (typeof value !== "number" || !Number.isFinite(value))
+                return false;
+            typed[i] = value;
+        }
+        return true;
+    }
+    for (let i = 0; i < given.length; i++) {
+        const vector = given[i];
+        if (!vector || typeof vector !== "object")
+            return false;
+        for (let part = 0; part < dim; part++) {
+            const value = vector[VECTOR[part]];
+            if (typeof value !== "number" || !Number.isFinite(value))
+                return false;
+            typed[i * dim + part] = value;
+        }
+    }
+    return true;
+}
 /** @internal The game's values, read and written by the schema. */
 export class Values {
     types;
-    simulated;
     enums = new Map();
     flags;
-    constructor(types, enums, flags, simulated = false) {
+    simulated;
+    freeze;
+    cloneMaps;
+    resolveEntity;
+    recordReaders;
+    structReaders;
+    compilingStructs = new Set();
+    constructor(types, enums, flags, options = false) {
         this.types = types;
-        this.simulated = simulated;
         for (const e of enums)
             this.enums.set(e.name, e);
         this.flags = new Set(flags);
+        if (typeof options === "boolean") {
+            this.simulated = options;
+            this.freeze = false;
+            this.cloneMaps = false;
+            this.resolveEntity = undefined;
+        }
+        else {
+            this.simulated = options.simulated ?? false;
+            this.freeze = options.freeze ?? false;
+            this.cloneMaps = options.cloneMaps ?? false;
+            this.resolveEntity = options.resolveEntity;
+        }
+        this.recordReaders = new Array(types.length);
+        this.structReaders = new Array(types.length);
     }
     /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
     typescriptEnum(type) {
@@ -87,108 +205,417 @@ export class Values {
     }
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet, type, at) {
-        const view = packet.view;
-        const out = {};
-        for (const field of this.types[type]?.fields ?? []) {
+        let reader = this.recordReaders[type];
+        if (reader === undefined) {
+            reader = this.compileRecord(type, false, this.cloneMaps);
+            if (type >= 0 && type < this.recordReaders.length)
+                this.recordReaders[type] = reader;
+        }
+        return reader(packet, packet.view, at);
+    }
+    structReader(type) {
+        let reader = this.structReaders[type];
+        if (reader !== undefined)
+            return reader;
+        if (this.compilingStructs.has(type)) {
+            return (p, v, at) => this.structReaders[type](p, v, at);
+        }
+        this.compilingStructs.add(type);
+        try {
+            reader = this.compileRecord(type, this.freeze, false);
+            if (type >= 0 && type < this.structReaders.length)
+                this.structReaders[type] = reader;
+            return reader;
+        }
+        finally {
+            this.compilingStructs.delete(type);
+        }
+    }
+    compileRecord(type, freeze, cloneMaps) {
+        const rawFields = this.types[type]?.fields;
+        if (!rawFields || rawFields.length === 0) {
+            return freeze ? () => EMPTY_FROZEN_OBJECT : () => ({});
+        }
+        const names = [];
+        const offsets = [];
+        const readers = [];
+        const mapKinds = []; // 0 = normal, 1 = Map, 2 = Set
+        let hasClonedMap = false;
+        for (const field of rawFields) {
             if (field.kind === "grid")
                 continue; // Not decoded on the page yet
-            out[field.name] = this.readField(packet, view, field, at + field.offset);
-        }
-        return out;
-    }
-    readField(packet, view, field, at) {
-        switch (field.kind) {
-            case "struct": return this.read(packet, field.ref, at);
-            case "text": {
-                const entry = packet.entry(view.getUint32(at, true));
-                if (!entry)
-                    return "";
-                // Copied out: the browser's decoder won't read memory the program shares with its threads
-                return decoder.decode(new Uint8Array(view.buffer, view.byteOffset + entry.at, entry.length).slice());
+            names.push(field.name);
+            offsets.push(field.offset);
+            readers.push(this.compileField(field));
+            if (cloneMaps && field.kind === "map") {
+                const isSet = baseType(field.type).startsWith("Set<");
+                mapKinds.push(isSet ? 2 : 1);
+                hasClonedMap = true;
             }
-            case "list": {
-                const entry = packet.entry(view.getUint32(at, true));
-                const items = [];
-                if (!entry || !field.element)
-                    return items;
-                const element = field.ref >= 0
-                    ? { ...field, kind: "struct", offset: 0, size: field.element }
-                    : this.elementField(inner(field.type), field.element);
-                for (let i = 0; i + field.element <= entry.length; i += field.element) {
-                    items.push(this.readField(packet, view, element, entry.at + i));
+            else {
+                mapKinds.push(0);
+            }
+        }
+        const n = names.length;
+        if (n === 0)
+            return freeze ? () => EMPTY_FROZEN_OBJECT : () => ({});
+        if (!hasClonedMap) {
+            if (n === 1) {
+                const k0 = names[0], o0 = offsets[0], r0 = readers[0];
+                return freeze
+                    ? (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        return Object.freeze(out);
+                    }
+                    : (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        return out;
+                    };
+            }
+            if (n === 2) {
+                const k0 = names[0], o0 = offsets[0], r0 = readers[0];
+                const k1 = names[1], o1 = offsets[1], r1 = readers[1];
+                return freeze
+                    ? (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        out[k1] = r1(p, v, at + o1);
+                        return Object.freeze(out);
+                    }
+                    : (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        out[k1] = r1(p, v, at + o1);
+                        return out;
+                    };
+            }
+            if (n === 3) {
+                const k0 = names[0], o0 = offsets[0], r0 = readers[0];
+                const k1 = names[1], o1 = offsets[1], r1 = readers[1];
+                const k2 = names[2], o2 = offsets[2], r2 = readers[2];
+                return freeze
+                    ? (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        out[k1] = r1(p, v, at + o1);
+                        out[k2] = r2(p, v, at + o2);
+                        return Object.freeze(out);
+                    }
+                    : (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        out[k1] = r1(p, v, at + o1);
+                        out[k2] = r2(p, v, at + o2);
+                        return out;
+                    };
+            }
+            if (n === 4) {
+                const k0 = names[0], o0 = offsets[0], r0 = readers[0];
+                const k1 = names[1], o1 = offsets[1], r1 = readers[1];
+                const k2 = names[2], o2 = offsets[2], r2 = readers[2];
+                const k3 = names[3], o3 = offsets[3], r3 = readers[3];
+                return freeze
+                    ? (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        out[k1] = r1(p, v, at + o1);
+                        out[k2] = r2(p, v, at + o2);
+                        out[k3] = r3(p, v, at + o3);
+                        return Object.freeze(out);
+                    }
+                    : (p, v, at) => {
+                        const out = {};
+                        out[k0] = r0(p, v, at + o0);
+                        out[k1] = r1(p, v, at + o1);
+                        out[k2] = r2(p, v, at + o2);
+                        out[k3] = r3(p, v, at + o3);
+                        return out;
+                    };
+            }
+            return freeze
+                ? (p, v, at) => {
+                    const out = {};
+                    for (let i = 0; i < n; i++)
+                        out[names[i]] = readers[i](p, v, at + offsets[i]);
+                    return Object.freeze(out);
                 }
-                return items;
+                : (p, v, at) => {
+                    const out = {};
+                    for (let i = 0; i < n; i++)
+                        out[names[i]] = readers[i](p, v, at + offsets[i]);
+                    return out;
+                };
+        }
+        return (p, v, at) => {
+            const out = {};
+            for (let i = 0; i < n; i++) {
+                const val = readers[i](p, v, at + offsets[i]);
+                const kind = mapKinds[i];
+                if (kind === 1) {
+                    const src = val;
+                    Object.defineProperty(out, names[i], { enumerable: true, get: () => new Map(src) });
+                }
+                else if (kind === 2) {
+                    const src = val;
+                    Object.defineProperty(out, names[i], { enumerable: true, get: () => new Set(src) });
+                }
+                else {
+                    out[names[i]] = val;
+                }
+            }
+            return freeze ? Object.freeze(out) : out;
+        };
+    }
+    compileField(field) {
+        const freeze = this.freeze;
+        switch (field.kind) {
+            case "struct":
+                return this.structReader(field.ref);
+            case "text":
+                return READ_TEXT;
+            case "list": {
+                const stride = field.element;
+                if (!stride)
+                    return freeze ? () => EMPTY_FROZEN_ARRAY : () => [];
+                const ref = field.ref;
+                if (ref >= 0) {
+                    let elemRead;
+                    return (packet, view, at) => {
+                        const handle = view.getUint32(at, true);
+                        if (!handle || packet.strings < 0 || handle > packet.stringsCount) {
+                            return freeze ? EMPTY_FROZEN_ARRAY : [];
+                        }
+                        const entryAt = packet.stringsEntries + (handle - 1) * 8;
+                        const length = view.getUint32(entryAt + 4, true);
+                        const count = Math.floor(length / stride);
+                        if (!count)
+                            return freeze ? EMPTY_FROZEN_ARRAY : [];
+                        const dataAt = packet.stringsData + view.getUint32(entryAt, true);
+                        const read = elemRead ?? (elemRead = this.structReader(ref));
+                        const items = new Array(count);
+                        for (let i = 0, p = dataAt; i < count; i++, p += stride)
+                            items[i] = read(packet, view, p);
+                        return freeze ? Object.freeze(items) : items;
+                    };
+                }
+                const element = this.elementField(inner(field.type), stride);
+                const scalar = plainScalar(element);
+                if (scalar) {
+                    const dim = Math.max(1, element.dim);
+                    const typedCtor = scalar.typed;
+                    const get = scalar.get;
+                    if (dim === 1) {
+                        const aligned = !!typedCtor && stride === 4;
+                        return (packet, view, at) => {
+                            const handle = view.getUint32(at, true);
+                            if (!handle || packet.strings < 0 || handle > packet.stringsCount) {
+                                return freeze ? EMPTY_FROZEN_ARRAY : [];
+                            }
+                            const entryAt = packet.stringsEntries + (handle - 1) * 8;
+                            const length = view.getUint32(entryAt + 4, true);
+                            const count = Math.floor(length / stride);
+                            if (!count)
+                                return freeze ? EMPTY_FROZEN_ARRAY : [];
+                            const dataAt = packet.stringsData + view.getUint32(entryAt, true);
+                            const items = new Array(count);
+                            const from = view.byteOffset + dataAt;
+                            if (aligned && (from & 3) === 0) {
+                                const typed = new typedCtor(view.buffer, from, count);
+                                for (let i = 0; i < count; i++)
+                                    items[i] = typed[i];
+                            }
+                            else {
+                                for (let i = 0, p = dataAt; i < count; i++, p += stride)
+                                    items[i] = get(view, p);
+                            }
+                            return freeze ? Object.freeze(items) : items;
+                        };
+                    }
+                    if (scalar.isNumber) {
+                        const part = scalar.size;
+                        const aligned = !!typedCtor && stride === dim * 4;
+                        return (packet, view, at) => {
+                            const handle = view.getUint32(at, true);
+                            if (!handle || packet.strings < 0 || handle > packet.stringsCount) {
+                                return freeze ? EMPTY_FROZEN_ARRAY : [];
+                            }
+                            const entryAt = packet.stringsEntries + (handle - 1) * 8;
+                            const length = view.getUint32(entryAt + 4, true);
+                            const count = Math.floor(length / stride);
+                            if (!count)
+                                return freeze ? EMPTY_FROZEN_ARRAY : [];
+                            const dataAt = packet.stringsData + view.getUint32(entryAt, true);
+                            const items = new Array(count);
+                            const from = view.byteOffset + dataAt;
+                            if (aligned && (from & 3) === 0) {
+                                const typed = new typedCtor(view.buffer, from, count * dim);
+                                if (dim === 2) {
+                                    for (let i = 0, j = 0; i < count; i++, j += 2)
+                                        items[i] = new Vec2(typed[j], typed[j + 1]);
+                                }
+                                else {
+                                    for (let i = 0, j = 0; i < count; i++, j += 3)
+                                        items[i] = new Vec3(typed[j], typed[j + 1], typed[j + 2]);
+                                }
+                            }
+                            else if (dim === 2) {
+                                for (let i = 0, p = dataAt; i < count; i++, p += stride) {
+                                    items[i] = new Vec2(get(view, p), get(view, p + part));
+                                }
+                            }
+                            else {
+                                for (let i = 0, p = dataAt; i < count; i++, p += stride) {
+                                    items[i] = new Vec3(get(view, p), get(view, p + part), get(view, p + 2 * part));
+                                }
+                            }
+                            return freeze ? Object.freeze(items) : items;
+                        };
+                    }
+                }
+                const elemRead = this.compileField(element);
+                return (packet, view, at) => {
+                    const handle = view.getUint32(at, true);
+                    if (!handle || packet.strings < 0 || handle > packet.stringsCount) {
+                        return freeze ? EMPTY_FROZEN_ARRAY : [];
+                    }
+                    const entryAt = packet.stringsEntries + (handle - 1) * 8;
+                    const length = view.getUint32(entryAt + 4, true);
+                    const count = Math.floor(length / stride);
+                    if (!count)
+                        return freeze ? EMPTY_FROZEN_ARRAY : [];
+                    const dataAt = packet.stringsData + view.getUint32(entryAt, true);
+                    const items = new Array(count);
+                    for (let i = 0, p = dataAt; i < count; i++, p += stride)
+                        items[i] = elemRead(packet, view, p);
+                    return freeze ? Object.freeze(items) : items;
+                };
             }
             case "map": {
                 const type = baseType(field.type);
                 const isSet = type.startsWith("Set<") && type.endsWith(">");
-                const entry = packet.entry(view.getUint32(at, true));
                 if (isSet) {
-                    const out = new Set();
-                    if (!entry || entry.length < 8)
-                        return out;
-                    const count = view.getUint32(entry.at, true);
                     const keyField = this.typeField(inner(type));
-                    if (!keyField.size)
+                    const keySize = keyField.size;
+                    if (!keySize)
+                        return () => new Set();
+                    let keyRead;
+                    return (packet, view, at) => {
+                        const out = new Set();
+                        const handle = view.getUint32(at, true);
+                        if (!handle || packet.strings < 0 || handle > packet.stringsCount)
+                            return out;
+                        const entryAt = packet.stringsEntries + (handle - 1) * 8;
+                        const length = view.getUint32(entryAt + 4, true);
+                        if (length < 8)
+                            return out;
+                        const dataAt = packet.stringsData + view.getUint32(entryAt, true);
+                        const count = view.getUint32(dataAt, true);
+                        if (!count)
+                            return out;
+                        const readKey = keyRead ?? (keyRead = this.compileField(keyField));
+                        const limit = Math.min(count, Math.floor((length - 8) / keySize));
+                        for (let i = 0, p = dataAt + 8; i < limit; i++, p += keySize)
+                            out.add(readKey(packet, view, p));
                         return out;
-                    for (let i = 0; i < count && 8 + (i + 1) * keyField.size <= entry.length; i++) {
-                        out.add(this.readField(packet, view, keyField, entry.at + 8 + i * keyField.size));
-                    }
-                    return out;
+                    };
                 }
-                const out = new Map();
-                if (!entry || entry.length < 8)
-                    return out;
-                const count = view.getUint32(entry.at, true);
                 const pair = splitMapTypes(inner(type));
                 if (!pair)
-                    return out;
+                    return () => new Map();
                 const keyField = this.typeField(pair[0]);
                 const valField = this.typeField(pair[1]);
-                if (!keyField.size || !valField.size)
+                const keySize = keyField.size, valSize = valField.size;
+                if (!keySize || !valSize)
+                    return () => new Map();
+                let keyRead;
+                let valRead;
+                return (packet, view, at) => {
+                    const out = new Map();
+                    const handle = view.getUint32(at, true);
+                    if (!handle || packet.strings < 0 || handle > packet.stringsCount)
+                        return out;
+                    const entryAt = packet.stringsEntries + (handle - 1) * 8;
+                    const length = view.getUint32(entryAt + 4, true);
+                    if (length < 8)
+                        return out;
+                    const dataAt = packet.stringsData + view.getUint32(entryAt, true);
+                    const count = view.getUint32(dataAt, true);
+                    if (!count)
+                        return out;
+                    const readKey = keyRead ?? (keyRead = this.compileField(keyField));
+                    const readVal = valRead ?? (valRead = this.compileField(valField));
+                    const keysBytes = (count * keySize + 7) & ~7;
+                    const valsBase = dataAt + 8 + keysBytes;
+                    const availVals = length - 8 - keysBytes;
+                    const limit = availVals <= 0 ? 0 : Math.min(count, Math.floor(availVals / valSize));
+                    for (let i = 0, kp = dataAt + 8, vp = valsBase; i < limit; i++, kp += keySize, vp += valSize) {
+                        out.set(readKey(packet, view, kp), readVal(packet, view, vp));
+                    }
                     return out;
-                const keysBytes = (count * keyField.size + 7) & ~7;
-                for (let i = 0; i < count && 8 + keysBytes + (i + 1) * valField.size <= entry.length; i++) {
-                    const k = this.readField(packet, view, keyField, entry.at + 8 + i * keyField.size);
-                    const v = this.readField(packet, view, valField, entry.at + 8 + keysBytes + i * valField.size);
-                    out.set(k, v);
-                }
-                return out;
+                };
             }
-            case "entity":
-                return packet.entityOf(view.getUint32(at, true), view.getUint32(at + 4, true), view.getUint32(at + 8, true), view.getUint32(at + 12, true));
+            case "entity": {
+                const resolve = this.resolveEntity;
+                if (resolve) {
+                    return (packet, view, at) => {
+                        const e = packet.entityOf(view.getUint32(at, true), view.getUint32(at + 4, true), view.getUint32(at + 8, true), view.getUint32(at + 12, true));
+                        return e ? resolve(e) : null;
+                    };
+                }
+                return READ_ENTITY_RAW;
+            }
             case "enum": {
                 const scalar = scalarOf("int", "int", field.size);
-                const number = scalar.get(view, at);
-                if (this.flags.has(field.type) || this.typescriptEnum(field.type))
-                    return number;
+                if (this.flags.has(field.type) || this.typescriptEnum(field.type)) {
+                    return scalarFieldReader(scalar);
+                }
                 const e = this.enums.get(field.type);
-                const i = e ? e.values.indexOf(number) : -1;
-                return e && i >= 0 ? e.members[i] : number;
+                if (!e)
+                    return scalarFieldReader(scalar);
+                const get = scalar.get;
+                const byValue = new Map();
+                for (let i = 0; i < e.values.length; i++)
+                    byValue.set(e.values[i], e.members[i]);
+                return (_p, view, at) => {
+                    const n = get(view, at);
+                    return byValue.get(n) ?? n;
+                };
             }
             default: {
-                if (field.type === "quaternion" && field.size === 16) {
-                    return new Quat(view.getFloat32(at, true), view.getFloat32(at + 4, true), view.getFloat32(at + 8, true), view.getFloat32(at + 12, true));
-                }
+                if (field.type === "quaternion" && field.size === 16)
+                    return READ_QUAT_F32;
                 const dim = Math.max(1, field.dim);
                 const scalar = scalarOf(field.kind, field.type, field.size / dim);
                 if (!scalar)
-                    return undefined;
+                    return () => undefined;
                 if (dim === 1)
-                    return scalar.get(view, at);
-                // The vectors simulated code computes with: float2 and int2 a Vec2, float3 and int3 a Vec3, a quaternion a Quat
-                const part = (i) => scalar.get(view, at + i * scalar.size);
-                const numbers = typeof scalar.get(view, at) === "number";
-                if (numbers && field.type === "quaternion")
-                    return new Quat(part(0), part(1), part(2), part(3));
-                if (numbers && dim === 2)
-                    return new Vec2(part(0), part(1));
-                if (numbers && dim === 3)
-                    return new Vec3(part(0), part(1), part(2));
-                const vector = {};
-                for (let i = 0; i < dim && i < 4; i++)
-                    vector[VECTOR[i]] = scalar.get(view, at + i * scalar.size);
-                return Object.freeze(vector);
+                    return scalarFieldReader(scalar);
+                const get = scalar.get;
+                const step = scalar.size;
+                if (scalar.isNumber) {
+                    if (field.type === "quaternion") {
+                        return (_p, view, at) => new Quat(get(view, at), get(view, at + step), get(view, at + 2 * step), get(view, at + 3 * step));
+                    }
+                    if (dim === 2) {
+                        if (scalar === SCALAR_F32)
+                            return READ_VEC2_F32;
+                        return (_p, view, at) => new Vec2(get(view, at), get(view, at + step));
+                    }
+                    if (dim === 3) {
+                        if (scalar === SCALAR_F32)
+                            return READ_VEC3_F32;
+                        return (_p, view, at) => new Vec3(get(view, at), get(view, at + step), get(view, at + 2 * step));
+                    }
+                }
+                const count = Math.min(dim, 4);
+                return (_p, view, at) => {
+                    const vector = {};
+                    for (let i = 0; i < count; i++)
+                        vector[VECTOR[i]] = get(view, at + i * step);
+                    return Object.freeze(vector);
+                };
             }
         }
     }
@@ -234,9 +661,10 @@ export class Values {
     }
     /**
      * The bytes `values` are sent as for the command `type` (`name` in messages): its value, its declared defaults
-     * where `values` leaves a field out, then its text and lists, as purr_embed_command takes them.
+     * where `values` leaves a field out, then its text and lists, as purr_embed_command takes them. `written` has
+     * the name a message says for a field the game names otherwise than the developer did (a worker's `input`, `input_` there).
      */
-    write(type, name, values, texts) {
+    write(type, name, values, texts, written) {
         const schema = this.types[type];
         const value = new Uint8Array(schema.size);
         if (schema.defaults) {
@@ -257,7 +685,7 @@ export class Values {
                 given = texts[field.name];
             if (given === undefined)
                 continue; // Its declared default, or zero
-            this.writeField(view, field, field.offset, given, `${name}'s ${field.name}`, tail);
+            this.writeField(view, field, field.offset, given, `${name}'s ${written?.[field.name] ?? field.name}`, tail);
         }
         // The tail: a count, its {offset, length} entries, then their bytes, each from a multiple of 8
         if (!tail.length)
@@ -315,7 +743,39 @@ export class Values {
                 const element = field.ref >= 0
                     ? { ...field, kind: "struct", offset: 0, size: field.element }
                     : this.elementField(inner(field.type), field.element);
-                given.forEach((item, i) => this.writeField(items, element, i * field.element, item, `${what}[${i}]`, tail));
+                // Numbers and vectors go as one array; where one of them is wrong, each is written alone to say which
+                if (field.ref >= 0 || !plainListInto(bytes, given, element)) {
+                    given.forEach((item, i) => this.writeField(items, element, i * field.element, item, `${what}[${i}]`, tail));
+                }
+                tail.push(bytes);
+                view.setUint32(at, tail.length, true);
+                return;
+            }
+            case "map": {
+                // Its count, 0, its keys side by side (to 8 bytes), then its values; a Set its keys alone (a worker's inputs)
+                const type = baseType(field.type);
+                const isSet = type.startsWith("Set<");
+                if (!(isSet ? given instanceof Set : given instanceof Map))
+                    throw wrong(`a ${isSet ? "Set" : "Map"} (${type})`);
+                const entries = given;
+                if (!entries.size)
+                    return;
+                const pair = isSet ? null : splitMapTypes(inner(type));
+                const keyField = this.typeField(isSet ? inner(type) : pair?.[0] ?? "");
+                const valueField = pair ? this.typeField(pair[1]) : null;
+                if (!keyField.size || (!isSet && !valueField?.size))
+                    throw new PurrError("PWB0013", `${what} is a ${type}, which the page can't send`);
+                const keys = (entries.size * keyField.size + 7) & ~7;
+                const bytes = new Uint8Array(8 + keys + (valueField ? entries.size * valueField.size : 0));
+                const items = new DataView(bytes.buffer);
+                items.setUint32(0, entries.size, true);
+                let i = 0;
+                for (const [key, value] of entries.entries()) {
+                    this.writeField(items, keyField, 8 + i * keyField.size, key, `a key of ${what} (${described(key)})`, tail);
+                    if (valueField)
+                        this.writeField(items, valueField, 8 + keys + i * valueField.size, value, `${what}.get(${described(key)})`, tail);
+                    i++;
+                }
                 tail.push(bytes);
                 view.setUint32(at, tail.length, true);
                 return;

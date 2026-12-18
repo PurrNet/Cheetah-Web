@@ -6,6 +6,8 @@ import ts from "@typescript/typescript6";
 /** A type the match holds. */
 export type PType =
     | { readonly k: "shared"; readonly name: string }
+    /** A struct declared in TypeScript, `type Cell = { x: i32; y: i32 }`: a value the match copies where TypeScript would share it. */
+    | { readonly k: "struct"; readonly of: SimStruct }
     | { readonly k: "float" }
     | { readonly k: "int" }
     | { readonly k: "bool" }
@@ -40,6 +42,11 @@ export type PType =
     | { readonly k: "set"; readonly of: PType }
     | { readonly k: "entity"; readonly of: SimClass | null }
     | { readonly k: "devices" }
+    /** `devices.camera` and `devices.screen`: the page's camera, the local singleton PurrPageCamera an input's Sample takes. */
+    | { readonly k: "camera" }
+    | { readonly k: "screen" }
+    /** A ray, as `camera.pointerRay()` gives it: PurrRay. */
+    | { readonly k: "ray" }
     | { readonly k: "input"; readonly of: SimClass }
     /** An event: one of Events' (`of` null), a physics event (`physics`: 2 | 3), or a class that extends MatchEvent. */
     | { readonly k: "event"; readonly name: string; readonly of: SimClass | null; readonly physics?: 2 | 3 }
@@ -97,6 +104,7 @@ export function purrType(type: PType): string {
     case "enum": return purrWord(type.of.name.text);
     case "void": return "void";
     case "shared": return type.name;
+    case "struct": return type.of.name;
     case "geoMesh": return "Geometry.Mesh";
     case "geoBounds": return "Geometry.Bounds";
     case "navMesh": return "Navigation.NavMesh";
@@ -117,6 +125,8 @@ export function purrType(type: PType): string {
     case "set": return `Set<${purrKeyType(type.of)}>`;
     case "entity": return type.of ? `Entity<${type.of.name}>` : "Entity";
     case "devices": return "Devices";
+    case "camera": case "screen": return "PurrPageCamera";
+    case "ray": return "PurrRay";
     case "input": return type.of.name;
     case "event": return type.name;
     case "bodyType": return "BodyType";
@@ -140,6 +150,7 @@ export function spoken(type: PType): string {
     case "enum": return `a ${type.of.name.text} value`;
     case "void": return "nothing";
     case "shared": return type.name;
+    case "struct": return articled(type.of.name);
     case "geoMesh": return "a Geometry.Mesh";
     case "geoBounds": return "a Geometry.Bounds";
     case "navMesh": return "a Navigation.NavMesh";
@@ -160,6 +171,9 @@ export function spoken(type: PType): string {
     case "set": return "a Set";
     case "entity": return type.of ? `a ${type.of.name}` : "an entity";
     case "devices": return "the devices";
+    case "camera": return "the camera";
+    case "screen": return "the screen";
+    case "ray": return "a Ray";
     case "input": return `a ${type.of.name}`;
     case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
     case "bodyType": return "a BodyType";
@@ -169,9 +183,15 @@ export function spoken(type: PType): string {
     }
 }
 
+/** A name with its article: a Cell, an Input. */
+export function articled(name: string): string {
+    return `${/^[AEIOUaeiou]/.test(name) ? "an" : "a"} ${name}`;
+}
+
 export function sameType(a: PType, b: PType): boolean {
     if (a.k !== b.k) return false;
     if (a.k === "shared" && b.k === "shared") return a.name === b.name;
+    if (a.k === "struct" && b.k === "struct") return a.of === b.of;
     if (a.k === "enum" && b.k === "enum") return a.of === b.of;
     if (a.k === "entity" && b.k === "entity") return a.of === b.of;
     if (a.k === "input" && b.k === "input") return a.of === b.of;
@@ -185,6 +205,43 @@ export function sameType(a: PType, b: PType): boolean {
     return true;
 }
 
+/**
+ * A struct declared in TypeScript (notes/three/structs.md): `type Cell = { x: i32; y: i32 }`, or an interface of that
+ * shape. Its name and its fields' are Purr's too, since the page reads its values by them.
+ */
+export interface SimStruct {
+    readonly name: string;
+    readonly node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
+    /** In the order they're written. Filled as it is read, so a struct may hold a list of itself. */
+    readonly fields: SimStructField[];
+    /** Something of it was refused, where it is declared: what uses it says nothing more. */
+    broken: boolean;
+    readonly doc: string;
+}
+
+export interface SimStructField {
+    readonly name: string;
+    readonly type: PType;
+    readonly node: ts.PropertySignature;
+    readonly doc: string;
+}
+
+/**
+ * Whether a value of `type` holds text or a container, itself or in a struct's field: what purr changes whole in a
+ * list's element, and what an input can't hold. `shared`: a shared library's structs' fields (Shared.fields).
+ */
+export function holdsText(type: PType, shared: ReadonlyMap<string, PType>): boolean {
+    switch (type.k) {
+    case "text": case "list": case "map": case "set": case "geoMesh": case "navMesh": case "navPath": return true;
+    case "struct": return type.of.fields.some(f => holdsText(f.type, shared));
+    case "shared": {
+        for (const [field, of] of shared) if (field.startsWith(type.name + ".") && holdsText(of, shared)) return true;
+        return false;
+    }
+    default: return false;
+    }
+}
+
 export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
     readonly name: string;
@@ -196,8 +253,36 @@ export interface SimField {
     readonly isStatic: boolean;
 }
 
-/** `local`: an `@on(...) @local` method, this machine's as it hears the event. */
-export type MethodKind = "simulate" | "on" | "command" | "view" | "local" | "helper" | "sample";
+/**
+ * `local`: an `@on(...) @local` method, this machine's as it hears the event. `viewCall`: a `@viewCall` method, the
+ * page's, which simulated code calls as a View (notes/three/view-calls.md). `worker`: a `@worker`, long work off the
+ * page's thread that the page awaits, never part of the match (notes/three/workers.md).
+ */
+export type MethodKind = "simulate" | "on" | "command" | "view" | "local" | "viewCall" | "helper" | "sample" | "worker";
+
+/** What a `@viewCall` method's event carries, as a View's does. */
+export const CARRIED: readonly string[] = ["float", "int", "bool", "vec2", "vec3", "quat", "player", "enum", "entity", "text", "list", "map", "set",
+                                           "struct"];
+
+/**
+ * A `@viewCall` method's event in Purr, PurrShown_Knight_c0, and its number: its place among its class's own. (A
+ * View's lambda is PurrShown_Knight_0: no name of one is another's.)
+ */
+export function viewCallEvent(method: SimMethod): { readonly event: string; readonly line: number } {
+    const root = viewCallRoot(method);
+    const line = root.owner.methods.filter(m => m.kind === "viewCall" && viewCallRoot(m) === m).indexOf(root);
+    return { event: `PurrShown_${root.owner.name}_c${line}`, line };
+}
+
+/** The `@viewCall` method a call of `method` sends for: the one that has the mark, where `method` overrides it. */
+export function viewCallRoot(method: SimMethod): SimMethod {
+    let root = method;
+    for (let at = method.owner.base; at; at = at.base) {
+        const above = at.methods.find(m => m.name === method.name && m.kind === "viewCall");
+        if (above) root = above;
+    }
+    return root;
+}
 
 export interface SimParam {
     readonly name: string;
@@ -228,8 +313,10 @@ export interface SimMethod {
         readonly isStatic: boolean;
         readonly paramCount: 0 | 1 | 2;
     };
-    /** `@on(...) @local @verified`: heard once the server confirmed the event's tick. */
+    /** `@on(...) @local @verified`, `@viewCall({ verified: true })`: heard once the server confirmed the event's tick. */
     readonly verified: boolean;
+    /** `@worker({ priority: "urgent" })`: the priority of its calls that say none; absent, normal. */
+    readonly priority?: "normal" | "urgent" | "background";
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
     readonly withOwnership: boolean;
     /** `async` simulated method or `@on(...)` handler (may `await Match.wait(...)` / `await Match.nextTick()`). */
@@ -244,6 +331,10 @@ export interface SimMethod {
     /** `@after(...)` and `@before(...)`: the systems or handlers it runs after and before, by their names in Purr. */
     readonly after: string[];
     readonly before: string[];
+    /** `@after(Stages.Tick)`: after every other @simulate method, or, before a step, every one but those after it. */
+    afterTick?: boolean;
+    /** ...and what its other `@after(...)` marks name, which it is after either way. */
+    ownAfter?: string[];
     /** `abstract armor(): i32;`: no body, a class under gives it one (notes/three/inheritance.md). */
     readonly isAbstract: boolean;
 }

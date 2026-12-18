@@ -32,7 +32,7 @@ export var Geometry;
         }
         addBox(_center, _size) { throw simulatedOnly("Geometry.Mesh.addBox"); }
         addGrid(..._args) { throw simulatedOnly("Geometry.Mesh.addGrid"); }
-        addSphere(_center, _radius, _rings, _segments) { throw simulatedOnly("Geometry.Mesh.addSphere"); }
+        addSphere(_center, _radius, _segments, _rings) { throw simulatedOnly("Geometry.Mesh.addSphere"); }
         addCylinder(_center, _radius, _height, _segments) { throw simulatedOnly("Geometry.Mesh.addCylinder"); }
         append(_other) { throw simulatedOnly("Geometry.Mesh.append"); }
         weld(_tolerance = 0) { throw simulatedOnly("Geometry.Mesh.weld"); }

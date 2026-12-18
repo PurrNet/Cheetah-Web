@@ -39,6 +39,8 @@ export declare class Shared {
     readonly fields: Map<string, PType>;
     readonly helpers: Map<string, Helper>;
     readonly enums: Set<string>;
+    /** The components among `types`: the match's own, which a worker can't take. */
+    readonly components: Set<string>;
     readonly text: string;
     constructor(file?: string, declarations?: Declaration[], key?: string, packageArgs?: string[]);
     conflict(program: ts.Program): (Declaration & {

@@ -42,6 +42,9 @@ export class PageDevices {
     target;
     canvas;
     keys = new Uint8Array(16);
+    // Keys and buttons that went down since the last write: a tap that's down and up again between two frames is
+    // still down in the next frame's input, so the game's `pressed` hears it
+    keysTapped = new Uint8Array(16);
     mouseX = 0;
     mouseY = 0;
     wheelX = 0;
@@ -49,6 +52,7 @@ export class PageDevices {
     movedX = 0;
     movedY = 0;
     mouseButtons = 0;
+    mouseTapped = 0;
     text = [];
     touches = [];
     touchscreen = typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
@@ -77,7 +81,8 @@ export class PageDevices {
         // A page that loses the keyboard hears no key go up: none stays held
         on(target, "blur", () => {
             this.keys.fill(0);
-            this.mouseButtons = 0;
+            this.keysTapped.fill(0);
+            this.mouseButtons = this.mouseTapped = 0;
         });
         on(target, "mousemove", event => {
             [this.mouseX, this.mouseY] = this.place(event.clientX, event.clientY);
@@ -86,8 +91,10 @@ export class PageDevices {
         });
         on(area, "mousedown", event => {
             const bit = MOUSE_BUTTON[event.button];
-            if (bit !== undefined)
+            if (bit !== undefined) {
                 this.mouseButtons |= 1 << bit;
+                this.mouseTapped |= 1 << bit;
+            }
         });
         on(target, "mouseup", event => {
             const bit = MOUSE_BUTTON[event.button];
@@ -128,8 +135,10 @@ export class PageDevices {
         const i = KEY_INDEX.get(code);
         if (i === undefined)
             return;
-        if (down)
+        if (down) {
             this.keys[i >> 3] |= 1 << (i & 7);
+            this.keysTapped[i >> 3] |= 1 << (i & 7);
+        }
         else
             this.keys[i >> 3] &= ~(1 << (i & 7));
     }
@@ -137,14 +146,16 @@ export class PageDevices {
     write(buffer, at) {
         const view = new DataView(buffer, at, INPUT_SIZE);
         new Uint8Array(buffer, at, INPUT_SIZE).fill(0);
-        new Uint8Array(buffer, at, 16).set(this.keys);
+        const keys = new Uint8Array(buffer, at, 16);
+        for (let i = 0; i < 16; i++)
+            keys[i] = this.keys[i] | this.keysTapped[i];
         view.setFloat32(16, this.mouseX, true);
         view.setFloat32(20, this.mouseY, true);
         view.setFloat32(24, this.wheelX, true);
         view.setFloat32(28, this.wheelY, true);
         view.setFloat32(32, this.movedX, true);
         view.setFloat32(36, this.movedY, true);
-        view.setUint32(40, this.mouseButtons, true);
+        view.setUint32(40, this.mouseButtons | this.mouseTapped, true);
         view.setUint8(44, this.target.document.pointerLockElement ? 1 : 0);
         view.setUint8(46, this.touchscreen ? 1 : 0);
         // The first gamepad that's connected, by the standard mapping
@@ -176,6 +187,8 @@ export class PageDevices {
             view.setFloat32(place + 12, t.y, true);
         });
         this.wheelX = this.wheelY = this.movedX = this.movedY = 0;
+        this.keysTapped.fill(0);
+        this.mouseTapped = 0;
         this.text.length = 0;
         this.touches.length = 0;
     }

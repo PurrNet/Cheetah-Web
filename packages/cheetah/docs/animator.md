@@ -1,0 +1,95 @@
+<!-- Written by the framework's docs tool from its shared page animator.md: edit that page and write it again, not this file. -->
+
+# Animation the match depends on
+
+Most animation is only looks: play it from this machine's code with the engine's own animation, and nothing changes
+(see [What only this machine shows](views.md)).
+
+Use `PurrAnimator` when the match depends on the animation: a sword that hits at a certain frame, a hand bone that
+holds a hitbox, a step that moves the character. `PurrAnimator` runs the state machine inside the match. It is rolled
+back and replayed with the match, it follows the match's time scale, and the bones on screen follow the match's pose.
+
+## Setting it up
+
+Write the state machine in code with `AnimatorController.define`, and give the entity a `PurrAnimator` that uses it.
+A state's clip can come from a `.glb` or `.gltf` file (`clips: "./knight.glb"` on the controller, `clip: "Swing"` on
+the state), and the bones of the Three.js model follow the match.
+
+## Driving it from simulated code
+
+Set its parameters and read its state in the match, as you would with the engine's own animator:
+
+```ts
+import {
+    AnimatorController, command, defineEntity, MatchEvent, on, PurrAnimator, simulate, Simulated, type i32, type Sender,
+} from "@purrnet/cheetah";
+
+export class SwingHit extends MatchEvent {}
+
+export const AutomatonRig = AnimatorController.define({
+    params: { speed: "float", swing: "trigger" },
+    layers: [{
+        initial: "Idle",
+        states: {
+            Idle:  { duration: 1.0, loop: true },
+            Walk:  { duration: 0.8, loop: true },
+            Swing: { duration: 0.5, events: [{ time: 0.25, event: SwingHit }] },
+        },
+        transitions: [
+            { from: "Idle",  to: "Walk",  when: [["speed", ">", 0.1]], duration: 0.1 },
+            { from: "Walk",  to: "Idle",  when: [["speed", "<=", 0.1]], duration: 0.1 },
+            { from: "*",     to: "Swing", when: ["swing"], duration: 0.05 },
+            { from: "Swing", to: "Idle",  exitTime: 1.0, duration: 0.1 },
+        ],
+    }],
+});
+
+export class Automaton extends Simulated {
+    moveSpeed = 0;
+    swingQueued = false;
+    idle = false;
+    swingHits: i32 = 0;
+
+    @command swing(_sender: Sender) {
+        this.swingQueued = true;
+    }
+
+    @simulate drive(anim: PurrAnimator) {
+        anim.setFloat("speed", this.moveSpeed);
+        if (this.swingQueued) {
+            anim.setTrigger("swing");
+            this.swingQueued = false;
+        }
+        this.idle = anim.getCurrentStateInfo(0).isName("Idle");
+    }
+
+    // The Swing state's event at 0.25 s
+    @on(SwingHit) onSwingHit(_e: SwingHit) {
+        this.swingHits += 1;
+    }
+}
+
+export const AutomatonEntity = defineEntity({
+    automaton: Automaton,
+    anim: new PurrAnimator({ controller: AutomatonRig }),
+});
+```
+
+Take `PurrAnimator` as a parameter of a `@simulate`, `@on` or `@command` method; spawn the entity with
+`AutomatonEntity.spawn({ automaton: {} })`. It has `setFloat`, `setBool`, `setInteger`, `setTrigger`, `resetTrigger`,
+`getCurrentStateInfo`, `getNextStateInfo`, `getTransitionInfo`, `isInTransition`, `play`, `crossFade` and layer
+weights.
+
+## Clip events
+
+A clip event runs a match event at a moment of an animation, on every machine, when the match's animation crosses it.
+
+A state's `events` each name a `MatchEvent` class and a `time` in seconds into the state. Its `@on` methods on that
+entity run when the match crosses that time. An event can also carry a `float`, an `int` and a `string`.
+
+## Bones and time
+
+- **Bones**: the bones of the model are placed from the match's pose every frame, so what a player sees is what the
+  match's hitboxes saw, rollbacks included.
+- **Time**: `PurrAnimator` advances by the match's scaled tick length, so pausing the match (a time scale of `0`)
+  freezes animations and clip events on every machine (see [The match clock](time-scale.md)).
