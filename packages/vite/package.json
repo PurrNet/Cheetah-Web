@@ -1,8 +1,8 @@
 {
   "name": "@purrnet/vite",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "A PurrNet Cheetah game in a Vite project: built as the dev server starts and on each save, its errors in Vite's overlay, and with the project's own build.",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "purr-server": "./bin/purr-server.mjs",

@@ -12,7 +12,7 @@ export { Quat, Vec2, Vec3 } from "./math.js";
 export type { f32, i32 } from "./math.js";
 export {
     after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, onChanged, position, rotation, simulate, Simulated, Stages,
-    verified, view, View, viewCall, withOwnership, worker, Workers,
+    dev, verified, view, View, viewCall, withOwnership, worker, Workers,
 } from "./authoring.js";
 export type {
     Button,

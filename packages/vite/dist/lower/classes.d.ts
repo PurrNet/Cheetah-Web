@@ -52,6 +52,16 @@ export declare class Classes {
     private readonly orders;
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
     private readonly replaces;
+    readonly localCommands: Map<ts.MethodDeclaration, {
+        name: string;
+        args: {
+            name: string;
+            type: string;
+            values?: Record<string, number | string>;
+        }[];
+        isStatic: boolean;
+    }>;
+    private scanLocalCommands;
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above;
     constructor(checker: ts.TypeChecker, files: readonly ts.SourceFile[], shared: Shared);

@@ -37,15 +37,34 @@ export class Needs {
     behaviorAgent: Access = 0;
     readonly behaviorTrees = new Set<SimBehaviorTree>();
     world: Access = 0;
+    /** Components changed through World.Edit, including calls through other references. */
+    readonly edits = new Set<string>();
     /** The entity itself (this): a function is handed it. */
     entity = false;
     /** The components of the entity's other classes it reaches, those above the method's own or under it. */
     readonly components = new Map<SimClass, Access>();
     readonly statics = new Map<SimClass, Access>();
-    /** The classes its loops go through (findAll), and whether a loop reads their fields from the row. */
-    readonly queries = new Map<SimClass, boolean>();
-    /** The defined entities its loops go through (Def.findAll()). */
-    readonly entityQueries = new Map<SimEntity, boolean>();
+    /** One selection per component name. Defined entity markers only need the handle. */
+    readonly queries = new Map<string, boolean>();
+
+    query(name: string, reads = false): void {
+        if (reads || !this.queries.has(name)) this.queries.set(name, reads);
+    }
+
+    borrow(from: Needs): void {
+        for (const [name, reads] of from.queries) this.query(name, reads);
+    }
+
+    /** A helper borrows its caller's rows in the same order as its parameters. */
+    appendQueries(out: string[], as: "parameters" | "arguments"): void {
+        if (!this.queries.size) return;
+        for (const name of [...this.queries.keys()].sort()) {
+            const arg = `purrAll${name}`;
+            out.push(as === "parameters"
+                ? `query (${this.queries.get(name) ? `${name} purr${name}` : `with ${name}`}) ${arg}`
+                : arg);
+        }
+    }
     /** Sibling / ECS component parameters read (1) or written (2) by this method, keyed by TS parameter name. */
     readonly paramAccess = new Map<string, Access>();
     /** Defined entities with compound parts / tilemaps spawned by this code. */
@@ -71,7 +90,7 @@ export class Needs {
         if (this.physics) return "the match's physics";
         if (this.chunksStreaming) return "the match's chunks";
         return this.self || this.transform || this.body || this.capsule || this.entity || this.world || this.behaviorAgent
-            || this.components.size || this.behaviorTrees.size || this.queries.size || this.entityQueries.size
+            || this.components.size || this.behaviorTrees.size || this.queries.size
             || this.attachParts.size ? "the match's entities" : null;
     }
 
@@ -81,10 +100,10 @@ export class Needs {
         this.behaviorAgent = this.world = 0;
         this.time = this.viewTime = this.entity = false;
         this.behaviorTrees.clear();
+        this.edits.clear();
         this.components.clear();
         this.statics.clear();
         this.queries.clear();
-        this.entityQueries.clear();
         this.attachParts.clear();
     }
 
@@ -92,10 +111,18 @@ export class Needs {
         return [this.self, this.transform, this.body, this.capsule, this.physics, this.time, this.viewTime, this.matchTime,
                 this.chunksStreaming, this.behaviorAgent,
                 [...this.behaviorTrees].map(b => b.holder).sort().join(","),
-                this.world, this.entity,
+                this.world, this.entity, [...this.edits].sort().join(";"),
+                this.queries.size ? [...this.queries].map(([name, reads]) => name + Number(reads)).sort().join(";") : "",
                 [...this.statics].map(([c, a]) => c.name + a).sort().join(),
                 [...this.components].map(([c, a]) => c.name + a).sort().join(";")].join();
     }
+}
+
+interface QueryRow {
+    readonly name: string;
+    readonly cls: SimClass;
+    edited: boolean;
+    nested?: { used: boolean };
 }
 
 /** A value of the code: its Purr, its type, and what's known of it. */
@@ -107,7 +134,7 @@ interface Value {
     /** A whole number in a number's type (Math.floor's): an i32 slot takes it as int(...). */
     readonly rounded?: boolean;
     /** A loop's row, whose fields are read from the row. */
-    readonly row?: { readonly name: string; readonly cls: SimClass };
+    readonly row?: QueryRow;
     /** For a physics component accessed via an entity handle (`c.body`), the owning entity's Purr code. */
     readonly ownerEntity?: string;
     /** String literal content, when known (used for BodyType enum coercion). */
@@ -132,7 +159,7 @@ interface Local {
     readonly type: PType;
     /** A const given a whole number in a number's type (Math.floor's): an i32 takes it. */
     readonly rounded?: boolean;
-    readonly row?: { readonly name: string; readonly cls: SimClass };
+    readonly row?: QueryRow;
     /** A parameter, or a loop's value: read, never changed in place (a list of it is a copy TypeScript shares). */
     readonly given?: boolean;
     /** Optional value (`T?` in Purr, e.g. `const v = map.get(k)`, or "null": `const p = ray.pointAtHeight(0)`). */
@@ -229,6 +256,8 @@ export function componentName(cls: SimClass, owner: SimClass): string {
 }
 
 export function mergeNeeds(into: Needs, from: Needs): void {
+    into.borrow(from);
+    for (const name of from.edits) into.edits.add(name);
     into.self = Math.max(into.self, from.self) as Access;
     into.transform = Math.max(into.transform, from.transform) as Access;
     into.body = Math.max(into.body, from.body) as Access;
@@ -253,6 +282,11 @@ export function anyNeeds(dispatch: Dispatch, helperNeeds: ReadonlyMap<string, Ne
     let world: Access = 1;
     for (const c of dispatch.cases) {
         const n = helperNeeds.get(c.variant.key) ?? new Needs();
+        needs.borrow(n);
+        for (const name of n.edits) needs.edits.add(name);
+        for (const [cls, access] of componentsOf(n, c.variant.method.owner)) {
+            if (access === 2) needs.edits.add(cls.name);
+        }
         writes ||= n.self === 2 || n.transform === 2 || n.body === 2 || n.capsule === 2 || [...n.components.values()].includes(2);
         needs.time ||= n.time;
         needs.viewTime ||= n.viewTime;
@@ -305,6 +339,49 @@ export class Code {
     private readonly hasMatchedEntity: boolean;
     /** Nesting depth of `for (... of Foo.findAll())` query loops (Purr forbids `await` inside query loops). */
     private inQueryLoop = 0;
+    private readonly rows: QueryRow[] = [];
+
+    private edited(name: string): void {
+        this.needs.edits.add(name);
+        // Any handle of this class could name the current row, including an inner query's.
+        for (const row of this.rows) if (row.cls.name === name) row.edited = true;
+    }
+
+    private edit(name: string, entity: string, local: string): string {
+        this.edited(name);
+        return `purrWorld.Edit<${name}>(${entity}, ${local})`;
+    }
+
+    private readRow(row: QueryRow): string {
+        if (row.edited) return `purrWorld.Get<${row.cls.name}>(${row.name}.entity)`;
+        if (row.nested) {
+            row.nested.used = true;
+            return `\0${row.name}\0`;
+        }
+        this.needs.query(row.cls.name, true);
+        return `${row.name}.purr${row.cls.name}`;
+    }
+
+    // An inner loop can come back to a read before its first write. Defer just those outer
+    // bindings until the loop is lowered. NUL can't occur in emitted identifiers or escaped text.
+    private nestedLoop(node: ts.Statement, indent: number): void {
+        const pending = this.rows.filter(row => !row.edited && !row.nested);
+        const first = this.out.lines.length;
+        for (const row of pending) row.nested = { used: false };
+        try {
+            this.statementOf(node, indent);
+        } finally {
+            for (const row of pending) {
+                const used = row.nested!.used;
+                delete row.nested;
+                if (!used) continue;
+                const current = this.readRow(row);
+                for (let i = first; i < this.out.lines.length; i++) {
+                    this.out.lines[i] = this.out.lines[i]!.replaceAll(`\0${row.name}\0`, current);
+                }
+            }
+        }
+    }
     /** The `@worker` this code is, or is called by: it has only what it is passed, and nothing of the match. */
     private readonly worker: SimMethod | null;
 
@@ -382,7 +459,9 @@ export class Code {
     // ---------------------------------------------------------------------------------------------------- statements
 
     private statement(node: ts.Statement, indent: number): void {
-        this.statementOf(node, indent);
+        if (this.rows.length && (ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node))) {
+            this.nestedLoop(node, indent);
+        } else this.statementOf(node, indent);
         if (this.worker) this.alone(node);
     }
 
@@ -787,19 +866,20 @@ export class Code {
     private forOf(node: ts.ForOfStatement, indent: number): void {
         const iterated = node.expression;
         const definedEnt = this.findAllEntityOf(iterated);
-        if (this.worker && (definedEnt || this.findAllOf(iterated))) {
+        const cls = definedEnt ? undefined : this.findAllOf(iterated);
+        if (this.worker && (definedEnt || cls)) {
             throw this.workerCant(iterated, `loop over ${iterated.getText()}, the match's entities`, "Pass a list of the values it needs of them.");
         }
+        if (this.isInput && (definedEnt || cls)) {
+            throw this.refuse("PTS0002", iterated, "An input's sample can only read devices. Loop over findAll() in simulated code.");
+        }
         if (definedEnt) {
-            if (this.inHelper || this.isInput) {
-                throw this.refuse("PTS0002", iterated, `Loop over ${definedEnt.name}.findAll() directly in a @simulate, @on or @command method. Helper methods can't.`);
-            }
             if (!ts.isVariableDeclarationList(node.initializer) || node.initializer.declarations.length !== 1
                 || !ts.isIdentifier(node.initializer.declarations[0]!.name)) {
                 throw this.refuse("PTS0002", node.initializer, "for ... of needs one variable, like const item");
             }
             const name = node.initializer.declarations[0]!.name as ts.Identifier;
-            if (!this.needs.entityQueries.has(definedEnt)) this.needs.entityQueries.set(definedEnt, false);
+            this.needs.query(definedEnt.name);
             const row = `purrRow${++this.temps}`;
             this.out.line(indent, `foreach (var ${row} in purrAll${definedEnt.name})`, node);
             this.out.line(indent, "{", null);
@@ -819,7 +899,6 @@ export class Code {
             this.out.line(indent, "}", null);
             return;
         }
-        const cls = this.findAllOf(iterated);
         if (!cls) {
             const container = this.iteratedContainer(iterated);
             if (container) {
@@ -852,32 +931,29 @@ export class Code {
         if (!cls) {
             throw this.refuse("PTS0002", iterated, "for ... of only works on a list, Map, Set or Runner.findAll()");
         }
-        if (this.form === "base") {
-            throw this.refuse("PTS0002", iterated, `super.${this.method.name}() can't run a loop over ${cls.name}.findAll(). Write the loop in the override.`);
-        }
-        if (this.inHelper || this.isInput) {
-            throw this.refuse("PTS0002", iterated, `Loop over ${cls.name}.findAll() directly in a @simulate, @on or @command method. Helper methods can't.`);
-        }
         if (!ts.isVariableDeclarationList(node.initializer) || node.initializer.declarations.length !== 1
             || !ts.isIdentifier(node.initializer.declarations[0]!.name)) {
             throw this.refuse("PTS0002", node.initializer, "for ... of needs one variable, like const runner");
         }
         const name = node.initializer.declarations[0]!.name as ts.Identifier;
-        if (!this.needs.queries.has(cls)) this.needs.queries.set(cls, false);
+        this.needs.query(cls.name);
         const row = `purrRow${++this.temps}`;
         this.out.line(indent, `foreach (var ${row} in purrAll${cls.name})`, node);
         this.out.line(indent, "{", null);
         this.inQueryLoop++;
+        const binding: QueryRow = { name: row, cls, edited: false };
+        this.rows.push(binding);
         try {
             this.scoped(() => {
                 this.scopes[this.scopes.length - 1]!.set(name.text, {
-                    purr: `${row}.entity`, type: { k: "entity", of: cls }, row: { name: row, cls },
+                    purr: `${row}.entity`, type: { k: "entity", of: cls }, row: binding,
                 });
                 if (ts.isBlock(node.statement)) {
                     for (const s of node.statement.statements) this.statement(s, indent + 1);
                 } else this.statement(node.statement, indent + 1);
             });
         } finally {
+            this.rows.pop();
             this.inQueryLoop--;
         }
         this.out.line(indent, "}", null);
@@ -1352,7 +1428,7 @@ export class Code {
                 return;
             }
             const n = ++this.temps;
-            this.out.line(indent, `purrWorld.Edit<${target.component}>(${target.entity}, purrEdit${n})`, node);
+            this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), node);
             this.out.line(indent, "{", null);
             this.out.line(indent + 1, `purrEdit${n}.${target.field} += ${joined};`, node);
             this.out.line(indent, "}", null);
@@ -1389,7 +1465,7 @@ export class Code {
             const declType = target.asLong ? "long" : purrType(target.type);
             this.out.line(indent, `${declType} ${given} = ${finalCode};`, node);
         }
-        this.out.line(indent, `purrWorld.Edit<${target.component}>(${target.entity}, purrEdit${n})`, node);
+        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), node);
         this.out.line(indent, "{", null);
         this.out.line(indent + 1, `purrEdit${n}.${target.field} ${operator} ${given};`, node);
         this.out.line(indent, "}", null);
@@ -2182,7 +2258,7 @@ export class Code {
             for (const line of lines) this.out.line(indent, line, statement);
             return;
         }
-        this.out.line(indent, `purrWorld.Edit<${target.component}>(${target.entity}, purrEdit${n})`, statement);
+        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), statement);
         this.out.line(indent, "{", null);
         for (const line of lines) this.out.line(indent + 1, line, statement);
         this.out.line(indent, "}", null);
@@ -2286,7 +2362,7 @@ export class Code {
             this.out.line(indent, line, statement);
             return;
         }
-        this.out.line(indent, `purrWorld.Edit<${target.component}>(${target.entity}, purrEdit${n})`, statement);
+        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), statement);
         this.out.line(indent, "{", null);
         this.out.line(indent + 1, line, statement);
         this.out.line(indent, "}", null);
@@ -2322,7 +2398,7 @@ export class Code {
             this.out.line(indent, line, statement);
             return;
         }
-        this.out.line(indent, `purrWorld.Edit<${target.component}>(${target.entity}, purrEdit${n})`, statement);
+        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), statement);
         this.out.line(indent, "{", null);
         this.out.line(indent + 1, line, statement);
         this.out.line(indent, "}", null);
@@ -3005,9 +3081,7 @@ export class Code {
             if (value.row) {
                 const rowClass = value.row.cls;
                 if (owner === rowClass) {
-                    // A loop's entity: read from its row
-                    this.needs.queries.set(rowClass, true);
-                    return { code: `${value.row.name}.purr${rowClass.name}.${field.purr}`, type: field.type };
+                    return { code: `${this.readRow(value.row)}.${field.purr}`, type: field.type };
                 }
                 if (this.tree.isUnder(rowClass, owner)) {
                     throw this.refuse("PTS0002", node, `${name} belongs to ${owner.name}. Loop over ${owner.name}.findAll() and filter with instanceof ${rowClass.name}.`);
@@ -4387,6 +4461,9 @@ export class Code {
         }
         const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i]!.type));
         const needs = this.helperNeeds.get(variant.key) ?? new Needs();
+        if (this.isInput && needs.queries.size) {
+            throw this.refuse("PTS0002", node, `${method.name} reads the match's entities. Call it in simulated code, outside the input's sample.`);
+        }
         this.ctx.use(variant);
         return { code: `${variant.purr}(${[...this.handed(needs, method.owner), ...args].join(", ")})`, type: method.returns };
     }
@@ -4409,6 +4486,7 @@ export class Code {
     private handed(needs: Needs, owner: SimClass): string[] {
         // What a worker calls is checked as the worker is, at its own lines (Writer.workerReach): nothing is handed
         if (this.worker) return [];
+        for (const name of needs.edits) this.edited(name);
         const passed: string[] = [];
         for (const [cls, access] of componentsOf(needs, owner)) {
             this.need(cls, access);
@@ -4469,6 +4547,8 @@ export class Code {
             this.needs.static(cls, needs.statics.get(cls)!);
             passed.push(`purr${cls.name}Statics`);
         }
+        this.needs.borrow(needs);
+        needs.appendQueries(passed, "arguments");
         if (needs.world) {
             this.needs.world = Math.max(this.needs.world, needs.world) as Access;
             passed.push("purrWorld");
@@ -5011,14 +5091,12 @@ export class Code {
         const component = (name: string, access: Access, cast: string): string => {
             const row = entity.row;
             if (access === 1 && row && name === row.cls.name) {
-                // A loop's entity: its row has it
-                this.needs.queries.set(row.cls, true);
-                return `${row.name}.purr${name}`;
+                return this.readRow(row);
             }
             world = Math.max(world, access) as Access;
             if (access === 1) return `purrWorld.Get<${name}>(${cast})`;
             const edit = `purrEdit${++this.temps}`;
-            this.edits.push(`purrWorld.Edit<${name}>(${cast}, ${edit})`);
+            this.edits.push(this.edit(name, cast, edit));
             return edit;
         };
         for (const [c, access] of components) passed.push(component(c.name, access, this.cast(entity.code, from, c)));
@@ -5030,7 +5108,10 @@ export class Code {
         if (needs.matchTime) passed.push("purrMatchTime");
         if (needs.physics) passed.push("purrPhysics");
         for (const statics of sortedStatics(needs)) passed.push(`purr${statics.name}Statics`);
+        this.needs.borrow(needs);
+        needs.appendQueries(passed, "arguments");
         if (needs.world) passed.push("purrWorld");
+        for (const name of needs.edits) this.edited(name);
         this.needs.world = Math.max(this.needs.world, world) as Access;
         return { code: `${variant.purr}(${[...passed, ...args].join(", ")})`, type: method.returns };
     }
@@ -5049,11 +5130,14 @@ export class Code {
         this.needs.physics = Math.max(this.needs.physics, needs.physics) as Access;
         for (const [statics, access] of needs.statics) this.needs.static(statics, access);
         this.needs.world = Math.max(this.needs.world, needs.world) as Access;
+        for (const name of needs.edits) this.edited(name);
         const passed = [this.cast(entity.code, from, dispatch.on)];
         if (needs.time) passed.push("purrTime");
         if (needs.matchTime) passed.push("purrMatchTime");
         if (needs.physics) passed.push("purrPhysics");
         for (const statics of sortedStatics(needs)) passed.push(`purr${statics.name}Statics`);
+        this.needs.borrow(needs);
+        needs.appendQueries(passed, "arguments");
         passed.push("purrWorld");
         return { code: `${dispatch.purr}(${[...passed, ...args].join(", ")})`, type: method.returns };
     }

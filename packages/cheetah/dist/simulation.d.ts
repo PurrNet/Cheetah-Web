@@ -118,6 +118,8 @@ export interface Disconnected {
 }
 /** @internal purr.js, as the page reaches it (platform/web/purr.js). */
 export interface PurrPage {
+    /** Invite passed to main, until the first explicit session request. */
+    initialJoin?: string;
     start(): Promise<void>;
     dispose?(): void;
     frame(): void;
@@ -141,6 +143,7 @@ export interface PreparedGame {
 export interface PageExports {
     purr_page_ready(): number;
     purr_page_input(): number;
+    purr_page_press(button: number): void;
     purr_page_frame_info(seconds: number, width: number, height: number): void;
     purr_page_status(): number;
     purr_page_view(): number;
@@ -173,6 +176,7 @@ export interface PageExports {
     purr_page_share_size?(): number;
     purr_page_schema(): number;
     purr_page_schema_size(): number;
+    purr_page_console?(at: number, mode: number): number;
     purr_page_buffer(size: number): number;
     purr_page_request?(kind: number, text: number, port: number): number;
     purr_page_authenticates?(who: number): void;
@@ -269,6 +273,7 @@ export declare class Simulation implements SimulatedHost {
     private desyncCheckOn;
     private timeTravelKeepSeconds;
     private readonly devices;
+    private readonly detachConsole?;
     private readonly packet;
     private readonly typeOf;
     private schema;

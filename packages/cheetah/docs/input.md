@@ -96,6 +96,10 @@ export class Aim extends Input {
 With the `canvas` option of `Simulation.load`, the mouse, touches and the screen's size are measured on that element,
 and keys typed into the page's fields (`input`, `textarea`, `select`) stay with the page.
 
+In `sample`, two taps of Space or two left clicks on consecutive ticks each give a `down`, even when `pressed`
+stays true across both ticks. Holding the button gives one `down`, including when the keyboard auto-repeats.
+Several presses before the same sample share one boolean. Use a [command](commands.md) per action if each must count.
+
 ## Where the simulation differs
 
 - **A tick, not a frame.** A key going down is true for one tick. A key tapped between two ticks is not lost.

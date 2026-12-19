@@ -56,7 +56,7 @@ export function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined):
 }
 
 /** A file's text names what the lowering reads: a base of the framework's or a defined entity. */
-export const SIMULATED_TEXT = /\b(Simulated|Input|MatchEvent|defineEntity)\b/;
+export const SIMULATED_TEXT = /\b(Simulated|Input|MatchEvent|defineEntity)\b|@command\b/;
 
 /**
  * A file the lowering reads: one SIMULATED_TEXT finds, or one whose top-level class extends a simulated class of
@@ -133,10 +133,63 @@ export class Classes {
     private readonly orders: { method: SimMethod; marks: Mark[] }[] = [];
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
     private readonly replaces = new Map<SimMethod, SimMethod>();
+    readonly localCommands = new Map<ts.MethodDeclaration, { name: string; args: { name: string; type: string; values?: Record<string, number | string> }[]; isStatic: boolean }>();
+
+    // Local console methods can also live on ordinary page classes. The checker resolves import aliases.
+    private scanLocalCommands(file: ts.SourceFile): void {
+        if (!file.text.includes("@")) return;
+        for (const cls of file.statements) {
+            if (!ts.isClassDeclaration(cls) || !cls.name) continue;
+            for (const node of cls.members) {
+                if (!ts.isMethodDeclaration(node) || !ts.isIdentifier(node.name)) continue;
+                const decorators = ts.getDecorators(node);
+                if (!decorators || decorators.length < 2) continue;
+                const marks = decorators.map(d => ownName(this.checker, this.checker.getSymbolAtLocation(d.expression)));
+                if (!marks.includes("command") || !marks.includes("local")) continue;
+                const flags = ts.getCombinedModifierFlags(node);
+                const signature = this.checker.getSignatureFromDeclaration(node);
+                if (signature && !(this.checker.getReturnTypeOfSignature(signature).flags & (ts.TypeFlags.Void | ts.TypeFlags.StringLike))) {
+                    this.problems.push(problemAt("PTS0004", node, "Return void or a string for the console to display."));
+                }
+                if (marks.length !== 3 || !marks.includes("dev") || !node.body || node.asteriskToken ||
+                    node.typeParameters || flags & ts.ModifierFlags.Async || node.parameters.length > 64) {
+                    this.problems.push(problemAt("PTS0004", node, "Use @dev @command @local on a synchronous method without ownership or other decorators."));
+                    continue;
+                }
+                const args = [];
+                for (const p of node.parameters) {
+                    const symbol = p.type && ts.isTypeReferenceNode(p.type) ? this.checker.getSymbolAtLocation(p.type.typeName) : undefined;
+                    const own = ownName(this.checker, symbol);
+                    const decl = symbol && (symbol.flags & ts.SymbolFlags.Alias ? this.checker.getAliasedSymbol(symbol) : symbol).declarations?.[0];
+                    const kind = p.type?.kind;
+                    let type = own === "i32" ? "int" : own === "f32" ? "float" : own === "Vec2" ? "float2" : own === "Vec3" ? "float3" :
+                        kind === ts.SyntaxKind.NumberKeyword ? "double" : kind === ts.SyntaxKind.BooleanKeyword ? "bool" :
+                        kind === ts.SyntaxKind.StringKeyword ? "string" : "";
+                    const values: Record<string, number | string> = Object.create(null);
+                    if (decl && ts.isEnumDeclaration(decl)) {
+                        for (const member of decl.members) {
+                            const value = this.checker.getConstantValue(member);
+                            if (value !== undefined && ts.isIdentifier(member.name)) values[member.name.text] = value;
+                        }
+                        if (decl.members.length && Object.keys(values).length === decl.members.length)
+                            type = decl.name.text + "=" + Object.keys(values).join(",");
+                    }
+                    if (!type || !ts.isIdentifier(p.name) || p.questionToken || p.initializer || p.dotDotDotToken) {
+                        this.problems.push(problemAt("PTS0004", p, "Local commands take required number, f32, i32, boolean, string, Vec2, Vec3 or enum arguments. Remove sender and optional parameters."));
+                        continue;
+                    }
+                    args.push({ name: p.name.text, type, ...(type.includes("=") ? { values } : {}) });
+                }
+                this.localCommands.set(node, { name: node.name.text, args, isStatic: !!(flags & ts.ModifierFlags.Static) });
+            }
+        }
+    }
+
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above = new Map<SimClass, ts.ClassDeclaration>();
 
     constructor(private readonly checker: ts.TypeChecker, files: readonly ts.SourceFile[], readonly shared: Shared) {
+        for (const file of files) this.scanLocalCommands(file);
         // The classes first, so a field or defineEntity may name one declared after it
         for (const file of files) ts.forEachChild(file, node => this.find(file, node));
         this.link();
@@ -1309,6 +1362,7 @@ export class Classes {
         }
         const isAbstract = (flags & ts.ModifierFlags.Abstract) !== 0;
         if (!node.body && !isAbstract) return; // An overload's signature
+        if (this.localCommands.has(node)) return;
         const written = this.decorators(node);
         if (isAbstract && written.length) {
             this.problems.push(problemAt("PTS0004", written[0]!.node, `Remove the decorator from abstract ${name}. Implement it in subclasses and call it from a decorated method.`));
@@ -1316,7 +1370,12 @@ export class Classes {
         }
         // @after(...) and @before(...) say where it runs, beside its one mark
         const orders = written.filter(m => m.name === "after" || m.name === "before");
-        const marks = written.filter(m => !orders.includes(m));
+        const dev = written.find(m => m.name === "dev");
+        if (dev && (!written.some(m => m.name === "command") || dev.args.length)) {
+            this.problems.push(problemAt("PTS0004", dev.node, "Use @dev on a @command method."));
+            return;
+        }
+        const marks = written.filter(m => !orders.includes(m) && m !== dev);
         let kind: MethodKind = "helper";
         let event: string | null = null;
         if (cls.kind === "input") {
@@ -1903,7 +1962,7 @@ export class Classes {
             name, node, owner: cls, kind, isStatic, event, eventOf, ...(eventPhysics ? { eventPhysics } : {}),
             ...(eventChunk ? { eventChunk: true } : {}),
             ...(changedField ? { changedField } : {}),
-            verified, withOwnership, isAsync, params, sender, returns, doc: docOf(node),
+            verified, withOwnership, dev: !!dev, isAsync, params, sender, returns, doc: docOf(node),
             purr: `${cls.name}_${name}`, after: [], before: [], isAbstract,
             ...(priority !== "normal" ? { priority } : {}),
         };

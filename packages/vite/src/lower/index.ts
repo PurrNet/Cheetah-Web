@@ -13,7 +13,7 @@ import {
     type Compile, type Context,
 } from "./code.js";
 import {
-    problemAt, purrLocal, purrType, purrWord, sameType, viewCallEvent, viewCallRoot,
+    problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot,
     type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimField, type SimMethod,
 } from "./model.js";
 import { Out, type Origin } from "./out.js";
@@ -59,7 +59,9 @@ export interface Settings {
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
-    readonly kind: "simulated" | "input" | "event" | "entity";
+    readonly kind: "simulated" | "input" | "event" | "entity" | "console";
+    readonly locals?: { start: number; end: number; body: number; name: string; isStatic: boolean;
+        args: { name: string; type: string; values?: Record<string, number | string> }[] }[];
     /** Where the class or entity declaration ends in its file: the binding's call goes after the file. */
     readonly end: number;
     /** The parts of the file the bundle leaves out (the match's fields, simulated methods, the marks), as spaces. */
@@ -67,7 +69,7 @@ export interface Binding {
     /** Each field of the match's, TypeScript's name to Purr's (a Purr keyword gets a _), and so on below. */
     readonly fields: Readonly<Record<string, string>>;
     readonly staticFields: Readonly<Record<string, string>>;
-    readonly commands: readonly { readonly name: string; readonly purr: string; readonly values: Readonly<Record<string, string>> }[];
+    readonly commands: readonly { readonly dev?: boolean; readonly name: string; readonly purr: string; readonly values: Readonly<Record<string, string>> }[];
     readonly views: readonly string[];
     /** `waits`: an `async` one, not called again for an entity while its last call there waits. */
     readonly staticViews: readonly { readonly method: string; readonly components: readonly string[]; readonly waits?: true }[];
@@ -208,8 +210,27 @@ export class Frontend {
         for (const cls of classes.all) {
             texts.set(cls.file.fileName, cls.file.text);
             const list = bindings.get(cls.file.fileName) ?? [];
-            list.push(bindingOf(cls, classes.all, writer.shown.filter(s => s.owner === cls)));
+            list.push(bindingOf(cls, classes.all, writer.shown.filter(s => s.owner === cls), classes));
             bindings.set(cls.file.fileName, list);
+        }
+        for (const [node, command] of classes.localCommands) {
+            const file = node.getSourceFile();
+            const parent = node.parent as ts.ClassDeclaration;
+            const name = parent.name!.text;
+            texts.set(file.fileName, file.text);
+            const list = bindings.get(file.fileName) ?? [];
+            let binding = list.find(b => b.name === name);
+            if (!binding) {
+                binding = { name, kind: "console", end: parent.end, blank: [], fields: {}, staticFields: {}, commands: [],
+                    views: [], staticViews: [], waits: [], workers: [], heard: [], shown: [], called: [], locals: [] };
+                list.push(binding);
+                bindings.set(file.fileName, list);
+            }
+            if (binding.kind !== "simulated" && binding.kind !== "console") {
+                problems.push(problemAt("PTS0004", node, "Put a local command on a page class or a Simulated class."));
+                continue;
+            }
+            binding.locals!.push({ ...command, start: node.getStart(file), end: node.end, body: ts.getDecorators(node)!.at(-1)!.end });
         }
         for (const ent of classes.entities) {
             texts.set(ent.file.fileName, ent.file.text);
@@ -356,17 +377,20 @@ class Writer {
         out.raw(0, "}");
         out.blank();
         out.raw(0, "scene Main { }");
-        for (const cls of this.classes.all) {
-            this.numberViews(cls);
-            this.declare(cls);
-        }
+        for (const cls of this.classes.all) this.numberViews(cls);
+        // Input samples are written with their declarations. They must reject helpers that query the match.
+        this.settleHelpers();
+        for (const cls of this.classes.all) this.declare(cls);
         for (const ent of this.classes.entities) {
             this.declareEntity(ent);
         }
         emitAnimatorControllers(out, this.classes.animatorControllers);
         if (this.classes.timeScaled) this.writeMatchTime();
-        this.settleHelpers();
         this.planSystems();
+        for (const [node, local] of this.classes.localCommands) {
+            const owner = this.classes.all.find(c => c.node === node.parent);
+            if (owner) this.checkView({ node, owner, name: local.name, params: [] });
+        }
         for (const cls of this.classes.all) {
             for (const method of cls.methods) {
                 if (method.kind === "view" || method.kind === "viewCall") this.checkView(method);
@@ -765,7 +789,15 @@ class Writer {
         }
         case "float": case "int": {
             const n = number(node);
-            if (n === null) return refuse("a literal number");
+            if (n === null) {
+                let expr = resolveConst(node) ?? node;
+                while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr)) expr = expr.expression;
+                const member = this.classes.enumMember(expr);
+                if (!member) return refuse("a literal number");
+                this.problems.push(problemAt("PTS0001", node,
+                    `Expected ${spoken(type)}, got ${spoken(member.type)}. Use the enum type for this value.`));
+                return null;
+            }
             if (type.k === "int" && !Number.isInteger(n)) {
                 this.problems.push(problemAt("PTS0005", node, `This field is an i32, and ${node.getText()} is a fraction`));
                 return null;
@@ -1167,6 +1199,7 @@ class Writer {
         }
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+        needs.appendQueries(params, "parameters");
         if (needs.world) params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
         for (const p of method.params) params.push(`${purrType(p.type)} ${name(p.name)}`);
         out.blank();
@@ -1240,6 +1273,7 @@ class Writer {
         if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+        needs.appendQueries(params, "parameters");
         params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
         method.params.forEach((p, i) => params.push(`${purrType(p.type)} ${values[i]}`));
         out.blank();
@@ -1275,6 +1309,7 @@ class Writer {
             if (n.matchTime) passed.push("purrMatchTime");
             if (n.physics) passed.push("purrPhysics");
             for (const s of sortedStatics(n)) passed.push(`purr${s.name}Statics`);
+            n.appendQueries(passed, "arguments");
             if (n.world) passed.push("purrWorld");
             const call = `${v.purr}(${[...passed, ...values].join(", ")})`;
             if (edits.length) {
@@ -1344,12 +1379,7 @@ class Writer {
         }
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
-        for (const [q, reads] of [...needs.queries].sort(([a], [b]) => a.name < b.name ? -1 : 1)) {
-            params.push(`query (${reads ? `${q.name} purr${q.name}` : `with ${q.name}`}) purrAll${q.name}`);
-        }
-        for (const [ent] of [...needs.entityQueries].sort(([a], [b]) => a.name < b.name ? -1 : 1)) {
-            params.push(`query (with ${ent.name}) purrAll${ent.name}`);
-        }
+        needs.appendQueries(params, "parameters");
         if (needs.world) params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
         if (region) {
             // The classes it runs for: its region's, not those under it that run another body
@@ -1448,7 +1478,7 @@ class Writer {
             const values = method.params.filter(p => !p.component).map(p => `${purrType(p.type)} ${name(p.name)}`);
             if (method.withOwnership) params.push("with ownership");
             if (method.sender) params.push(`PlayerID ${name(method.sender.name)}`);
-            out.line(0, `command(${values.join(", ")}) ${purr}(${params.join(", ")})`, method.node.name);
+            out.line(0, `${method.dev ? "dev " : ""}command(${values.join(", ")}) ${purr}(${params.join(", ")})`, method.node.name);
         }
         out.line(0, "{", null);
         out.append(body);
@@ -1515,6 +1545,7 @@ class Writer {
                 if (u.chunksStreaming) params.push(`${u.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
                 if (u.physics) params.push(`${u.physics === 2 ? "mut " : ""}Physics purrPhysics`);
                 for (const s of sortedStatics(u)) params.push(`${u.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+                u.appendQueries(params, "parameters");
                 if (u.world) params.push(`${u.world === 2 ? "mut " : ""}World purrWorld`);
 
                 out.blank();
@@ -1539,6 +1570,7 @@ class Writer {
                     if (ln.chunksStreaming) args.push("purrChunksStreaming");
                     if (ln.physics) args.push("purrPhysics");
                     for (const s of sortedStatics(ln)) args.push(`purr${s.name}Statics`);
+                    ln.appendQueries(args, "arguments");
                     if (ln.world) args.push("purrWorld");
                     out.line(3, `${i} => ${v.purr}(${args.join(", ")}),`, origin);
                 });
@@ -1553,7 +1585,7 @@ class Writer {
     }
 
     /** A view, or a method that hears an event here, is the page's: it reads the match, and doesn't set it. */
-    private checkView(method: SimMethod): void {
+    private checkView(method: Pick<SimMethod, "owner" | "params" | "name" | "node">): void {
         const cls = method.owner;
         const visit = (node: ts.Node): void => {
             const write = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
@@ -1588,7 +1620,7 @@ class Writer {
 }
 
 /** What the bundle keeps of a class: its views and @local fields; the rest is the match's. */
-function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Shown[]): Binding {
+function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Shown[], classes: Classes): Binding {
     const file = cls.file;
     const blank: { start: number; end: number }[] = [];
     const whole = (node: ts.Node) => blank.push({ start: node.getStart(file), end: node.end });
@@ -1603,6 +1635,7 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
             if (cls.locals.includes(name) || isStaticSim) decorators.forEach(whole);
             else whole(member);
         } else if (ts.isMethodDeclaration(member)) {
+            if (classes.localCommands.has(member)) continue;
             const method = cls.methods.find(m => m.node === member);
             if (method?.kind === "view" || method?.kind === "local" || method?.kind === "viewCall") decorators.forEach(whole);
             else if (!withViews.has(member)) whole(member); // One with Views is made into the Views' methods
@@ -1611,12 +1644,13 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
     return {
         name: cls.name,
         kind: cls.kind,
+        locals: [],
         end: cls.node.end,
         blank,
         fields: Object.fromEntries(cls.fields.map(f => [f.name, f.purr])),
         staticFields: Object.fromEntries(cls.statics.map(f => [f.name, f.purr])),
         commands: cls.methods.filter(m => m.kind === "command").map(m => ({
-            name: m.name, purr: m.purr,
+            name: m.name, purr: m.purr, ...(m.dev ? { dev: true } : {}),
             values: Object.fromEntries(m.params.filter(p => !p.component).map(p => [p.name, purrLocal(p.name, all)])),
         })),
         // Its own views and those above it: an object of the class runs each, an override in its place

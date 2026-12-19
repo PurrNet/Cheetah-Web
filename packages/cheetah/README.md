@@ -2,9 +2,9 @@
 
 Deterministic, server-authoritative, predicted, and rolled-back multiplayer simulation for web games, written in TypeScript and compiled to WebAssembly by `@purrnet/vite`.
 
-Draws nothing by itself. Pair with [`@purrnet/three`](../three/README.md) to render with Three.js, or drive `Simulation` directly from your own renderer.
+Draws nothing by itself. Pair with [`@purrnet/three`](https://www.npmjs.com/package/@purrnet/three) to render with Three.js, or drive `Simulation` directly from your own renderer.
 
-More pages, in `docs/`: [Testing a game](docs/testing.md) (headless checks, two machines), [What only this machine shows](docs/views.md), [Who may join a match](docs/who-joins.md), [The match clock, pausing and slow motion](docs/time-scale.md), [Sharing simulation libraries](docs/shared-libraries.md), [Trying simulation edits together](docs/shared-play.md), [Playing together with Consensus](docs/consensus.md). The build's options are in [`@purrnet/vite`](../vite/README.md).
+More pages, in `docs/`: [Testing a game](https://purrnet.github.io/Cheetah/testing.html?engine=web) (headless checks, two machines), [What only this machine shows](https://purrnet.github.io/Cheetah/views.html?engine=web), [Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web), [The match clock, pausing and slow motion](https://purrnet.github.io/Cheetah/time-scale.html?engine=web), [Sharing simulation libraries](https://purrnet.github.io/Cheetah/shared-libraries.html?engine=web), [Trying simulation edits together](https://purrnet.github.io/Cheetah/shared-play.html?engine=web), [Playing together with Consensus](https://purrnet.github.io/Cheetah/consensus.html?engine=web). The build's options are in [`@purrnet/vite`](https://www.npmjs.com/package/@purrnet/vite).
 
 ## Mental model: simulation vs. view
 
@@ -236,7 +236,7 @@ On the page, `sim.entities(Board)[0]` is the board, and `board.drop(column)` sen
 - **`devices.pointer`**: the mouse or the first finger, whichever moved last: `position` and `delta` as the mouse's, `press` (a button), `touch` (true when it's a finger).
 - **`devices.gamepad`**: the first connected gamepad with the browser's standard mapping. `connected`, `leftStick` and `rightStick` (`Vec2`, each axis -1 to 1), `leftTrigger` and `rightTrigger` (0 to 1), and the buttons `buttonSouth`, `buttonEast`, `buttonWest`, `buttonNorth`, `leftShoulder`, `rightShoulder`, `leftStickButton`, `rightStickButton`, `start`, `select`, `dpad.up`, `dpad.down`, `dpad.left`, `dpad.right`.
 
-**One player a machine.** Each machine is one player, and its devices are that player's. Local multiplayer (two players on one machine, each with their own keys or gamepad) isn't supported: there's no way to pair devices with players. Two players play from two machines (or two browsers, [Testing](docs/testing.md)).
+**One player a machine.** Each machine is one player, and its devices are that player's. Local multiplayer (two players on one machine, each with their own keys or gamepad) isn't supported: there's no way to pair devices with players. Two players play from two machines (or two browsers, [Testing](https://purrnet.github.io/Cheetah/testing.html?engine=web)).
 
 ### Aiming with the pointer
 
@@ -293,7 +293,7 @@ Controls)` reads `controls.aim`, and on every machine it's that player's.
 
 ## Multiplayer sessions
 
-`Simulation.load` starts a match on this page alone. `Session` (from `@purrnet/cheetah`) opens it to others or joins another:
+By default, `Simulation.load` starts a match on this page alone. An invite URL such as `?join=K7QF2M` already joins that room during load. Skip the manual join for an invite. For a page that decides when to join, use a separate parameter such as `?room=K7QF2M` and call `Session.join` yourself. `Session` (from `@purrnet/cheetah`) opens it to others or joins another:
 
 ```ts
 import { Session } from "@purrnet/cheetah";
@@ -314,9 +314,9 @@ Session.onDisconnected(({ reason, message }) => menu.say(message));  // why a ma
 | `end()` | Ends this machine's match for everyone |
 | `kick(player, message?)`, `kickAll(message?)`, `ban(player, message?)`, `unban(player)` | On the machine that runs the match |
 | `room` | The code others join with, or `""` |
-| `onDisconnected(listener)` | Calls `listener({ reason, message })` when this machine leaves, is removed or can't join; returns a function that stops it ([reasons](docs/who-joins.md)) |
+| `onDisconnected(listener)` | Calls `listener({ reason, message })` when this machine leaves, is removed or can't join; returns a function that stops it ([reasons](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)) |
 
-Rooms go through PurrLay, PurrNet's relay. With no `projectKey` the match uses PurrLay's anonymous development relay: nothing to sign up for while you build and test. A released game passes its PurrNet project's key (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](../vite/README.md#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
+Rooms go through PurrLay, PurrNet's relay. With no `projectKey` the match uses PurrLay's anonymous development relay: nothing to sign up for while you build and test. A released game passes its PurrNet project's key (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
 
 What each machine shows of the others: a player's own moves show at once, on their own screen. A joining machine
 plays a little ahead of the host, which runs the match, by about half its ping and a margin, guessing the others'
@@ -339,7 +339,7 @@ input arrives), and on the host's screen a joining player is that moment behind 
 
 Keep inventory and the current level in simulated state. For a level change within one match, advance the level there and let each view rebuild its scenery from that value. Changing a local scene alone cannot advance the other peers.
 
-Treat a returning connection as a new claim on the saved inventory. Have the host verify the returning account before transferring control. A client-supplied seat number or display name alone lets someone else claim that inventory. Name an authenticator for that: one account is one player of the match ([Who may join a match](docs/who-joins.md)).
+Treat a returning connection as a new claim on the saved inventory. Have the host verify the returning account before transferring control. A client-supplied seat number or display name alone lets someone else claim that inventory. Name an authenticator for that: one account is one player of the match ([Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)).
 
 ## TypeScript subset rules in simulated methods
 
@@ -363,7 +363,7 @@ Treat a returning connection as a new claim on the saved inventory. Have the hos
 - Parameters are read-only: copy one into a `let` to change it (`let steer = input.steer;`).
 - Compile-time literal constants (`const SPEED = 8;`, in the same file or imported) are folded into both method bodies and class field initializers. Non-constant page variables and DOM/Three.js calls are refused (`PTS0003`). Move them into `View(() => ...)`, `@on(...) @local`, or `@view`.
 - Reusable simulated helper functions must be instance or `static` methods on a `Simulated` class (not free module-level functions).
-- Conditions must be explicit booleans (for example `if (hit !== null)` or `if (count !== 0)` rather than `if (hit)`).
+- Use booleans in conditions. Compare numbers and strings explicitly, for example `if (count !== 0)`. For nullable objects, `if (ground)` checks that a value exists. A raycast hit works the same way, so `if (hit && controls.jump)` checks for a hit and a pressed jump button.
 - On `@command` methods that also take injected match parameters (`body?: Physics3D.Body`, `sender?: Sender`), mark injected parameters optional so page callers only pass payload arguments (`entity.myCmd(arg)`), put `sender?: Sender` **last**, and access them with `sender!` / `body!` inside the simulated body.
 - Use `i32` for integer counters/scores and `f32` (default `number`) for floats. A whole number into an `i32` comes from `Math.floor`, `ceil`, `round` or `trunc`, from another `i32`, or from a local whole by its code: `let lap = 0` counted up with `+= 1` or `++`, a `for` loop's counter, `let cell = Math.floor(x)`, so `4 + i` is whole with no type written. Anything else that may be a fraction is refused (`PTS0005`), with `Math.trunc(...)` or `let x: i32` as the fix. `NaN`, `Infinity`, and `undefined` are not allowed in simulation state. Use `noPlayer` (not `0`) as the default for `PlayerID` fields; omit `owner` (or pass `owner: noPlayer`) in `spawn(...)` for unowned entities.
 - Use numeric `enum` or `const enum` declarations for discrete state, such as `enum ConvoyAlert { Green, Amber, Red }` and `alert: ConvoyAlert = ConvoyAlert.Green`. Members must have constant signed 32-bit integer values. Compare members of the same enum, store them in lists and maps, or watch the field with `@onChanged("alert")`.
@@ -410,7 +410,7 @@ Your own events extend `MatchEvent`: their fields are the values (`attacker: Pla
 
 ### `Match`
 
-Simulated code only. `Match.deltaTime` (this tick's length in seconds, scaled by `timeScale`), `Match.fixedDeltaTime` (unscaled), `Match.time` (seconds since the match started, scaled), `Match.fixedTime`, `Match.unscaledDeltaTime`, `Match.unscaledTime`, `Match.timeScale` (0 pauses, 1 is normal: [The match clock](docs/time-scale.md)), `Match.tick` (from 0), `Match.dt` and `Match.t` (short for the tick's length and the match's time), `Match.send(Event, { ... })`, `await Match.wait(seconds)`, `await Match.nextTick()`.
+Simulated code only. `Match.deltaTime` (this tick's length in seconds, scaled by `timeScale`), `Match.fixedDeltaTime` (unscaled), `Match.time` (seconds since the match started, scaled), `Match.fixedTime`, `Match.unscaledDeltaTime`, `Match.unscaledTime`, `Match.timeScale` (0 pauses, 1 is normal: [The match clock](https://purrnet.github.io/Cheetah/time-scale.html?engine=web)), `Match.tick` (from 0), `Match.dt` and `Match.t` (short for the tick's length and the match's time), `Match.send(Event, { ... })`, `await Match.wait(seconds)`, `await Match.nextTick()`.
 
 ### `Vec2`, `Vec3`, `Quat`
 

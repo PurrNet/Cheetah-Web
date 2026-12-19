@@ -1,8 +1,8 @@
 {
   "name": "@purrnet/cheetah",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "A PurrNet Cheetah game on a web page: deterministic, server-authoritative, predicted and rolled back, built by purr web. Draws nothing; @purrnet/three shows it.",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "exports": {

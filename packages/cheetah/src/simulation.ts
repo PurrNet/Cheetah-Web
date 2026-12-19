@@ -29,10 +29,14 @@ import { Authentication, keepAuthenticator, namedAuthenticator } from "./authent
 import { described, PurrError } from "./errors.js";
 import { described as failure, Output, reportFailure, type RunningProgram } from "./failure.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
+import { localConsole } from "./local-commands.js";
+import { attachConsole } from "./console.js";
 import { PageDevices } from "./input.js";
 import { FramePacket, IN_MATCH, PacketEntity, type HeardEvent } from "./packet.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
 import { Values, type SchemaEnum, type SchemaType } from "./values.js";
+
+declare const __PURR_CONSOLE__: boolean;
 
 /** Time travel options for `Simulation.load`. */
 export interface TimeTravelOptions {
@@ -152,6 +156,8 @@ const DISCONNECTS_AT = 384;
 
 /** @internal purr.js, as the page reaches it (platform/web/purr.js). */
 export interface PurrPage {
+    /** Invite passed to main, until the first explicit session request. */
+    initialJoin?: string;
     start(): Promise<void>;
     dispose?(): void;
     frame(): void;
@@ -178,6 +184,7 @@ export interface PreparedGame {
 export interface PageExports {
     purr_page_ready(): number;
     purr_page_input(): number;
+    purr_page_press(button: number): void;
     purr_page_frame_info(seconds: number, width: number, height: number): void;
     purr_page_status(): number;
     purr_page_view(): number;
@@ -211,6 +218,7 @@ export interface PageExports {
     purr_page_share_size?(): number;
     purr_page_schema(): number;
     purr_page_schema_size(): number;
+    purr_page_console?(at: number, mode: number): number;
     purr_page_buffer(size: number): number;
     purr_page_request?(kind: number, text: number, port: number): number;
     purr_page_authenticates?(who: number): void;
@@ -334,6 +342,7 @@ export class Simulation implements SimulatedHost {
     private desyncCheckOn = false;
     private timeTravelKeepSeconds = 0;
     private readonly devices: PageDevices;
+    private readonly detachConsole?: () => void;
     private readonly packet = new FramePacket(this);
     private readonly typeOf = new Map<string, number>();
     private schema!: Schema;
@@ -391,6 +400,19 @@ export class Simulation implements SimulatedHost {
         this.page = page;
         this.options = options;
         this.devices = new PageDevices(window, options.canvas ?? null);
+        if ((typeof __PURR_CONSOLE__ === "undefined" || __PURR_CONSOLE__) && page.exports()?.purr_page_console) {
+            this.detachConsole = attachConsole(game.name, localConsole(this, (line, mode) => {
+                let result = "";
+                this.pass(new TextEncoder().encode(line), at => {
+                    const ptr = this.page.exports()?.purr_page_console?.(at, mode);
+                    if (!ptr) return false;
+                    const mem = new Uint8Array(this.page.memory()!.buffer);
+                    result = new TextDecoder().decode(mem.slice(ptr, mem.indexOf(0, ptr)));
+                    return true;
+                });
+                return result;
+            }), open => this.devices.capturing = open);
+        }
         this.namedCamera = options.camera ?? null;
         this.applySchema(schema);
         this.authenticate(); // Before its first frame: the match it starts with asks too
@@ -793,7 +815,7 @@ export class Simulation implements SimulatedHost {
         if (!exports || !memory) return;
         if (this.hearersOf !== boundClasses.length) this.bindHearers();
         if (this.wantedDirty && this.viewWantEnabled) this.sendWant();
-        this.devices.write(this.page.memory()!.buffer, exports.purr_page_input());
+        this.devices.write(this.page.memory()!.buffer, exports.purr_page_input(), exports.purr_page_press);
         const [width, height] = this.devices.size();
         exports.purr_page_frame_info(0, width, height);
         if (this.cameraNumber >= 0) this.writeCamera(exports, width, height);
@@ -1386,6 +1408,7 @@ export class Simulation implements SimulatedHost {
         this.closed = true;
         this.dropWork(asking => new PurrError("PWB0019", `${asking} has no result: the simulation was closed while it ran.`));
         this.page.dispose?.();
+        this.detachConsole?.();
         this.devices.close();
         this.listeners.length = 0;
         hostStopped(this);
@@ -1568,6 +1591,12 @@ export class Simulation implements SimulatedHost {
         const exports = this.page.exports();
         if (!exports?.purr_page_request) {
             throw new PurrError("PWB0003", `${member} isn't in this build. Build the game again with \`purr web\`.`);
+        }
+        // Reopening the invite here would close its signaling socket while it is still connecting.
+        const invite = this.page.initialJoin;
+        if (invite) {
+            this.page.initialJoin = "";
+            if (kind === SESSION_REQUEST.JOIN && this.packet.frame === 0 && text === invite) return;
         }
         let textPtr = 0;
         if (text !== null) {
@@ -2121,7 +2150,10 @@ let installing = Promise.resolve();
 /** Downloads purr.js and boots the WASM program: resolves when it's ready for its first frame. */
 async function boot(game: Game, options: LoadOptions,
                     attach?: () => Simulation | null, resumes = false): Promise<{ page: PurrPage; schema: Schema }> {
-    const words: string[] = [];
+    // Give main the invite explicitly so the first Session.join can recognize the same request.
+    // purr.js still handles ?host, latency and the other page arguments, and skips its own join for --join.
+    const initialJoin = resumes || typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("join") ?? "").replace(/[^0-9a-z/]/gi, "");
+    const words = initialJoin ? ["--join", initialJoin] : [];
     let refuse: (error: PurrError) => void = () => {};
     const failed = new Promise<never>((_, no) => { refuse = no; });
     failed.catch(() => {});
@@ -2142,6 +2174,7 @@ async function boot(game: Game, options: LoadOptions,
         wait: true, // It starts when this says (Purr.start), its frames the page's (pageFrames)
         pageFrames: true,
         arguments: words,
+        initialJoin,
         resumes, // The running build's match is to go on in it: not the one the page's address says
         onBackgroundFrame: () => {
             const target = attach?.() ?? null;

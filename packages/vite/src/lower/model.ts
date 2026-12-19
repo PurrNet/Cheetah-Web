@@ -319,6 +319,7 @@ export interface SimMethod {
     readonly priority?: "normal" | "urgent" | "background";
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
     readonly withOwnership: boolean;
+    readonly dev?: boolean;
     /** `async` simulated method or `@on(...)` handler (may `await Match.wait(...)` / `await Match.nextTick()`). */
     readonly isAsync: boolean;
     readonly params: readonly SimParam[];

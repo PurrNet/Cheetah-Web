@@ -3,8 +3,8 @@
 # Testing your game
 
 A test plays the match as a player would: it starts the match, presses keys, lets ticks run and reads what the match
-did. The match runs the same way in a test as in Play, so what a test reads is what a player gets. The tests below
-play [the arena shooter](shooter.md).
+did. The match runs the same way in a test as in Play, so what a test reads is what a player gets.
+The web examples use the starter's `Runner`. The other examples play [the arena shooter](shooter.md).
 
 A web game's match runs in its page. A test plays the game the way a player does: the built page in a real browser,
 with no window, real key presses, and the match read back on the page through the `Simulation` that `Simulation.load`
@@ -42,11 +42,12 @@ export const sim = await Simulation.load(game, {
     ...(relay ? { relay } : {}),
 });
 if (params.has("host")) Session.open();
-const room = params.get("join");
-if (room) Session.join(room);
+// Simulation.load already handled ?join=. Use a separate parameter for a manual join.
 
 // What a test reads: plain values, as of the last frame
 Object.assign(window, {
+    // Test build only. A test can inspect an agreed past tick while frames keep running.
+    sim,
     check: () => ({
         status: sim.status,
         runners: sim.entities(Runner).map((r) => ({ x: r.position.x, z: r.position.z, mine: r.isOwner })),
@@ -109,7 +110,7 @@ try {
     await host.waitForFunction(() => window.check().status.room !== "", null, { timeout: 30000 });
     const code = (await read(host)).status.room;
     const guest = await open(two, `?join=${code}&desync`);
-    await guest.waitForFunction(() => window.check().status.state === "connected", null, { timeout: 30000 });
+    await guest.waitForFunction(() => window.check().status.state === "connected" && !window.check().status.server, null, { timeout: 30000 });
     for (const page of [host, guest]) {
         await page.waitForFunction(() => window.check().runners.length === 2 && window.check().runners.some((r) => r.mine));
     }
@@ -154,10 +155,39 @@ try {
   it. The guest is connected when its `status.state` is `"connected"`; both machines have seen each other when each
   sees the other's entity.
 
+### Compare a full-world snapshot
+
+Have the game report the tick of a shared milestone from a verified event on each page. Once both
+have confirmed it, pass that tick to both pages while it is still in their histories. For example,
+add this helper to the Playwright script and call it on the host and guest before closing them.
+
+```js
+async function hashAt(page, tick) {
+    try {
+        await page.evaluate((t) => {
+            const s = window.sim;
+            if (t < s.travel.kept || t > s.travel.last || !s.pause() || !s.showTick(t))
+                throw new Error("Cannot inspect tick " + t);
+        }, tick);
+        await page.waitForFunction((t) => window.sim.travel.shown === t, tick, { timeout: 5000 });
+        return await page.evaluate(() => window.sim.travel.hash);
+    } finally {
+        await page.evaluate(() => { if (window.sim.travel.paused) window.sim.resume(); });
+    }
+}
+
+async function compare(host, guest, tick) {
+    const [a, b] = await Promise.all([hashAt(host, tick), hashAt(guest, tick)]);
+    if (!a || a !== b) throw new Error(`Tick ${tick}: host ${a}, guest ${b}`);
+}
+```
+
+For games with hidden state, check the shared fields and what each player is allowed to see instead.
+
 ## What a test may run headless
 
-Everything a player does: the game, its input, rooms on the relay, Three.js drawing (in software, which
-`--enable-unsafe-swiftshader` allows in recent Chrome), and screenshots (`page.screenshot()`). Pass `--mute-audio`
+You can test the game, its input, rooms on the relay, Three.js drawing and screenshots (`page.screenshot()`).
+If your browser already provides WebGL, omit the software rendering flag in the example. Pass `--mute-audio`
 so a test makes no sound. A test never needs a visible window, and on a machine that builds other things it shouldn't
 open one.
 
@@ -198,6 +228,11 @@ On the machine that runs the match, the runner can record every tick, show an ea
 recording while it checks that each tick comes out the same: the world after each replayed tick has the hash it had
 when it was played.
 
+Compare hashes across machines only for the same verified tick of the same full world. With visibility filtering,
+the server holds private state and each player can have a different world. Compare the public fields that should
+agree and check separately that private data stays hidden. A zero live hash is insufficient evidence of agreement.
+Pause and select a tick kept by both machines before reading the hash.
+
 A test does it through `sim`:
 
 ```ts
@@ -232,8 +267,7 @@ sim.resume();
 | `sim.endReplay()` | back to the match, paused where it was |
 
 Each that returns a `boolean` returns `false` when it can't be done. `sim.travel` says where it is: `state` (`"off"`,
-`"none"`, `"live"`, `"paused"` or `"replay"`), `first`, `kept`, `last`, `shown`, `hash` (the world shown, the same on
-every machine for the same tick), and while replaying `checked`, `differs` (with `expected` and `got`), `unreadable`
+`"none"`, `"live"`, `"paused"` or `"replay"`), `first`, `kept`, `last`, `shown`, `hash` (the selected snapshot), and while replaying `checked`, `differs` (with `expected` and `got`), `unreadable`
 and `otherBuild`. `why` says why the match can't pause, and `refused` why the last recording wasn't taken.
 
 With players of other machines in the match, pausing stops only what this machine shows: the match goes on behind it,

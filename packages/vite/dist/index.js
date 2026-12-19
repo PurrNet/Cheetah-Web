@@ -18,7 +18,7 @@ import { Edits } from "./edits.js";
 import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
 import { prepareShared, projectPaths, sharedFile } from "./shared.js";
-import { findPurr } from "./toolchain.js";
+import { findPurr, webCommandError } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
 const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind", "hostMigration", "authenticator"];
@@ -62,6 +62,7 @@ function pathKey(path) {
 export default function purr(options = {}) {
     check(options);
     let config;
+    const modeFor = (command) => options.mode ?? (command === "build" ? "distribution" : "debug");
     let out = "";
     /** Where the Purr the TypeScript was lowered to is written, for purr web: node_modules/.purr/game. */
     let generated = "";
@@ -85,7 +86,7 @@ export default function purr(options = {}) {
     /** A class under one the last lowering found (`extends Pickup`), in a file that names none of the framework's. */
     let extendsKnown = null;
     /** A file not lowered yet that may hold a simulated class or a defined entity: lowered again first. */
-    const maySimulate = (code) => /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b/.test(code) || !!extendsKnown?.test(code);
+    const maySimulate = (code) => /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b|@command\b/.test(code) || !!extendsKnown?.test(code);
     /** The Purr purr web last built without an error: the same Purr isn't built again. */
     let builtPurr = null;
     let assetSources = new Set();
@@ -150,7 +151,7 @@ export default function purr(options = {}) {
             fail(messages.some(m => m.kind === "error") ? messages : [{ kind: "error", text }]);
             return { ok: false, rebuilt: false };
         }
-        const mode = options.mode ?? (config.command === "build" ? "distribution" : "debug");
+        const mode = modeFor(config.command);
         // The first build of this process: the last one's lowering, if nothing it read changed (cache.ts)
         // What purr web writes in `out` (game.d.ts, which the page's files import) is the build's, not what it read
         const read = (files) => files.filter(file => !inside(resolve(file), out));
@@ -219,7 +220,9 @@ export default function purr(options = {}) {
             return { ok: false, rebuilt: false };
         }
         const args = ["web", generated, "-o", out, ...shared.packageArgs];
-        if (mode !== "debug")
+        if (mode === "debug")
+            args.push("--dev");
+        else
             args.push(`--${mode}`);
         // What the last process built: the same Purr by the same purr, and `out` as it left it
         const diskKey = toolKey(command, args) + "\0" + cacheKey;
@@ -231,6 +234,11 @@ export default function purr(options = {}) {
             return { ok: true, rebuilt: false };
         }
         const result = await run(command, args, config.root);
+        const unsupported = result.code !== 0 && webCommandError(command, result.output);
+        if (unsupported) {
+            fail([{ kind: "error", text: unsupported }]);
+            return { ok: false, rebuilt: false };
+        }
         const messages = said(projectPaths(result.output, config.root, generated), config.root).map(m => inTypeScript(m, purrFile));
         if (result.code !== 0 && !messages.some(m => m.kind === "error")) {
             // It failed without an error of its own (a crash, a compiler that isn't there): everything it said
@@ -395,7 +403,20 @@ export default function purr(options = {}) {
             `import { bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindSimulated as __purrBind } from "@purrnet/cheetah/binding";`,
             `import * as __purrGame from ${JSON.stringify(module)};`,
         ];
+        const debug = modeFor(config.command) === "debug";
+        if (debug && classes.some(c => c.locals?.length))
+            s.prepend('import { bindLocal as __purrLocal, trackLocal as __purrTrack } from "@purrnet/cheetah/binding";\n');
         for (const c of classes) {
+            for (const { start, end, body, name, args, isStatic } of c.locals ?? []) {
+                if (!debug) {
+                    s.remove(start, end);
+                    continue;
+                }
+                const key = JSON.stringify(c.name + "." + name);
+                const page = c.kind === "console";
+                const track = page && !isStatic ? `#purrLocal${start} = __purrTrack(this, ${key});` : "";
+                s.overwrite(start, body, `static { __purrLocal(this, ${key}, ${JSON.stringify(args)}, ${isStatic}, ${page}); } ${track}`);
+            }
             if (c.kind === "event") {
                 lines.push(`__purrBindEvent(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
                     `fields: ${JSON.stringify(c.fields)} });`);
@@ -416,7 +437,7 @@ export default function purr(options = {}) {
             }
             if (c.kind !== "simulated")
                 continue;
-            const commands = c.commands.map(m => `${JSON.stringify(m.name)}: { command: __purrGame[${JSON.stringify(m.purr)}], values: ${JSON.stringify(m.values)} }`);
+            const commands = c.commands.filter(m => !m.dev || modeFor(config.command) === "debug").map(m => `${JSON.stringify(m.name)}: { command: __purrGame[${JSON.stringify(m.purr)}], values: ${JSON.stringify(m.values)} }`);
             const shown = [...c.shown.map(v => ({ event: v.event, method: v.method, isStatic: v.isStatic, verified: v.verified })), ...c.called];
             lines.push(`__purrBind(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
                 `component: __purrGame[${JSON.stringify(c.name)}], ` +
@@ -434,9 +455,10 @@ export default function purr(options = {}) {
         name: "@purrnet/vite",
         enforce: "pre",
         api: { options }, // For purr-server, whose server asks who joins as the pages do (authenticator.ts)
-        config(user) {
+        config(user, env) {
             const output = resolve(user.root ?? process.cwd(), options.out ?? "src/game");
             return {
+                define: { __PURR_CONSOLE__: modeFor(env.command) === "debug" },
                 // What purr writes is the plugin's to tell the page of, once (notifyReload). Vite watching it would put the
                 // same build in a second time, and load the page again for the last build's program, gone from the folder.
                 ...(user.server?.watch === null ? {} : { server: { watch: { ignored: [(path) => inside(resolve(path), output)] } } }),
@@ -461,7 +483,7 @@ export default function purr(options = {}) {
                 authenticator = namedInPage(authenticatorFile(options.authenticator, resolved.root, "purr({ authenticator })"), resolved.root);
             }
             frontend = new Frontend(resolved.root);
-            cache = new BuildCache(generated, options.mode ?? (resolved.command === "build" ? "distribution" : "debug"));
+            cache = new BuildCache(generated, modeFor(resolved.command));
             // `vite build` builds the game before the bundle starts, as `purr web` and then `vite build` would: the
             // bundler's timings measured the game's compile as its slowest plugin's (PLUGIN_TIMINGS), a warning with
             // nothing to do. buildStart finds it built.
@@ -523,7 +545,7 @@ export default function purr(options = {}) {
         },
         configureServer(dev) {
             server = dev;
-            if ((options.mode ?? "debug") === "debug") {
+            if (modeFor("serve") === "debug") {
                 edits = new Edits(dirname(generated), text => logger.warn(prefixed(text), { timestamp: true }));
                 edits.serve(dev, notifyReload);
             }

@@ -75,6 +75,8 @@ export async function buildDedicatedServer(options) {
         args.push("--release");
     else if (options.mode === "distribution")
         args.push("--distribution");
+    else
+        args.push("--dev");
     const flag = serverTargets.find(t => t.system === system)?.flag;
     if (flag)
         args.push(flag);

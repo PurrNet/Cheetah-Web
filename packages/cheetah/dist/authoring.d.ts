@@ -292,6 +292,8 @@ export declare function onChanged(_field: string): (method: Function, context: C
  * machine. Needs `sender: Sender`, `sender?: Sender` or `@withOwnership`.
  */
 export declare function command(_method: Function, _context: ClassMethodDecoratorContext): void;
+/** Include this command in development builds and list it in the console. */
+export declare function dev(_method: Function, _context: ClassMethodDecoratorContext): void;
 /** With `@command`: only the entity's owner may send it. */
 export declare function withOwnership(_method: Function, _context: ClassMethodDecoratorContext): void;
 /** Runs every frame on this machine. Instance methods get the entity's model. Static methods get matching components. */

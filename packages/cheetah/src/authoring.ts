@@ -241,6 +241,9 @@ export function onChanged(_field: string):
  */
 export function command(_method: Function, _context: ClassMethodDecoratorContext): void {}
 
+/** Include this command in development builds and list it in the console. */
+export function dev(_method: Function, _context: ClassMethodDecoratorContext): void {}
+
 /** With `@command`: only the entity's owner may send it. */
 export function withOwnership(_method: Function, _context: ClassMethodDecoratorContext): void {}
 

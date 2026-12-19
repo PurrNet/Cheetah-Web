@@ -59,7 +59,13 @@ Nothing a simulated game does can stop a tick with an exception, and nothing tou
 language would throw or fail, the match goes on by one rule: a read past the end of a list, or of a key that isn't
 there, gives the type's zero, and a write past the end does nothing.
 
-`pop()` of an empty list gives the zero, and `charAt` past the end of a text gives `""`.
+In simulated code, `pop()` on an empty list gives the element type's zero. TypeScript still checks the standard
+array signature, so `todo.pop()` on an `i32[]` can have type `i32 | undefined` (`PTS0010` when used as an `i32`).
+Write `const at: i32 = todo.pop()!;` in simulated code. The `!` only affects type checking. If zero is a valid
+item and you need to distinguish an empty list, check `todo.length` before popping. In ordinary JavaScript an
+empty array's `pop()` returns `undefined`.
+
+`charAt` past the end of a text gives `""`.
 
 **Order.** A map and a set go through their keys in the order they were added, always, on every machine.
 

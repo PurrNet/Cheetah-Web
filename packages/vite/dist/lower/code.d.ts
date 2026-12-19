@@ -19,15 +19,19 @@ export declare class Needs {
     behaviorAgent: Access;
     readonly behaviorTrees: Set<SimBehaviorTree>;
     world: Access;
+    /** Components changed through World.Edit, including calls through other references. */
+    readonly edits: Set<string>;
     /** The entity itself (this): a function is handed it. */
     entity: boolean;
     /** The components of the entity's other classes it reaches, those above the method's own or under it. */
     readonly components: Map<SimClass, Access>;
     readonly statics: Map<SimClass, Access>;
-    /** The classes its loops go through (findAll), and whether a loop reads their fields from the row. */
-    readonly queries: Map<SimClass, boolean>;
-    /** The defined entities its loops go through (Def.findAll()). */
-    readonly entityQueries: Map<SimEntity, boolean>;
+    /** One selection per component name. Defined entity markers only need the handle. */
+    readonly queries: Map<string, boolean>;
+    query(name: string, reads?: boolean): void;
+    borrow(from: Needs): void;
+    /** A helper borrows its caller's rows in the same order as its parameters. */
+    appendQueries(out: string[], as: "parameters" | "arguments"): void;
     /** Sibling / ECS component parameters read (1) or written (2) by this method, keyed by TS parameter name. */
     readonly paramAccess: Map<string, Access>;
     /** Defined entities with compound parts / tilemaps spawned by this code. */
@@ -120,6 +124,11 @@ export declare class Code {
     private readonly hasMatchedEntity;
     /** Nesting depth of `for (... of Foo.findAll())` query loops (Purr forbids `await` inside query loops). */
     private inQueryLoop;
+    private readonly rows;
+    private edited;
+    private edit;
+    private readRow;
+    private nestedLoop;
     /** The `@worker` this code is, or is called by: it has only what it is passed, and nothing of the match. */
     private readonly worker;
     constructor(ctx: Context, method: SimMethod, out: Out, problems: Problem[], as?: Compile);

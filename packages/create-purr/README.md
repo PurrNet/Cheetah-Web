@@ -33,7 +33,8 @@ install -D playwright`): linked in place, they'd look for their own dependencies
 - **`Cheetah-Web`**: `@purrnet/vite` fetches the matching `purr` on the first build.
 - **The framework's repository**: its packages need building first, in its `web/` folder (`npm ci`, then `npm run
   build`), and `PURR_COMMAND` set to the absolute path of an installed `purr` that matches the checkout (or `purr` on
-  `PATH`).
+  `PATH`). The compiler must support `purr web`. If it reports `unknown command 'web'`, check the path in the
+  error and update `PURR_COMMAND` or the higher-priority `purr` option in `vite.config.ts` before restarting Vite.
 
 ## The project
 

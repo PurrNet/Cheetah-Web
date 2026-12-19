@@ -1,8 +1,8 @@
 {
   "name": "@purrnet/three",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "A PurrNet Cheetah game shown with Three.js: a model for each entity, placed where the match has it, every frame.",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -17,7 +17,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@purrnet/cheetah": "0.17.0"
+    "@purrnet/cheetah": "0.18.0"
   },
   "peerDependencies": {
     "three": ">=0.170.0"

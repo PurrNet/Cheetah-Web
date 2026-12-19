@@ -87,6 +87,8 @@ export function onChanged(_field) {
  * machine. Needs `sender: Sender`, `sender?: Sender` or `@withOwnership`.
  */
 export function command(_method, _context) { }
+/** Include this command in development builds and list it in the console. */
+export function dev(_method, _context) { }
 /** With `@command`: only the entity's owner may send it. */
 export function withOwnership(_method, _context) { }
 /** Runs every frame on this machine. Instance methods get the entity's model. Static methods get matching components. */

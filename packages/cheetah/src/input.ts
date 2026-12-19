@@ -43,10 +43,10 @@ function typing(event: KeyboardEvent): boolean {
 
 /** What the page's devices did since the last frame, written into the program's input once a frame. */
 export class PageDevices {
+    private captured = false;
     private readonly keys = new Uint8Array(16);
-    // Keys and buttons that went down since the last write: a tap that's down and up again between two frames is
-    // still down in the next frame's input, so the game's `pressed` hears it
-    private readonly keysTapped = new Uint8Array(16);
+    // Fresh presses since the last write. The first 128 indices are the keyboard bitset, then the mouse.
+    private readonly presses = new Uint8Array(17);
     private mouseX = 0;
     private mouseY = 0;
     private wheelX = 0;
@@ -54,7 +54,6 @@ export class PageDevices {
     private movedX = 0;
     private movedY = 0;
     private mouseButtons = 0;
-    private mouseTapped = 0;
     private text: number[] = [];
     private touches: { phase: number; source: number; x: number; y: number }[] = [];
     private readonly touchscreen = typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
@@ -80,8 +79,8 @@ export class PageDevices {
         // A page that loses the keyboard hears no key go up: none stays held
         on(target, "blur", () => {
             this.keys.fill(0);
-            this.keysTapped.fill(0);
-            this.mouseButtons = this.mouseTapped = 0;
+            this.presses.fill(0);
+            this.mouseButtons = 0;
         });
         on<MouseEvent>(target, "mousemove", event => {
             [this.mouseX, this.mouseY] = this.place(event.clientX, event.clientY);
@@ -91,8 +90,8 @@ export class PageDevices {
         on<MouseEvent>(area, "mousedown", event => {
             const bit = MOUSE_BUTTON[event.button];
             if (bit !== undefined) {
+                if (!(this.mouseButtons & (1 << bit))) this.presses[16]! |= 1 << bit;
                 this.mouseButtons |= 1 << bit;
-                this.mouseTapped |= 1 << bit;
             }
         });
         on<MouseEvent>(target, "mouseup", event => {
@@ -118,6 +117,16 @@ export class PageDevices {
         on(area, "touchcancel", touch(TOUCH_CANCELED));
     }
 
+    // Clear on both edges. A key typed just before closing can otherwise reach the next game frame.
+    set capturing(open: boolean) {
+        this.captured = open;
+        this.keys.fill(0);
+        this.presses.fill(0);
+        this.mouseButtons = 0;
+        this.wheelX = this.wheelY = this.movedX = this.movedY = 0;
+        this.text.length = this.touches.length = 0;
+    }
+
     /** The game's screen: the canvas's size, or the window's. */
     size(): [number, number] {
         return this.canvas ? [this.canvas.clientWidth, this.canvas.clientHeight] : [this.target.innerWidth, this.target.innerHeight];
@@ -134,24 +143,33 @@ export class PageDevices {
         const i = KEY_INDEX.get(code);
         if (i === undefined) return;
         if (down) {
+            if (!(this.keys[i >> 3]! & (1 << (i & 7)))) this.presses[i >> 3]! |= 1 << (i & 7);
             this.keys[i >> 3]! |= 1 << (i & 7);
-            this.keysTapped[i >> 3]! |= 1 << (i & 7);
         } else this.keys[i >> 3]! &= ~(1 << (i & 7));
     }
 
     /** This frame's input into purr_embed_input at `at` of `buffer`; what's counted per frame starts again. */
-    write(buffer: ArrayBufferLike, at: number): void {
+    write(buffer: ArrayBufferLike, at: number, press: (button: number) => void): void {
         const view = new DataView(buffer, at, INPUT_SIZE);
         new Uint8Array(buffer, at, INPUT_SIZE).fill(0);
+        if (this.captured) return;
         const keys = new Uint8Array(buffer, at, 16);
-        for (let i = 0; i < 16; i++) keys[i] = this.keys[i]! | this.keysTapped[i]!;
+        // A short tap counts as pressed for this poll. Report its edge separately, even if the previous
+        // poll also saw a press. Only cross into Wasm for fresh presses, never for a held button.
+        for (let i = 0; i < this.presses.length; i++) {
+            const fresh = this.presses[i]!;
+            if (i < 16) keys[i] = this.keys[i]! | fresh;
+            for (let bits = fresh; bits; bits &= bits - 1) {
+                press(i * 8 + 31 - Math.clz32(bits & -bits));
+            }
+        }
         view.setFloat32(16, this.mouseX, true);
         view.setFloat32(20, this.mouseY, true);
         view.setFloat32(24, this.wheelX, true);
         view.setFloat32(28, this.wheelY, true);
         view.setFloat32(32, this.movedX, true);
         view.setFloat32(36, this.movedY, true);
-        view.setUint32(40, this.mouseButtons | this.mouseTapped, true);
+        view.setUint32(40, this.mouseButtons | this.presses[16]!, true);
         view.setUint8(44, this.target.document.pointerLockElement ? 1 : 0);
         view.setUint8(46, this.touchscreen ? 1 : 0);
         // The first gamepad that's connected, by the standard mapping
@@ -182,8 +200,7 @@ export class PageDevices {
             view.setFloat32(place + 12, t.y, true);
         });
         this.wheelX = this.wheelY = this.movedX = this.movedY = 0;
-        this.keysTapped.fill(0);
-        this.mouseTapped = 0;
+        this.presses.fill(0);
         this.text.length = 0;
         this.touches.length = 0;
     }

@@ -157,6 +157,7 @@ export async function buildDedicatedServer(options: BuildServerOptions): Promise
     const args = ["build", sourceDir, "--server", "--embedded-clients", "-o", executable, ...shared.packageArgs];
     if (options.mode === "release") args.push("--release");
     else if (options.mode === "distribution") args.push("--distribution");
+    else args.push("--dev");
     const flag = serverTargets.find(t => t.system === system)?.flag;
     if (flag) args.push(flag);
 

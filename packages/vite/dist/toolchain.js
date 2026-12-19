@@ -55,6 +55,14 @@ export async function findPurr(named, root) {
     throw new Error("purr: can't find purr to build the game. Install it from https://purrnet.dev, or set its path with " +
         "purr({ purr: \"<path to bin/purr>\" }) in vite.config or the PURR_COMMAND environment variable.");
 }
+/** Older installations print this before listing the commands they know. Keep game errors on their usual path. */
+export function webCommandError(command, output) {
+    if (!/^purr: unknown command ['"]web['"]\s*$/m.test(output))
+        return null;
+    return `The selected purr ("${command}") doesn't support the web command. ` +
+        "Set PURR_COMMAND to the absolute path of a matching Cheetah installation's bin/purr (bin/purr.exe on Windows), " +
+        "or update purr({ purr }) in vite.config if set.\n" + output.trim();
+}
 /** The package's own purr, from its purr.json: null where it names none (a checkout's); a refusal where it can't be had. */
 function ownPurr(root) {
     const { file, version, retryMs } = release ?? {

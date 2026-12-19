@@ -19,7 +19,19 @@ export interface Settings {
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
-    readonly kind: "simulated" | "input" | "event" | "entity";
+    readonly kind: "simulated" | "input" | "event" | "entity" | "console";
+    readonly locals?: {
+        start: number;
+        end: number;
+        body: number;
+        name: string;
+        isStatic: boolean;
+        args: {
+            name: string;
+            type: string;
+            values?: Record<string, number | string>;
+        }[];
+    }[];
     /** Where the class or entity declaration ends in its file: the binding's call goes after the file. */
     readonly end: number;
     /** The parts of the file the bundle leaves out (the match's fields, simulated methods, the marks), as spaces. */
@@ -31,6 +43,7 @@ export interface Binding {
     readonly fields: Readonly<Record<string, string>>;
     readonly staticFields: Readonly<Record<string, string>>;
     readonly commands: readonly {
+        readonly dev?: boolean;
         readonly name: string;
         readonly purr: string;
         readonly values: Readonly<Record<string, string>>;

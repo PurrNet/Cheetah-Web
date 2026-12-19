@@ -10,3 +10,4 @@ export { authenticatorOf, nameAuthenticator, validated } from "./authentication.
 export type { AuthenticationResult, MatchAuthenticator } from "./authentication.js";
 export { bindEntity, bindEvent, bindSimulated, entityInfo, simulatedInfo } from "./authoring.js";
 export type { DefinedEntityInfo, DefinedEntitySlotInfo, EventInfo, HeardInfo, SimulatedInfo } from "./authoring.js";
+export { bindLocal, trackLocal } from "./local-commands.js";

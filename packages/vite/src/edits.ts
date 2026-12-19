@@ -149,7 +149,7 @@ export class Edits {
             cpSync(with_.source, scratch, { recursive: true, filter: path => basename(path) !== ".purr" });
             for (const name of sources(scratch).keys()) if (!files.has(name)) rmSync(join(scratch, name));
             for (const [name, text] of files) writeFileSync(join(scratch, name), text);
-            await compile(with_.command, ["web", scratch, "-o", out, ...with_.packageArgs]);
+            await compile(with_.command, ["web", scratch, "--dev", "-o", out, ...with_.packageArgs]);
             const found = identityOf(scratch);
             if (found !== identity) {
                 throw new Error("the edit builds another simulation here: sync both projects (a package, an asset or another purr can differ) and join again");

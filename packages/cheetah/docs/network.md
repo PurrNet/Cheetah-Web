@@ -25,7 +25,12 @@ requestAnimationFrame(show);
 
 The room is empty until the match is open: show it every frame, not on the line after the call.
 
-A page has no port, so it joins by a room's code only. Call `await Simulation.load(game)` before `Session`.
+A page joins by room code. For a manual join, call `await Simulation.load(game)` before `Session.join(code)`.
+A page playing solo goes from `"connecting"` to `"connected"` with `sim.status.server === true`. A guest is
+`"connected"` with `server === false`. During host migration the new host can briefly be `"connecting"` again.
+
+After `Session.leave()` or a refused join, `sim.status.state` is `"offline"` and there are no match entities.
+Use `Session.onDisconnected` to show the reason. Call `Session.start()` to play solo again.
 
 The host also decides who stays:
 
@@ -50,8 +55,9 @@ Every machine in a match needs a build with the same number. The game's other se
 
 ## Rooms on PurrNet's relay
 
-`Session.Open()` with nothing else set up opens a room on PurrNet's relay, and the room is its code. A player anywhere
-joins with that code, and nobody opens a port.
+Call `Session.open()` with the default transport to open a room on PurrNet's relay.
+
+A player anywhere can join with the room code. Nobody needs to forward a port.
 
 Until you link your PurrNet project, rooms are on PurrNet's shared test relay, which is not for a released game.
 
@@ -76,8 +82,7 @@ on their machine, so draw what lasts (an open door) from a field, not from an ev
 
 ## Returning players and level changes
 
-Keep inventory and the current level in simulated state. To change level within a match, advance the level there and
-let each view rebuild its scenery from that value: changing a scene on one machine doesn't change it on the others.
+Keep inventory and the current level in simulated state. A local scene change affects only that machine.
 
 A player who comes back is a new claim on what they had. Have the host check who they are before it gives it back: a
 name or a seat number the client sends could be anyone's. An authenticator does that, and makes one account one player
