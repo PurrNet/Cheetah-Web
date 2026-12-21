@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/ts-plugin",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "TypeScript language-service plugin for PurrNet Cheetah simulated TypeScript: live PTSxxxx diagnostics in editors.",
   "license": "MIT",
   "type": "module",
@@ -17,7 +17,7 @@
     "src"
   ],
   "dependencies": {
-    "@purrnet/vite": "0.19.0"
+    "@purrnet/vite": "0.20.0"
   },
   "peerDependencies": {
     "typescript": ">=5.0.0"

@@ -20,6 +20,8 @@ export declare class Edits {
     constructor(purrFolder: string, warn: (text: string) => void);
     /** The project was built, and its pages hear of it next. */
     built(building: Building): void;
+    /** Whether this dev server made a build of this simulation. */
+    made(identity: string): boolean;
     serve(server: ViteDevServer, reload: (client: WebSocketClient) => void): void;
     private place;
     /** What the newest build has that the running one hasn't: null for nothing. Throws why a match can't take it. */

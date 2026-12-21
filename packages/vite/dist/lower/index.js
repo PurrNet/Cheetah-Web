@@ -9,6 +9,7 @@ import { Shared, editorShared } from "../shared.js";
 import { Classes, holdsSimulated, ownName } from "./classes.js";
 import { anyNeeds, Code, componentName, componentsOf, floatText, intText, mergeNeeds, Needs, purrText, sortedStatics, SUPPORT, textOf, zeroOf, } from "./code.js";
 import { problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
+import { loadsOf } from "./loads.js";
 import { Out } from "./out.js";
 import { Tree } from "./tree.js";
 // These Match getters throw as soon as the page reads them, even without a call.
@@ -193,12 +194,12 @@ export class Frontend {
         const assets = collectAnimatorAssets(classes.animatorControllers);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
         return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, files: bindings, texts,
-            empty: classes.all.length === 0 && classes.entities.length === 0 };
+            empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program) };
     }
 }
 function failed(file, code, message, line = 1, column = 1) {
     return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], files: new Map(),
-        texts: new Map(), empty: true };
+        texts: new Map(), empty: true, loads: [] };
 }
 /** Both the page and the native server need every clip referenced by the lowered program. */
 export function writeAssets(folder, lowered) {

@@ -90,6 +90,14 @@ export interface LoadOptions {
     readonly relay?: string;
     /** The PurrNet project's public key, for rooms on PurrLay. */
     readonly projectKey?: string;
+    /**
+     * How others join a match opened with `Session.open()`. "consensus": no player hosts, so the match goes on when any of
+     * them leaves. It needs a `projectKey`. "player-hosted": the player who opens the match runs it for everyone.
+     * Default: "player-hosted".
+     */
+    readonly hosting?: "consensus" | "player-hosted";
+    /** Where a Consensus room opens, like "france". Default: the region that answers first. */
+    readonly region?: string;
     /** Where the game's `Debug.Log` goes. Default: `console.log`. */
     readonly print?: (line: string) => void;
     /** Where the game's errors go. Default: `console.error`. */
@@ -179,6 +187,9 @@ export interface PurrPage {
 /** @internal What a dev server's page hears of the host's edits (purr/share.h's events): true takes it. */
 export type ShareHeard = (event: number, bytes: Uint8Array) => void;
 
+/** @internal A dev server that registers a build with a project, for its Consensus rooms: "" or why it couldn't be. */
+export type Registers = (projectKey: string, build: string, players: number) => Promise<string>;
+
 /** @internal A build ready to take the running one's place (Simulation.prepare). */
 export interface PreparedGame {
     readonly game: Game;
@@ -221,6 +232,9 @@ export interface PageExports {
     purr_page_share_next?(): number;
     purr_page_share_told?(): number;
     purr_page_share_size?(): number;
+    purr_page_consensus_registers?(on: number): void;
+    purr_page_consensus_unregistered?(): number;
+    purr_page_consensus_registered?(why: number): void;
     purr_page_schema(): number;
     purr_page_schema_size(): number;
     purr_page_console?(at: number, mode: number): number;
@@ -536,6 +550,9 @@ export class Simulation implements SimulatedHost {
     /** A player's next build is joining the match again: till then, and no longer than this, the page shows the last frame. */
     private heldUntil = 0;
     private sharing: { readonly machine: string; answer: number; readonly heard: ShareHeard } | null = null;
+    private registers: Registers | null = null;
+    /** The build the dev server was asked to register, "" for none. */
+    private registering = "";
     private authentication: Authentication | null = null;
     private disconnects = 0;
 
@@ -697,7 +714,7 @@ export class Simulation implements SimulatedHost {
 
     /**
      * Swaps in a new build of the game without reloading the page, keeping the match's state. Returns true if the state
-     * carried over.
+     * carried over. Everyone in a Consensus room runs the same build, so there it waits until this page left the room.
      */
     async reload(nextGame: Game, nextPage?: PurrPage): Promise<boolean> {
         this.check();
@@ -729,6 +746,14 @@ export class Simulation implements SimulatedHost {
             nextRuntime = started.page;
             page = started.page;
             schema = started.schema;
+            if (this.closed || request !== this.reloadNumber) {
+                page.dispose?.();
+                return false;
+            }
+        }
+        if (this.hostless) {
+            window.dispatchEvent(new CustomEvent("purr:waits")); // A dev server's page says so
+            while (this.hostless && request === this.reloadNumber) await new Promise(done => setTimeout(done, 100));
             if (this.closed || request !== this.reloadNumber) {
                 page.dispose?.();
                 return false;
@@ -774,6 +799,7 @@ export class Simulation implements SimulatedHost {
             restored = true;
         }
         if (this.sharing) this.share(this.sharing.machine, this.sharing.answer, this.sharing.heard);
+        if (this.registers) this.registered(this.registers);
         if (this.timeTravelKeepSeconds > 0) this.setTimeTravel(this.timeTravelKeepSeconds);
         this.lastGameHash = null;
         this.statusFrame = -1;
@@ -834,6 +860,42 @@ export class Simulation implements SimulatedHost {
         if (this.closed || !this.sharing) return false;
         if (word === 1 || word === 2) this.sharing.answer = word; // Accepted or declined: the next build knows it too
         return this.pass(bytes, (at, size) => this.page.exports()!.purr_page_share_say!(word, at, size) !== 0);
+    }
+
+    /** @internal Its Consensus rooms take a build their project doesn't know, once this has registered it. */
+    registered(by: Registers): void {
+        this.registers = by;
+        this.page.exports()?.purr_page_consensus_registers?.(1);
+    }
+
+    /** @internal In a Consensus room, or opening one: everyone in it runs the same build until they leave it. */
+    get hostless(): boolean {
+        const at = this.closed ? 0 : this.page.exports()?.purr_page_status() ?? 0;
+        return at !== 0 && new Uint8Array(this.page.memory()!.buffer)[at + 58] !== 0;
+    }
+
+    /** The build a room waits for, asked of the dev server once. */
+    private askToRegister(by: Registers): void {
+        const at = this.page.exports()?.purr_page_consensus_unregistered?.() ?? 0;
+        if (!at) {
+            this.registering = "";
+            return;
+        }
+        const memory = this.page.memory()!.buffer;
+        const build = [...new Uint8Array(memory, at, 32)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+        if (this.registering === build) return;
+        this.registering = build;
+        const page = this.page;
+        const said = (why: string) => {
+            if (this.closed || this.page !== page || this.registering !== build) return;
+            this.registering = "";
+            this.pass(new TextEncoder().encode(why), from => {
+                page.exports()!.purr_page_consensus_registered!(from);
+                return true;
+            });
+        };
+        by(this.options.projectKey ?? "", build, new DataView(memory).getUint32(at + 32, true)).then(said,
+            error => said(`The dev server didn't register the build (${error?.message ?? error}). Try again.`));
     }
 
     private hearShare(): void {
@@ -939,7 +1001,7 @@ export class Simulation implements SimulatedHost {
 
     /** @internal The options load takes. */
     static readonly optionNames: readonly string[] = [
-        "relay", "projectKey", "print", "printErr", "canvas", "camera", "desyncCheck", "timeTravel", "checkpoint",
+        "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "desyncCheck", "timeTravel", "checkpoint",
     ];
 
     /** @internal A binding's options, checked by its class. */
@@ -1209,6 +1271,7 @@ export class Simulation implements SimulatedHost {
                 if (this.workQueue.pending) this.workQueue.takeWork(exports); // A worker needs no match
                 this.authentication?.frame(); // The host asks who this is before it has it back
                 if (this.sharing) this.hearShare();
+                if (this.registers) this.askToRegister(this.registers);
                 return;
             }
         }
@@ -1231,6 +1294,7 @@ export class Simulation implements SimulatedHost {
         for (const show of this.staticViews) show();
         for (const listener of this.listeners) listener(this.packet);
         if (this.sharing) this.hearShare();
+        if (this.registers) this.askToRegister(this.registers);
     }
 
     /** Each match gone from since the last frame (one left for another it started or joined isn't counted). One that ended in a frame where another began is heard as left. */
@@ -2198,10 +2262,16 @@ function checkOptions(options: LoadOptions, known: readonly string[]): void {
         throw new PurrError("PWB0010", `Simulation.load's \`canvas\` must be an element, like renderer.domElement, not ${described(options.canvas)}`);
     }
     if (options.camera !== undefined) checkCamera(options.camera, "Simulation.load's `camera`");
-    for (const key of ["relay", "projectKey"] as const) {
+    for (const key of ["relay", "projectKey", "region"] as const) {
         if (options[key] !== undefined && typeof options[key] !== "string") {
             throw new PurrError("PWB0010", `Simulation.load's \`${key}\` must be a string, not ${described(options[key])}`);
         }
+    }
+    if (options.hosting !== undefined && options.hosting !== "consensus" && options.hosting !== "player-hosted") {
+        throw new PurrError("PWB0010", `Simulation.load's \`hosting\` must be "consensus" or "player-hosted", not ${described(options.hosting)}`);
+    }
+    if (options.region && options.hosting !== "consensus") {
+        throw new PurrError("PWB0010", "Simulation.load's `region` is where a Consensus room opens. Add `hosting: \"consensus\"`, or remove `region`.");
     }
     if (options.checkpoint !== undefined && !(options.checkpoint instanceof Uint8Array)) {
         throw new PurrError("PWB0010", `Simulation.load's \`checkpoint\` must be a Uint8Array from sim.saveCheckpoint(), not ${described(options.checkpoint)}`);
@@ -2497,6 +2567,8 @@ async function boot(game: Game, options: LoadOptions,
     // purr.js still handles ?host, latency and the other page arguments, and skips its own join for --join.
     const initialJoin = resumes || typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("join") ?? "").replace(/[^0-9a-z/]/gi, "");
     const words = initialJoin ? ["--join", initialJoin] : [];
+    if (options.hosting === "consensus") words.push("--hosting", "consensus");
+    if (options.region) words.push("--region", options.region);
     let refuse: (error: PurrError) => void = () => {};
     const failed = new Promise<never>((_, no) => { refuse = no; });
     failed.catch(() => {});

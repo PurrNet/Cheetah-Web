@@ -34,6 +34,10 @@ export class Edits {
         this.building = building;
         this.newest = this.keep(building.source, building.out);
     }
+    /** Whether this dev server made a build of this simulation. */
+    made(identity) {
+        return this.builds.has(identity);
+    }
     serve(server, reload) {
         server.middlewares.use(FILES, (req, res) => {
             const [, identity, name] = /^\/([0-9a-f]{64})\/(game\.js|purr-[0-9a-f]+\.js|game-[0-9a-f]+\.(?:wasm|pack))(?:\?.*)?$/.exec(req.url ?? "") ?? [];

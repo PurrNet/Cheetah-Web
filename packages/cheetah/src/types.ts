@@ -12,6 +12,10 @@ export interface Game {
     readonly name: string;
     /** Identifies the build. game.js and the game program must match. */
     readonly typesHash: string;
+    /** @internal What a Consensus room's project knows the build by, and the most players it takes. */
+    readonly simulation?: string;
+    /** @internal */
+    readonly players?: number;
     /** purr.js, which runs the game in the page. */
     readonly runtime: string;
     readonly program: GameFile;

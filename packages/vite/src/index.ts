@@ -16,8 +16,10 @@ import MagicString from "magic-string";
 import type { Logger, Plugin, ResolvedConfig, ViteDevServer, WebSocketClient } from "vite";
 import { authenticatorFile, namedInPage } from "./authenticator.js";
 import { BuildCache, outputFiles, toolKey } from "./cache.js";
+import { PUBLISHER, register, SignIn } from "./consensus.js";
 import { Edits } from "./edits.js";
 import { Frontend, writeAssets, type Binding, type Lowered, type Origin } from "./lower/index.js";
+import { optionText } from "./lower/loads.js";
 import { said, type Said } from "./output.js";
 import { settingOrigin, simulationSettings } from "./settings.js";
 import { prepareShared, projectPaths, sharedFile, type Shared } from "./shared.js";
@@ -143,6 +145,10 @@ export default function purr(options: PurrOptions = {}): Plugin {
     let cache: BuildCache;
     /** What purr web last built, by toolKey and the Purr, and the files it left in `out`, as the cache keeps it. */
     let builtOnDisk: { key: string; files: readonly string[] } | null = null;
+    /** A link for signing in to PurrNet, while one waits. */
+    const signIn = new SignIn();
+    /** The simulation `vite build` last registered. */
+    let registeredBuild = "";
     /** `vite build`'s game, built as its config was resolved, for its buildStart. */
     let prebuilt: { ok: boolean; rebuilt: boolean } | null = null;
 
@@ -292,6 +298,50 @@ export default function purr(options: PurrOptions = {}): Plugin {
         edits?.built({ command, source: generated, out, packageArgs: shared.packageArgs });
         if (started && server) notifyReload();
         return { ok: true, rebuilt: true };
+    }
+
+    /** Registers the build a page's Consensus room waits for. "" or why it couldn't be, which the page's game says. */
+    async function registerPlayed(project: string, build: string, players: number): Promise<string> {
+        // A page of another machine (`vite --host`) asks too: only for what this dev server built
+        if (!edits?.made(build)) return "This dev server didn't build what the page runs. Reload the page and open the room again.";
+        try {
+            return await register({ project, build, players }, async () => {
+                const link = await signIn.open(problem => {
+                    if (problem) logger.error(prefixed(problem), { timestamp: true });
+                    else logger.info(prefixed("signed in to PurrNet. Open the room again."), { timestamp: true });
+                });
+                return `Sign in to PurrNet as a member of this project, then open the room again: ${link}`;
+            });
+        } catch (error) {
+            return (error as Error).message;
+        }
+    }
+
+    /** What `vite build` made, registered with the project whose Consensus rooms its pages open. */
+    async function registerBuilt(): Promise<void> {
+        const js = readFileSync(join(out, "game.js"), "utf8");
+        const build = /^ {4}simulation: "([0-9a-f]{64})",$/m.exec(js)?.[1] ?? "";
+        const players = Number(/^ {4}players: (\d+),$/m.exec(js)?.[1] ?? 0);
+        const projects = new Set<string>();
+        const unregistered = (why: string) => logger.warn(prefixed(`this build isn't registered for Consensus, so Session.open() will be refused in it. ${why}`),
+            { timestamp: true });
+        for (const load of lowered?.loads ?? []) {
+            const hosting = optionText(load.hosting, config.env);
+            if (hosting !== null && hosting !== "consensus") continue;
+            const project = load.projectKey === undefined ? "" : optionText(load.projectKey, config.env);
+            // With no project, Session.open() says so in the dev server's page as in the built one
+            if (project) projects.add(project);
+            if (project === null) unregistered(`${shown(load.file, config.root)}:${load.line}:${load.column}: Simulation.load's projectKey is only known ` +
+                "once the page runs. Write it as text, or as a variable like import.meta.env.VITE_PURRNET_PROJECT.");
+        }
+        if (!projects.size || registeredBuild === build) return;
+        registeredBuild = build;
+        for (const project of projects) {
+            const why = await register({ project, build, players }, () => "Nobody is signed in to PurrNet on this machine. Start the dev server and call " +
+                `Session.open() in the page once, which gives a link to sign in, then build again. On a build machine, set ${PUBLISHER} to the ` +
+                "project's publisher token.", process.env[PUBLISHER]);
+            if (why) unregistered(why);
+        }
     }
 
     /** The page (every one, when none is said) takes the project's newest build. */
@@ -522,6 +572,10 @@ export default function purr(options: PurrOptions = {}): Plugin {
             if (!ok && config.command === "build") throw new Error(prefixed(`The game didn't build. ${failure?.text ?? ""}`));
         },
 
+        async writeBundle() {
+            if (config.command === "build" && !config.build.ssr) await registerBuilt();
+        },
+
         async transform(code, id) {
             if (id.startsWith("\0")) return null;
             if (authenticator && pathKey(id) === pathKey(join(out, "game.js"))) return `${code}\n${authenticator}`;
@@ -591,6 +645,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
             dev.watcher.on("unlink", changed);
             dev.httpServer?.once("close", () => {
                 if (timer) clearTimeout(timer);
+                signIn.close();
                 externalPackages.clear();
                 dev.watcher.off("change", changed);
                 dev.watcher.off("add", changed);
@@ -598,6 +653,10 @@ export default function purr(options: PurrOptions = {}): Plugin {
             });
             dev.ws.on("connection", () => {
                 if (failure) setTimeout(() => failure && showError(failure), 100);
+            });
+            dev.ws.on("purr:consensus", async (asked: { projectKey?: unknown; build?: unknown; players?: unknown }, client) => {
+                const build = String(asked?.build ?? "");
+                client.send("purr:consensus", { build, why: await registerPlayed(String(asked?.projectKey ?? ""), build, Number(asked?.players)) });
             });
             dev.ws.on("purr:failure", (data: { message?: unknown; at?: { file?: unknown; line?: unknown } | null }) => {
                 const text = String(data?.message ?? "");

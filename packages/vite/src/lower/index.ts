@@ -16,6 +16,7 @@ import {
     problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot,
     type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimField, type SimMethod,
 } from "./model.js";
+import { loadsOf, type Load } from "./loads.js";
 import { Out, type Origin } from "./out.js";
 import { Tree, type Dispatch, type Region, type Variant } from "./tree.js";
 
@@ -132,6 +133,8 @@ export interface Lowered {
     readonly texts: ReadonlyMap<string, string>;
     /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
+    /** The page's `Simulation.load` calls that say how their matches are hosted. */
+    readonly loads: readonly Load[];
 }
 
 /** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
@@ -280,13 +283,13 @@ export class Frontend {
         const assets = collectAnimatorAssets(classes.animatorControllers);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
         return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, files: bindings, texts,
-                 empty: classes.all.length === 0 && classes.entities.length === 0 };
+                 empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program) };
     }
 }
 
 function failed(file: string, code: string, message: string, line = 1, column = 1): Lowered {
     return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], files: new Map(),
-             texts: new Map(), empty: true };
+             texts: new Map(), empty: true, loads: [] };
 }
 
 /** Both the page and the native server need every clip referenced by the lowered program. */

@@ -141,18 +141,55 @@ hot.on('purr:edits', async said => {
     }
 });
 
+// A Consensus room takes the builds its project knows: the dev server registers this one, with the account signed in
+// on its machine
+const asked = new Map(); // Who waits to hear of a build
+const register = (projectKey, build, players) => new Promise(done => {
+    asked.set(build, done);
+    hot.send('purr:consensus', { projectKey, build, players });
+    setTimeout(() => done('The dev server did not register the build in 30 seconds. Check the network connection and try again.'), 30000);
+});
+
+hot.on('purr:consensus', ({ build, why }) => {
+    asked.get(build)?.(why);
+    asked.delete(build);
+});
+
 addEventListener('purr:loaded', event => {
     drop();
     clearTimeout(settled);
     dismiss();
     sim = event.detail;
     held = false;
+    sim.registered(register);
     send({ op: 'start' });
 });
+
+// Everyone in a Consensus room runs the same code: a build waits until this page has left it
+let waits = 0;
+const sayItWaits = () => note("Your change to the game's code waits until this page leaves the Consensus room, where everyone " +
+    'runs the same code. Call Session.leave() or reload the page to run it.', true);
+addEventListener('purr:waits', sayItWaits); // One loading as the page entered a room
+
+function waitToLeave() {
+    if (waits) return;
+    const of = sim;
+    sayItWaits();
+    waits = setInterval(() => {
+        if (sim === of && of.hostless) return;
+        clearInterval(waits);
+        waits = 0;
+        if (sim === of && !of.closed) send({ op: 'newest', running: '' });
+    }, 250);
+}
 
 // The project was built: a match with others in it takes the host's from every machine at once, and a player's own
 // when they left it
 addEventListener('purr:reload', event => {
+    if (sim?.hostless) {
+        event.preventDefault();
+        waitToLeave();
+    }
     if (!held) return;
     event.preventDefault();
     if (!swapping && sim.status.server) send({ op: 'edit', running });

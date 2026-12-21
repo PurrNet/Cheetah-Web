@@ -9,7 +9,8 @@ it is in it, and as it is left. The state and which state was entered last are p
 replayed with it, and checked every tick.
 
 ```ts
-import { Simulated, StateMachine, simulate } from "@purrnet/cheetah";
+import { local, onChanged, Simulated, StateMachine, simulate } from "@purrnet/cheetah";
+import { alarm } from "./ui.js";
 
 export enum Mode { Patrol, Chase, Attack }
 
@@ -48,6 +49,11 @@ export class Guard extends Simulated {
     attack(): void {
         if (!this.seesPlayer) this.mode = Mode.Patrol;
     }
+
+    @onChanged("mode") @local
+    showMode(was: Mode, now: Mode) {
+        if (now === Mode.Chase) alarm.play();
+    }
 }
 ```
 
@@ -79,5 +85,8 @@ methods belong to one class, and a class under it doesn't override a state's met
 ## Showing the state
 
 The state is a field, so what only this machine shows reads it as any other ([views](views.md)). To play something
-as the state changes, keep the state last shown in a local field and compare. Running and restarting the machine, and
-the ticks in a state, are the match's: a view that wants the ticks reads a field the simulation copies them to.
+as the state changes, hear the field change on this machine, as the guard's alarm does: the handler is told the state
+it was in and the one it's in now, once for each change, though the tick is replayed. Make it verified to hear only
+the changes the server has confirmed ([reacting when a field changes](views.md#reacting-when-a-field-changes)).
+Running and restarting the machine, and the ticks in a state, are the match's: a view that wants the ticks reads a
+field the simulation copies them to.

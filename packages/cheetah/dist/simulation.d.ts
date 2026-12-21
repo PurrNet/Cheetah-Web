@@ -51,6 +51,14 @@ export interface LoadOptions {
     readonly relay?: string;
     /** The PurrNet project's public key, for rooms on PurrLay. */
     readonly projectKey?: string;
+    /**
+     * How others join a match opened with `Session.open()`. "consensus": no player hosts, so the match goes on when any of
+     * them leaves. It needs a `projectKey`. "player-hosted": the player who opens the match runs it for everyone.
+     * Default: "player-hosted".
+     */
+    readonly hosting?: "consensus" | "player-hosted";
+    /** Where a Consensus room opens, like "france". Default: the region that answers first. */
+    readonly region?: string;
     /** Where the game's `Debug.Log` goes. Default: `console.log`. */
     readonly print?: (line: string) => void;
     /** Where the game's errors go. Default: `console.error`. */
@@ -135,6 +143,8 @@ export interface PurrPage {
 }
 /** @internal What a dev server's page hears of the host's edits (purr/share.h's events): true takes it. */
 export type ShareHeard = (event: number, bytes: Uint8Array) => void;
+/** @internal A dev server that registers a build with a project, for its Consensus rooms: "" or why it couldn't be. */
+export type Registers = (projectKey: string, build: string, players: number) => Promise<string>;
 /** @internal A build ready to take the running one's place (Simulation.prepare). */
 export interface PreparedGame {
     readonly game: Game;
@@ -175,6 +185,9 @@ export interface PageExports {
     purr_page_share_next?(): number;
     purr_page_share_told?(): number;
     purr_page_share_size?(): number;
+    purr_page_consensus_registers?(on: number): void;
+    purr_page_consensus_unregistered?(): number;
+    purr_page_consensus_registered?(why: number): void;
     purr_page_schema(): number;
     purr_page_schema_size(): number;
     purr_page_console?(at: number, mode: number): number;
@@ -328,6 +341,9 @@ export declare class Simulation implements SimulatedHost {
     /** A player's next build is joining the match again: till then, and no longer than this, the page shows the last frame. */
     private heldUntil;
     private sharing;
+    private registers;
+    /** The build the dev server was asked to register, "" for none. */
+    private registering;
     private authentication;
     private disconnects;
     /** @internal Made by load(), through create(). */
@@ -365,7 +381,7 @@ export declare class Simulation implements SimulatedHost {
     loadCheckpoint(bytes: Uint8Array): boolean;
     /**
      * Swaps in a new build of the game without reloading the page, keeping the match's state. Returns true if the state
-     * carried over.
+     * carried over. Everyone in a Consensus room runs the same build, so there it waits until this page left the room.
      */
     reload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
     /** @internal Boots `nextGame` beside the running build, for reload to put it in with no wait. */
@@ -381,6 +397,12 @@ export declare class Simulation implements SimulatedHost {
     share(machine: string, answer: number, heard: ShareHeard): boolean;
     /** @internal A purr_share_word, and its bytes. */
     shareSay(word: number, bytes?: Uint8Array): boolean;
+    /** @internal Its Consensus rooms take a build their project doesn't know, once this has registered it. */
+    registered(by: Registers): void;
+    /** @internal In a Consensus room, or opening one: everyone in it runs the same build until they leave it. */
+    get hostless(): boolean;
+    /** The build a room waits for, asked of the dev server once. */
+    private askToRegister;
     private hearShare;
     /** Swaps a new build into the page's running simulation, keeping its state. Returns false if none is running. */
     static hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;

@@ -6,5 +6,49 @@ In a Consensus room, **every player is a client**. The relay runs the clock and 
 same set of inputs for everyone. Each machine predicts its own actions, then corrects its simulation if
 the agreed inputs differ. The person who created the room can leave and everyone else can keep playing.
 
-The [Unity quickstart](https://github.com/PurrNet/Cheetah-Unity/blob/main/Documentation~/consensus.md)
-uses PurrTransport. Other engine bindings need their own Consensus integration.
+## Turn it on
+
+Say it as the page loads the game, with your project's public key from [purrnet.dev](https://purrnet.dev):
+
+```ts
+const sim = await Simulation.load(game, { hosting: "consensus", projectKey: "pk_pub_..." });
+```
+
+## Open a room and join it
+
+```ts
+Session.open();        // Create a room. Session.room has its code.
+Session.join(code);    // Join it, or return to the seat you left.
+Session.leave();
+```
+
+- Opening a room starts a **new match** in it. What you played alone before isn't kept.
+- Your current match keeps running until the room lets you in. If the room can't open, you stay in it and hear why.
+- After a lost connection, join with the same code to get your seat back. A restarted game is a new player.
+- When the last player leaves on purpose, the room closes at once. After a lost connection it stays for two minutes.
+- To end the match for everyone, finish it in simulated code. No player's machine can end it alone, so ending the
+  session does nothing here.
+
+- `region: "france"` picks where your rooms open. By default, the region that answers first is used.
+
+## When a room won't open
+
+- **Unregistered build**: a room takes only builds its project knows. `npm run dev` registers what you play. The first
+  time, the room is refused with a link that signs you in to purrnet.dev. Open a room again once you have.
+- **`npm run build`** registers what it built. On a build machine, set `PURR_CONSENSUS_PUBLISHER_TOKEN` to the token on
+  your project's Relay page.
+- **Another build**: everyone in a room runs the same one. Reload the page after you deploy.
+
+## What a room takes
+
+- 2 to 32 players, at 1 to 120 ticks a second.
+- Up to 254 bytes of input from each player every tick.
+- Nothing that needs a host: [hiding state](visibility.md), [endless worlds](chunks.md),
+  [hitting what a player saw](physics.md#hitting-what-a-player-saw) and
+  [your own check of who joins](who-joins.md) need a Player Hosted game or a dedicated server.
+- No [native functions](native-functions.md) while the match starts.
+- Every player's machine has the whole match, so a changed game could read what another player should not see.
+
+A game that asks for more hears which limit it met when it opens a room.
+
+While you're in a room, a change you save waits until you leave it. The match you're in plays on.

@@ -1,5 +1,6 @@
 import { Shared } from "../shared.js";
 import { type Problem } from "./model.js";
+import { type Load } from "./loads.js";
 import { type Origin } from "./out.js";
 export type { Origin } from "./out.js";
 export type { Problem } from "./model.js";
@@ -144,6 +145,8 @@ export interface Lowered {
     readonly texts: ReadonlyMap<string, string>;
     /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
+    /** The page's `Simulation.load` calls that say how their matches are hosted. */
+    readonly loads: readonly Load[];
 }
 /** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
 export declare class Frontend {

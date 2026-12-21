@@ -29,7 +29,7 @@ export default defineConfig({
 | `out` | `"src/game"` | Folder for the generated module the page imports, relative to the project root |
 | `purr` | this package's own | Path to a `purr` to build with, in place of the one this package fetches |
 
-What the page passes at run time (`relay`, `projectKey`, `desyncCheck`, `canvas`) are `Simulation.load`'s options, in [`@purrnet/cheetah`'s README](https://www.npmjs.com/package/@purrnet/cheetah#simulation-and-loadoptions).
+What the page passes at run time (`relay`, `projectKey`, `hosting`, `region`, `desyncCheck`, `canvas`) are `Simulation.load`'s options, in [`@purrnet/cheetah`'s README](https://www.npmjs.com/package/@purrnet/cheetah#simulation-and-loadoptions).
 
 ## Shared simulation libraries
 
@@ -62,6 +62,16 @@ The server defaults to debug for `vite dev`. For the default `vite build`, use `
 to strip symbols or `--release` to keep them. Both use the same simulation identity.
 To use a local relay, pass `--relay ws://127.0.0.1:5280` to `npx purr-server run`. When starting
 the compiled executable directly, set the `PURR_RELAY` environment variable to that URL.
+
+## Consensus rooms
+
+A page loaded with `hosting: "consensus"` opens rooms no player hosts ([`@purrnet/cheetah`'s README](https://www.npmjs.com/package/@purrnet/cheetah#consensus-rooms)). Your PurrNet project must know the build that opens one:
+
+- **`npm run dev`** registers the build when the page opens a room. The first time, `Session.open()` is refused with a link. Open it, sign in to purrnet.dev as a member of the project, then open the room again.
+- **`npm run build`** registers what it built, with the same sign-in. It reads `projectKey` from your `Simulation.load` call, as text or as a variable like `import.meta.env.VITE_PURRNET_PROJECT`, and warns if it can't register.
+- **On a build machine**, set `PURR_CONSENSUS_PUBLISHER_TOKEN` to a publisher token from the project's Relay page on purrnet.dev.
+
+The sign-in is kept in your user folder, never in the project or the built page.
 
 ## A relay on this machine: `npx purr-relay`
 

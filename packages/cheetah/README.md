@@ -357,6 +357,23 @@ Session.onDisconnected(({ reason, message }) => {
 
 Rooms go through PurrLay, PurrNet's relay. With no `projectKey` the match uses PurrLay's anonymous development relay: nothing to sign up for while you build and test. A released game passes its PurrNet project's key (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
 
+### Consensus rooms
+
+By default the player who opens a match runs it for everyone. In a Consensus room no player hosts, so the match goes on when any of them leaves. It needs a project from [purrnet.dev](https://purrnet.dev):
+
+```ts
+const sim = await Simulation.load(game, { hosting: "consensus", projectKey: "pk_pub_..." });
+Session.open();          // a new match in a new room; Session.room has its code
+Session.join(roomCode);  // join it, or take your seat back after a lost connection
+```
+
+- What you played alone before `Session.open()` isn't kept. Your match runs until the room lets you in. If it can't open, `Session.onDisconnected` hears `"denied"` with what to do.
+- Up to 32 players, and up to 254 bytes in a player's `Input`.
+- `region: "france"` picks where rooms open. By default, the region that answers first is used.
+- A room runs the exact build it was opened with. A change you save waits until the page leaves the room.
+- The project must know your build. `npm run dev` and `npm run build` register it: the first time, the dev server gives a link to sign in to purrnet.dev ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#consensus-rooms)).
+- Not for games with `Visibility`, `Chunks` or an authenticator, which need a host.
+
 What each machine shows of the others: a player's own moves show at once, on their own screen. A joining machine
 plays a little ahead of the host, which runs the match, by about half its ping and a margin, guessing the others'
 moves from the last ones it heard and correcting a wrong guess smoothly. So on a joining machine the host's player
@@ -482,6 +499,8 @@ along −Z and on the left when it looks along +Z.
 | `camera` | The camera the page draws with, which `devices.camera` asks in an input's `sample` ([Aiming with the pointer](#aiming-with-the-pointer)). `@purrnet/three` needs none |
 | `relay` | Address of another relay to use instead of PurrLay |
 | `projectKey` | The PurrNet project's public key, for rooms on PurrLay. Without it, rooms use the anonymous development relay |
+| `hosting` | `"player-hosted"` (default) or `"consensus"`, a room no player hosts ([Consensus rooms](#consensus-rooms)) |
+| `region` | Where a Consensus room opens, like `"france"`. Default: the region that answers first |
 | `desyncCheck` | Runs every tick twice and reports fields that differ as errors in the console, to find nondeterministic code |
 | `timeTravel` | `{ keepSeconds }`: keeps recent ticks for `pause()`, `showTick(...)`, `recording()` |
 | `checkpoint` | Bytes from `sim.saveCheckpoint()` to start from |
