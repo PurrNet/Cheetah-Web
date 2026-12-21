@@ -78,6 +78,9 @@ Give the project's key as the page loads the game: `Simulation.load(game, { proj
 
 ## Your own network, no relay
 
+Ports and IP addresses are for a local network and for your own servers. To play over the internet, use
+[a room code](#rooms-on-purrnets-relay).
+
 Browsers meet through a relay. For a local two-browser test, set `PURR_HIDDEN=1` and run `npx purr-relay`.
 Give both pages the loopback address it prints. [Two machines](testing.md#two-machines) shows how to
 open the room, join it and check both players. For a [local dedicated server](testing.md#join-a-local-dedicated-server),
