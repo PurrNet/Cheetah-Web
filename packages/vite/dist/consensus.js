@@ -46,8 +46,8 @@ export async function register(game, signIn, publisher = "") {
         return "Consensus needs a PurrNet project. Create one on purrnet.dev and give Simulation.load its public key " +
             "(pk_pub_ and 64 letters and digits) as projectKey.";
     }
-    if (game.players > 32)
-        return "Consensus takes up to 32 players. Set purr({ maxPlayers }) to 32 or fewer in vite.config, or use hosting: \"player-hosted\".";
+    if (game.players > 64)
+        return "Consensus takes up to 64 players. Set purr({ maxPlayers }) to 64 or fewer in vite.config, or use hosting: \"player-hosted\".";
     if (game.players < 2 || !KEY.test(game.build))
         return "Set purr({ maxPlayers }) to at least 2 in vite.config and build the game again.";
     if (publisher && !isKey(publisher, "pcp_"))
