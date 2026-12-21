@@ -57,6 +57,14 @@ export interface Binding {
     }[];
     /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
     readonly waits: readonly string[];
+    /** Synchronous entry points. A plain class keeps all of its other members on the page. */
+    readonly natives?: readonly {
+        method: string;
+        name: string;
+        args: string[];
+        result: string;
+    }[];
+    readonly nativeOnly?: boolean;
     /**
      * Its `@worker`s: the static method, the worker's name in the game, its values, TypeScript's name to Purr's, in
      * order, and the priority `@worker({ priority })` gives its calls where that isn't normal.

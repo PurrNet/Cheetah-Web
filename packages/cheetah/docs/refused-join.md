@@ -51,6 +51,7 @@ A debug build and a release one are one simulation: the mode is no part of what 
 reads `DEBUG` (the row above). A difference in what the simulation computes that no build can tell, if one ever came,
 is found by the check of the world every tick.
 
-- **`DEBUG`**: `vite dev` serves a debug build, `vite build` a release one. A dedicated server built with `--release`
+- **`DEBUG`**: By default, `vite dev` serves a debug build and `vite build` makes a distribution build.
+  A dedicated server built with `--release`
   is joined by `vite build`'s pages, one built without it by `vite dev`'s. The other reads
   `Different simulation: the server's build of the game is not this machine's. Build both from the same sources with the same purr.`

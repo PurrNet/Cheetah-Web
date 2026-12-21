@@ -12,6 +12,22 @@ import { networkInterfaces } from "node:os";
 import { createRelay } from "../relay/relay.mjs";
 
 const DEFAULT_PORT = 5280;
+const args = process.argv.slice(2);
+if (args.some(arg => arg === "--help" || arg === "-h" || arg === "help")) {
+    process.stdout.write(`Usage: purr-relay
+
+Start a local relay on port ${DEFAULT_PORT}. Set PORT to choose another port (0 picks a free one).
+Set PURR_HIDDEN=1 to listen only on 127.0.0.1. Press Ctrl+C to stop.
+Give each page the printed URL in Simulation.load(game, { relay: url }).
+For a dedicated server, use purr-server run --relay <url> or set PURR_RELAY
+when starting the native executable directly.
+`);
+    process.exit(0);
+}
+if (args.length) {
+    console.error(`purr-relay: unknown argument ${JSON.stringify(args[0])}. Set PORT to choose a port. Run purr-relay --help for usage.`);
+    process.exit(2);
+}
 const port = process.env.PORT ? Number(process.env.PORT) : DEFAULT_PORT;
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
     console.error(`purr-relay: PORT is ${JSON.stringify(process.env.PORT)}, and needs to be a port number (0 to 65535), like PORT=${DEFAULT_PORT}`);

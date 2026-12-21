@@ -19,6 +19,9 @@ import {
 import { Out, type Origin } from "./out.js";
 import { Tree, type Dispatch, type Region, type Variant } from "./tree.js";
 
+// These Match getters throw as soon as the page reads them, even without a call.
+const MATCH_CLOCKS = new Set(["tick", "time", "deltaTime", "fixedTime", "fixedDeltaTime",
+    "unscaledTime", "unscaledDeltaTime", "timeScale", "dt", "t"]);
 
 /**
  * The camera the page draws with, on this machine: the page writes it every frame (`@purrnet/cheetah`'s
@@ -75,6 +78,9 @@ export interface Binding {
     readonly staticViews: readonly { readonly method: string; readonly components: readonly string[]; readonly waits?: true }[];
     /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
     readonly waits: readonly string[];
+    /** Synchronous entry points. A plain class keeps all of its other members on the page. */
+    readonly natives?: readonly { method: string; name: string; args: string[]; result: string }[];
+    readonly nativeOnly?: boolean;
     /**
      * Its `@worker`s: the static method, the worker's name in the game, its values, TypeScript's name to Purr's, in
      * order, and the priority `@worker({ priority })` gives its calls where that isn't normal.
@@ -269,6 +275,7 @@ export class Frontend {
         if (classes.usesNavigation) packages.push("navigation");
         if (classes.usesChunks) packages.push("chunks");
         if (classes.usesBehaviorTrees) packages.push("behaviortrees");
+        if (classes.usesStateMachines) packages.push("statemachines");
         if (classes.usesAnimator) packages.push("animator");
         const assets = collectAnimatorAssets(classes.animatorControllers);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
@@ -380,7 +387,7 @@ class Writer {
         for (const cls of this.classes.all) this.numberViews(cls);
         // Input samples are written with their declarations. They must reject helpers that query the match.
         this.settleHelpers();
-        for (const cls of this.classes.all) this.declare(cls);
+        for (const cls of this.classes.all) if (!cls.nativeOnly) this.declare(cls);
         for (const ent of this.classes.entities) {
             this.declareEntity(ent);
         }
@@ -389,14 +396,14 @@ class Writer {
         this.planSystems();
         for (const [node, local] of this.classes.localCommands) {
             const owner = this.classes.all.find(c => c.node === node.parent);
-            if (owner) this.checkView({ node, owner, name: local.name, params: [] });
+            if (owner) this.checkView({ node, owner, name: local.name, params: [], eventOf: null });
         }
         for (const cls of this.classes.all) {
             for (const method of cls.methods) {
                 if (method.kind === "view" || method.kind === "viewCall") this.checkView(method);
                 else if (method.kind === "local") this.heard(method);
                 else if (method.kind === "sample" || method.isAbstract) continue;
-                else if (method.kind === "worker") this.worker(method);
+                else if (method.kind === "worker" || method.kind === "native") this.worker(method);
                 else if (method.kind === "helper") {
                     // Its own class's body; the bodies of the classes under it whose calls resolve otherwise, where called
                     if (method.isStatic || !this.tree.abstractIn(method, cls)) {
@@ -421,6 +428,7 @@ class Writer {
             for (const method of cls.methods) if (method.kind === "viewCall" && viewCallRoot(method) === method) this.calledEvent(method);
         }
         this.writeBehaviorTrees();
+        this.writeStateMachines();
         if (this.classes.usesChunks && this.classes.physics === 3) {
             out.blank();
             out.line(0, "// Physics bodies carry Box3D.Body without Transform; include their Chunks.Viewer rows in Chunks.Streaming.wanted", null);
@@ -698,6 +706,8 @@ class Writer {
         out.line(0, `${cls.kind === "simulated" ? "component" : cls.kind} ${cls.name}`, cls.node.name ?? cls.node);
         out.line(0, "{", null);
         for (const field of cls.fields) this.field(field, cls.kind !== "input");
+        // Each state machine's own state: which state it last entered, and since when (notes/state-machines.md)
+        for (const sm of cls.stateMachines) out.line(1, `StateMachines.Machine ${sm.machine};`, sm.node.name);
         const sample = cls.methods.find(m => m.kind === "sample");
         if (sample) {
             if (cls.fields.length) out.blank();
@@ -706,14 +716,14 @@ class Writer {
             if (code.body(2)) {
                 // devices.camera and devices.screen: the camera the page wrote this frame, a local singleton
                 if (code.usesCamera) this.camera = true;
-                const camera = code.usesCamera ? ", PurrPageCamera purrCamera" : "";
+                const camera = (code.usesCamera ? ", PurrPageCamera purrPage" : "")
+                    // devices.camera.fov and the rest by Three.js's names: the camera every input carries, as written this frame
+                    + (code.usesCameraNow ? ", PurrCameraNow purrCameraNow" : "");
                 out.line(1, `Sample(Devices ${code.purrName(sample.params[0]?.name ?? "devices")}${camera})`, sample.node.name);
                 out.line(1, "{", null);
                 out.append(body);
                 out.line(1, "}", null);
             }
-        } else if (cls.kind === "input") {
-            this.problems.push(problemAt("PTS0008", cls.node.name ?? cls.node, `Input ${cls.name} needs sample(devices: Devices) { ... } to read the player's devices`));
         }
         out.line(0, "}", null);
         if (cls.statics.length) {
@@ -729,7 +739,7 @@ class Writer {
     private field(field: SimField, withDefault: boolean): void {
         this.out.doc(1, field.doc, field.node);
         const value = withDefault && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
-        const mark = field.correction ? `[${field.correction}] ` : "";
+        const mark = field.correction ? `[${field.correction}] ` : field.guess ? `[${field.guess}] ` : "";
         this.out.line(1, `${mark}${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
     }
 
@@ -1232,9 +1242,10 @@ class Writer {
         const out = this.out;
         out.blank();
         out.doc(0, method.doc, method.node);
-        out.line(0, "[Embed]", method.node.name);
-        out.line(0, `local worker ${purrType(method.returns)} ${method.purr}(` +
-            `${method.params.map(p => `${purrType(p.type)} ${code.purrName(p.name)}`).join(", ")})`, method.node.name);
+        const native = method.kind === "native";
+        out.line(0, native ? "[Native]" : "[Embed]", method.node.name);
+        out.line(0, `${native ? "" : "local worker "}${purrType(method.returns)} ${method.purr}(` +
+            method.params.map(p => `${native && p.type.k === "list" ? "mut " : ""}${purrType(p.type)} ${code.purrName(p.name)}`).join(", ") + ")", method.node.name);
         out.line(0, "{", null);
         out.append(body);
         out.line(0, "}", null);
@@ -1584,10 +1595,71 @@ class Writer {
         }
     }
 
+    /**
+     * Each state machine run in the match: `<Class>_<name>_Which`, the state's place in its table, and `<Class>_<name>_Run`,
+     * which enters a state set since the last run (the old state's exit, the new one's enter) and runs the state's
+     * simulate (notes/state-machines.md)
+     */
+    private writeStateMachines(): void {
+        const out = this.out;
+        for (const cls of this.classes.all) {
+            for (const sm of cls.stateMachines) {
+                if (!sm.used && sm.touched) {
+                    this.problems.push(problemAt("PTS0004", sm.node.name, `${sm.name} is restarted or read but never run, so its states ` +
+                        `never run. Call ${cls.name}.${sm.name}.run(this) from a @simulate method of ${cls.name}.`));
+                }
+                if (!sm.used) continue;
+                const origin = sm.node.name;
+                out.blank();
+                out.line(0, `int ${sm.which}(${sm.enumName} purrState)`, origin);
+                out.line(0, "{", null);
+                sm.states.forEach((s, i) => out.line(1, `if (purrState == ${sm.enumName}.${s.member}) return ${i};`, origin));
+                out.line(1, "return -1;", origin);
+                out.line(0, "}", null);
+
+                const methodNeeds = (m: SimMethod) => this.helperNeeds.get(this.tree.variant(m, cls, "function").key) ?? new Needs();
+                const u = new Needs();
+                for (const s of sm.states) for (const m of [s.enter, s.simulate, s.exit]) if (m) mergeNeeds(u, methodNeeds(m));
+                u.self = 2;
+                u.time = true;
+                const call = (m: SimMethod) => `${this.tree.variant(m, cls, "function").purr}(${neededArgs(methodNeeds(m), cls).join(", ")})`;
+                const exits = sm.states.some(s => s.exit);
+                out.blank();
+                out.line(0, `void ${sm.run}(${neededParams(u, cls).join(", ")})`, origin);
+                out.line(0, "{", null);
+                out.line(1, `if (purrSelf.${sm.machine}.Change(${sm.which}(purrSelf.${sm.field}), purrTime.tick, ${exits ? "out var purrFrom" : "out _"}))`, origin);
+                out.line(1, "{", null);
+                sm.states.forEach((s, i) => { if (s.exit) out.line(2, `if (purrFrom == ${i}) ${call(s.exit)};`, origin); });
+                sm.states.forEach((s, i) => { if (s.enter) out.line(2, `if (purrSelf.${sm.machine}.entered == ${i}) ${call(s.enter)};`, origin); });
+                out.line(1, "}", null);
+                sm.states.forEach((s, i) => { if (s.simulate) out.line(1, `if (purrSelf.${sm.machine}.entered == ${i}) ${call(s.simulate)};`, origin); });
+                out.line(0, "}", null);
+            }
+        }
+    }
+
     /** A view, or a method that hears an event here, is the page's: it reads the match, and doesn't set it. */
-    private checkView(method: Pick<SimMethod, "owner" | "params" | "name" | "node">): void {
+    private checkView(method: Pick<SimMethod, "owner" | "params" | "name" | "node" | "eventOf">): void {
         const cls = method.owner;
         const visit = (node: ts.Node): void => {
+            if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+                const key = ts.isPropertyAccessExpression(node) ? node.name.text
+                    : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : undefined;
+                if (key && MATCH_CLOCKS.has(key)
+                    && ownName(this.checker, this.checker.getSymbolAtLocation(node.expression)) === "Match") {
+                    const fix = method.eventOf ? "include it in the event when you send it" : "store it in a simulated field";
+                    this.problems.push(problemAt("PTS0007", node,
+                        `Match.${key} only works in simulated code. Use it in @simulate. To show its value, ${fix}.`));
+                }
+            }
+            if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+                && ["run", "restart", "ticksIn"].includes(node.expression.name.text)
+                && ownName(this.checker, this.checker.getTypeAtLocation(node.expression.expression).getSymbol()) === "StateMachine") {
+                const what = node.expression.name.text;
+                this.problems.push(problemAt("PTS0007", node, what === "ticksIn"
+                    ? `${method.name} can't read ticksIn: only the match keeps it. Copy it to a field in @simulate, and read the field here.`
+                    : `${what} changes the state in the match, which ${method.name} can't change. Call it in @simulate.`));
+            }
             const write = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
                 && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? node.left
                 : (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
@@ -1607,7 +1679,7 @@ class Writer {
                 }
                 if (!write && owner) {
                     const called = this.tree.method(field, owner);
-                    if ((called && !["view", "local", "viewCall", "command", "worker"].includes(called.kind))
+                    if ((called && !["view", "local", "viewCall", "command", "worker", "native"].includes(called.kind))
                         || ["giveOwnership", "removeOwnership", "snap"].includes(field)) {
                         this.problems.push(problemAt("PTS0007", node, `Call ${field} in @simulate. Read its result in ${method.name}.`));
                     }
@@ -1630,7 +1702,11 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
     for (const member of cls.node.members) {
         const decorators = ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : [];
         const name = member.name && ts.isIdentifier(member.name) ? member.name.text : "";
-        if (ts.isPropertyDeclaration(member)) {
+        if (cls.nativeOnly && !cls.methods.some(m => m.node === member && (m.kind === "native" || m.kind === "worker"))) continue;
+        if (cls.kind === "input") { // The page makes one for sim.setInput: its fields stay, and its sample is the match's
+            if (ts.isPropertyDeclaration(member)) decorators.forEach(whole);
+            else whole(member);
+        } else if (ts.isPropertyDeclaration(member)) {
             const isStaticSim = cls.statics.some(f => f.name === name);
             if (cls.locals.includes(name) || isStaticSim) decorators.forEach(whole);
             else whole(member);
@@ -1659,6 +1735,10 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
             method: m.name, components: components(m), ...(m.isAsync ? { waits: true as const } : {}),
         })),
         waits: cls.methods.filter(m => m.kind === "view" && !m.isStatic && m.isAsync).map(m => m.name),
+        ...(cls.nativeOnly ? { nativeOnly: true } : {}),
+        natives: cls.methods.filter(m => m.kind === "native").map(m => ({
+            method: m.name, name: m.purr, args: m.params.map(p => purrType(p.type)), result: purrType(m.returns)
+        })),
         workers: cls.methods.filter(m => m.kind === "worker").map(m => ({
             method: m.name, worker: m.purr, values: Object.fromEntries(m.params.map(p => [p.name, purrLocal(p.name, all)])),
             ...(m.priority === "urgent" || m.priority === "background" ? { priority: m.priority } : {}),
@@ -1718,4 +1798,46 @@ function ancestors(cls: SimClass): SimClass[] {
     const out: SimClass[] = [];
     for (let at = cls.base; at; at = at.base) out.push(at);
     return out;
+}
+
+/** A function of `owner`'s parameters for what `needs` reaches, in the order Code.handed passes them. */
+function neededParams(needs: Needs, owner: SimClass): string[] {
+    const params: string[] = [];
+    for (const [c, access] of componentsOf(needs, owner)) params.push(`${access === 2 ? "mut " : ""}${c.name} ${componentName(c, owner)}`);
+    if (needs.transform) params.push(`${needs.transform === 2 ? "mut " : ""}Transform purrTransform`);
+    if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
+    if (needs.capsule) params.push(`${needs.capsule === 2 ? "mut " : ""}Capsule purrCapsule`);
+    if (needs.entity) params.push(`Entity<${owner.name}> purrEntity`);
+    if (needs.time) params.push("Time purrTime");
+    if (needs.viewTime) params.push("ViewTime purrViewTime");
+    if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+    if (needs.chunksStreaming) params.push(`${needs.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
+    if (needs.behaviorAgent) params.push("mut BehaviorTrees.Agent purrAgent");
+    for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) params.push(`${bt.holder} ${bt.param}`);
+    if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
+    for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
+    needs.appendQueries(params, "parameters");
+    if (needs.world) params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
+    return params;
+}
+
+/** The arguments a function of `owner`'s with neededParams(needs, owner) is called with, from one that has them all. */
+function neededArgs(needs: Needs, owner: SimClass): string[] {
+    const args: string[] = [];
+    for (const [c] of componentsOf(needs, owner)) args.push(componentName(c, owner));
+    if (needs.transform) args.push("purrTransform");
+    if (needs.body) args.push("purrBody");
+    if (needs.capsule) args.push("purrCapsule");
+    if (needs.entity) args.push("purrEntity");
+    if (needs.time) args.push("purrTime");
+    if (needs.viewTime) args.push("purrViewTime");
+    if (needs.matchTime) args.push("purrMatchTime");
+    if (needs.chunksStreaming) args.push("purrChunksStreaming");
+    if (needs.behaviorAgent) args.push("purrAgent");
+    for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) args.push(bt.param);
+    if (needs.physics) args.push("purrPhysics");
+    for (const s of sortedStatics(needs)) args.push(`purr${s.name}Statics`);
+    needs.appendQueries(args, "arguments");
+    if (needs.world) args.push("purrWorld");
+    return args;
 }

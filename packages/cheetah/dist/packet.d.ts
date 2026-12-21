@@ -110,7 +110,7 @@ export declare class FramePacket {
     private readonly byKey;
     /** Live match entities by `birthLow` (`words[0]`) for zero-allocation `entityOf` lookups. */
     private readonly matchByB0;
-    /** The last frame's identities in row order (5 words a row), so a row that's the same entity needs no lookup. */
+    /** Identity, flags, parent and birth tick in row order. The WASM buffer itself is overwritten each frame. */
     private ids;
     /** The entities the last parse found gone. */
     gone: PacketEntity[];

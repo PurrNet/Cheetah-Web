@@ -137,7 +137,7 @@ export class FramePacket {
     private readonly byKey = new Map<string, PacketEntity>();
     /** Live match entities by `birthLow` (`words[0]`) for zero-allocation `entityOf` lookups. */
     private readonly matchByB0 = new Map<number, PacketEntity | PacketEntity[]>();
-    /** The last frame's identities in row order (5 words a row), so a row that's the same entity needs no lookup. */
+    /** Identity, flags, parent and birth tick in row order. The WASM buffer itself is overwritten each frame. */
     private ids = new Uint32Array(0);
     /** The entities the last parse found gone. */
     gone: PacketEntity[] = [];
@@ -309,8 +309,8 @@ export class FramePacket {
     }
 
     private readEntities(view: DataView, count: number): void {
-        if (this.ids.length < count * 5) {
-            const larger = new Uint32Array(Math.max(count * 5, this.ids.length * 2));
+        if (this.ids.length < count * 7) {
+            const larger = new Uint32Array(Math.max(count * 7, this.ids.length * 2));
             larger.set(this.ids);
             this.ids = larger;
         }
@@ -319,17 +319,28 @@ export class FramePacket {
         const entities = this.entities;
         entities.length = count;
         const frame = this.frame;
+        let changed = count !== priorCount;
+        let parents = false;
         for (let row = 0; row < count; row++) {
             const at = HEADER + row * ROW;
             const b0 = view.getUint32(at, true), b1 = view.getUint32(at + 4, true);
             const l0 = view.getUint32(at + 8, true), l1 = view.getUint32(at + 12, true);
             const flags = view.getUint32(at + 16, true);
-            const local = (flags & LOCAL) !== 0 ? 1 : 0;
-            const w = row * 5;
+            const parent = view.getUint32(at + 24, true);
+            const born = view.getUint32(at + 28, true);
+            if (parent !== NONE) parents = true;
+            const w = row * 7;
             // Only this row needs its old identity. A moved entity still resolves through byKey.
             let entity = row < priorCount && ids[w] === b0 && ids[w + 1] === b1 && ids[w + 2] === l0
-                && ids[w + 3] === l1 && ids[w + 4] === local ? entities[row] : undefined;
-            ids[w] = b0; ids[w + 1] = b1; ids[w + 2] = l0; ids[w + 3] = l1; ids[w + 4] = local;
+                && ids[w + 3] === l1 && ((ids[w + 4]! ^ flags) & LOCAL) === 0 ? entities[row] : undefined;
+            if (entity && ids[w + 4] === flags && ids[w + 5] === parent && ids[w + 6] === born) {
+                entity.seen = frame;
+                continue;
+            }
+            changed = true;
+            ids[w] = b0; ids[w + 1] = b1; ids[w + 2] = l0; ids[w + 3] = l1;
+            ids[w + 4] = flags; ids[w + 5] = parent; ids[w + 6] = born;
+            const local = (flags & LOCAL) !== 0 ? 1 : 0;
             if (!entity) {
                 const key = keyOf(local === 1, b0, b1, l0, l1);
                 entity = this.byKey.get(key);
@@ -340,7 +351,6 @@ export class FramePacket {
                     this.fresh.push(entity);
                 }
             }
-            const born = view.getUint32(at + 28, true);
             if (entity.born && born && entity.born !== born) { // Another entity at the identity of one destroyed
                 entity.alive = false;
                 entity.parent = null;
@@ -355,14 +365,17 @@ export class FramePacket {
             entity.row = row;
             entity.isOwner = (flags & MINE) !== 0;
             entity.seen = frame;
+            if (parent === NONE) entity.parent = null;
             entities[row] = entity;
         }
-        // Parents, now each row has its entity
-        for (let row = 0; row < count; row++) {
-            const parent = view.getUint32(HEADER + row * ROW + 24, true);
-            entities[row]!.parent = parent !== NONE && parent < count ? entities[parent]! : null;
+        // A replaced parent may still have the same row number. Resolve links after all moves.
+        if (changed && parents) {
+            for (let row = 0; row < count; row++) {
+                const parent = ids[row * 7 + 5]!;
+                if (parent !== NONE) entities[row]!.parent = parent < count ? entities[parent]! : null;
+            }
         }
-        this.retire();
+        if (this.byKey.size > count) this.retire();
     }
 
     /** Those no longer in the packet: gone, said in `gone` until the next parse. */

@@ -3,7 +3,52 @@
 # Input in a simulated game
 
 Your simulated code reads the players' input, and you write no networking for it. Each tick every player's input is
-sent, and every machine runs your code with the same input, rolled back and replayed with the match.
+sent. A guest predicts its own movement immediately. If its input arrives after the server ran that
+tick, the guest rolls back to the server's result. Keep steering in input. For a one-off request that
+can run on a later tick, such as buying an item, send a [command](commands.md) and check the price
+and balance when the server runs it.
+
+**A short tap can disappear from the match.** A long guest frame can delay sampling even after
+you submit the press. Network delay can also hold up the sample. If the server has already run
+every tick of a kick with the button up, the guest may show a kick the server never confirms.
+Late samples cannot change those ticks. A predicted effect can play more than once during rollback. Count kicks from
+match state or [verified events](events.md).
+
+**A held button can also stay down on the server.** If the release arrives late, the server can keep
+using the last sample it received. The 0.15 second timeout and the rules for absolute and unpredicted
+fields apply when a guest predicts another player's input. They do not expire input on the server.
+For one action per press, check for a change from up to down in the match. For an action with a
+maximum duration, enforce that limit in match ticks even if the player keeps holding the button.
+
+**A remote hold can flicker or disappear.** When a guest predicts more than 0.15 seconds ahead, the
+latest predicted tick can show a release even while incoming samples still say held. If every frame
+stays that far ahead, the guest may never see the hold in the predicted view.
+Mark a field absolute if retaining the last value suits the game, such as a
+selected tool or an aim direction. Count actual releases from verified events.
+
+For example, a raft can stop predicting forward motion but keep showing the paddle stroke.
+Copy the same button into an ordinary movement field and an absolute field for the animation.
+Drive movement only from the ordinary field. The animation then keeps the last known pose
+until the release arrives. If the animation can wait for confirmation, use verified start and
+stop events instead of sending a second field.
+
+**A guest's first tick can read false while the button is held.** The server can run the
+player's object before it has input for that tick. Until it has a sample, the button reads
+false. If the next tick reads true, both a counter starting with `previous = false` and one
+that waits for a false tick count a press. They differ only when the first tick reads true.
+
+To ignore a button held through spawn, start with the action disabled in the local controls.
+Send false until your own player object is ready and you see the button up on that device.
+Then send the button normally. Reset this rule on each spawn. A tap before you enable the
+action is ignored too.
+
+When testing two presses, check that the match read a released tick between them. Submitting a
+release and pressing again before the next sample can look like one continuous hold, even in solo play.
+
+Keep a kick in input if it only makes sense at the instant of contact. For an action that can wait,
+like a survey ping, send one reliable [command](commands.md) per press from the local controls,
+as in the cheer example. Check ownership, range and cooldown when the command runs. A delayed
+ping then uses the player's position at that later tick.
 
 ## Whose input it is
 
@@ -100,7 +145,91 @@ In `sample`, two taps of Space or two left clicks on consecutive ticks each give
 stays true across both ticks. Holding the button gives one `down`, including when the keyboard auto-repeats.
 Several presses before the same sample share one boolean. Use a [command](commands.md) per action if each must count.
 
+## Input from your own script
+
+When a value is worked out by your own code (mouse look with your own smoothing, an on-screen joystick, an aim
+assist), that code sets the input itself:
+
+```ts
+import { absolute, dontPredict, Events, type i32, Input, Match, on, Quat, simulate, Simulated, Vec2, Vec3 } from "@purrnet/cheetah";
+
+export class PlayerInput extends Input {
+    @absolute yaw = 0;                                  // where they face: a guess keeps it
+    move = Vec2.zero;
+    @dontPredict jump = false;                          // a guess lets go of it at once
+}
+
+export class Walker extends Simulated {
+    speed = 5;
+    jumps: i32 = 0;
+
+    @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) { Walker.spawn({ owner: e.player }); }
+
+    @simulate walk(input: PlayerInput) {                // the owner's, on every machine
+        const facing = Quat.euler(0, input.yaw, 0);
+        const moved = facing.rotate(new Vec3(input.move.x, 0, input.move.y)).scale(this.speed * Match.deltaTime);
+        this.position = this.position.add(moved);
+        this.rotation = facing;
+        if (input.jump) this.jumps++;
+    }
+}
+```
+
+The page fills one and hands it over each frame:
+
+```ts
+import { Simulation, Vec2 } from "@purrnet/cheetah";
+import { game } from "./game/game.js";
+import { PlayerInput } from "./walker.js";
+
+const sim = await Simulation.load(game);
+const input = new PlayerInput();
+let stick = Vec2.zero;                                  // your on-screen joystick's
+addEventListener("mousemove", e => { input.yaw -= e.movementX * 0.005; });
+addEventListener("keydown", e => {
+    if (e.code !== "Space" || e.repeat) return;
+    input.jump = true;
+    sim.setInput(input);                               // remember the press even if frames stop
+    input.jump = false;                                // the next frame sends the release
+});
+
+function frame() {
+    input.move = stick;
+    sim.setInput(input);
+    sim.frame();
+    requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+```
+
+Each tick, `sample(devices)` starts with the values the page last submitted through `sim.setInput(input)`.
+Changes made inside `sample` apply to that tick only. To keep a lane selection between key presses,
+store the lane on the page and submit it with `sim.setInput` when it changes.
+
+- **The last value you set is what every tick sends**, until you set another. So set totals (the yaw), not what the
+  mouse moved this frame: a tick can cover several frames, or a frame several ticks.
+- **During a match, a bool stays true until sampled locally.** A sample belongs to a tick. If your
+  player object spawns later, it cannot read that earlier sample. To accept a tap during loading,
+  keep it in your local controls until your own player object is ready, then submit it once.
+  Clear the pending tap if you leave. To test startup, log the value on the object's first tick
+  as well as the frame when you pressed the button.
+- A game has one input type, of numbers, bools, vectors and enums. Simulated code can still read the devices beside it.
+- **A guest predicts other players' input** from their last samples so their objects move on without waiting.
+  A guess keeps each field for 0.15 seconds and then lets it go back to its default, as if they let go. A field that
+  says where or which (where they face, a weapon chosen) is marked absolute, and a guess keeps it however long it goes
+  on. One that a guess should let go of at once (a jump, so it isn't held down for others) is marked not to predict.
+
+- The fields are copied, so you can keep one object and change it, as above.
+- If a press and release both happen while frames stop, changing the object alone loses the press.
+  Call `sim.setInput(input)` when the press happens. A later call with `false` leaves that press in the
+  next local sample. For keyboard or mouse input, `sample` can also read the button's `down` directly.
+- A local sample can still arrive late at the host. Use a [command](commands.md) for an action that must count.
+- `setInput` with anything else throws, and says which class the game's input is.
+
+To have the input read the devices itself as well, give it a sample method (above). It runs once a tick on the player's
+machine, after what you set: the fields have your values, and it can change them.
+
 ## Where the simulation differs
 
-- **A tick, not a frame.** A key going down is true for one tick. A key tapped between two ticks is not lost.
+- **A tick, not a frame.** A key going down is true for one tick. A tap between ticks reaches the next local sample.
 - **Whose input.** In your engine, input is this machine's. In simulated code it is the owner's, on every machine.

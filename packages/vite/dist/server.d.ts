@@ -1,4 +1,5 @@
 import { type ChildProcess } from "node:child_process";
+/** Simulation settings override the production build's purr(...) options in vite.config. */
 export interface BuildServerOptions {
     /** Project folder with `tsconfig.json`. */
     readonly root: string;

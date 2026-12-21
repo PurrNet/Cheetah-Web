@@ -102,7 +102,9 @@ single gun you own at the time. Command history lasts for this play session.
 
 ## Which builds have the console
 
-Vite's dev server enables the console. Its default production build leaves out the console and the simulated dev commands.
+Vite's dev server enables the console. By default, `vite build` creates a distribution build that
+omits the console and simulated `@dev` commands. To [test a built page](testing.md#2-build-and-serve-it)
+with those commands, set `mode: "debug"` in the Cheetah plugin options for that build.
 
 Run the server and players with the same dev setting when the game has simulated dev commands.
 A development dedicated server also accepts `help`, `calc`, `matches`, `network`, `inspect <match>` and `hash <match>`

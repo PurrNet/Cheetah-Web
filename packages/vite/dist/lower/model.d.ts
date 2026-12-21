@@ -92,6 +92,10 @@ export type PType = {
 /** A ray, as `camera.pointerRay()` gives it: PurrRay. */
  | {
     readonly k: "ray";
+}
+/** A player's camera, as `PlayerCamera.of(player)` gives it: PurrPlayerCamera. */
+ | {
+    readonly k: "playerCamera";
 } | {
     readonly k: "input";
     readonly of: SimClass;
@@ -149,6 +153,7 @@ export declare const BEHAVIOR_STATUS: PType;
 export declare const ANIMATOR: PType;
 export declare const ANIM_STATE_INFO: PType;
 export declare const ANIM_TRANSITION_INFO: PType;
+export declare const PLAYER_CAMERA: PType;
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export declare function purrKeyType(type: PType): string;
 /** The type as Purr writes it. */
@@ -184,6 +189,8 @@ export interface SimStructField {
 export declare function holdsText(type: PType, shared: ReadonlyMap<string, PType>): boolean;
 export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
+    /** An input's field marked @absolute or @dontPredict: what a late player's guessed input does with it. */
+    readonly guess?: "Absolute" | "DontPredict" | undefined;
     readonly name: string;
     /** Its name in Purr: a Purr keyword gets a _. */
     readonly purr: string;
@@ -197,7 +204,7 @@ export interface SimField {
  * page's, which simulated code calls as a View (notes/three/view-calls.md). `worker`: a `@worker`, long work off the
  * page's thread that the page awaits, never part of the match (notes/three/workers.md).
  */
-export type MethodKind = "simulate" | "on" | "command" | "view" | "local" | "viewCall" | "helper" | "sample" | "worker";
+export type MethodKind = "simulate" | "on" | "command" | "view" | "local" | "viewCall" | "helper" | "sample" | "worker" | "native";
 /** What a `@viewCall` method's event carries, as a View's does. */
 export declare const CARRIED: readonly string[];
 /**
@@ -313,7 +320,32 @@ export interface SimBehaviorTree {
     readonly leaves: readonly SimMethod[];
     used: boolean;
 }
+/** One state of a StateMachine: its enum member and its methods (null for one it hasn't). */
+export interface SimState {
+    readonly member: string;
+    readonly enter: SimMethod | null;
+    readonly simulate: SimMethod | null;
+    readonly exit: SimMethod | null;
+}
+/** A `static readonly` StateMachine over an enum field of its class (notes/state-machines.md). */
+export interface SimStateMachine {
+    readonly owner: SimClass;
+    readonly name: string;
+    readonly node: ts.PropertyDeclaration;
+    /** The enum field that holds the state, and its enum's name in Purr. */
+    readonly field: string;
+    readonly enumName: string;
+    /** The component's hidden field (`purrMachine_<name>`) and the Purr functions written for it. */
+    readonly machine: string;
+    readonly run: string;
+    readonly which: string;
+    readonly states: readonly SimState[];
+    /** Run somewhere, so its Run is written; `touched`: restarted or read, which without a run is said. */
+    used: boolean;
+    touched: boolean;
+}
 export interface SimClass {
+    readonly nativeOnly?: boolean;
     readonly name: string;
     readonly kind: "simulated" | "input" | "event";
     readonly node: ts.ClassDeclaration;
@@ -322,6 +354,7 @@ export interface SimClass {
     readonly fields: SimField[];
     readonly statics: SimField[];
     readonly behaviorTrees: SimBehaviorTree[];
+    readonly stateMachines: SimStateMachine[];
     readonly locals: string[];
     readonly methods: SimMethod[];
     /** Its statics' singleton in Purr, RunnerStatics. */

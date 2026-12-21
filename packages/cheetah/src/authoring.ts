@@ -4,6 +4,11 @@
 
 import type { Chunk } from "./chunks.js";
 import { described, PurrError } from "./errors.js";
+
+/** Compile a synchronous static method, callable without starting a simulation. */
+export function native(_method: Function, context: ClassMethodDecoratorContext): void {
+    throw new PurrError("PWB0020", `@native ${String(context.name)} needs compiled code. Enable @purrnet/vite and rebuild the game.`);
+}
 import { Quat, Vec2, Vec3, type f32, type i32 } from "./math.js";
 import type { Component, Command, Entity, Game, Singleton } from "./types.js";
 
@@ -178,6 +183,25 @@ export interface Ray {
  * machine uses the owner's answer.
  */
 export interface Camera {
+    /**
+     * Where the camera is in the world, as a Three.js camera's world position. This and the members below read the
+     * camera every input carries (`PlayerCamera`), as this frame's: rounded to a tenth of a millimetre and 1/16777216
+     * of a turn, so the input's fields set from them are what any machine's `PlayerCamera.of` agrees with.
+     */
+    readonly position: import("./math.js").Vec3;
+    /** The way it's turned in the world: it looks along its own -z, as a Three.js camera's world quaternion. */
+    readonly quaternion: import("./math.js").Quat;
+    /** The vertical field of view in degrees, as a Three.js PerspectiveCamera's `fov`; 0 for an orthographic one. */
+    readonly fov: f32;
+    /** Width over height. */
+    readonly aspect: f32;
+    readonly near: f32;
+    readonly far: f32;
+    /**
+     * The way it looks in the world, a unit vector: its own -z, as Three.js's `camera.getWorldDirection(target)`, given
+     * rather than written into a target since a `Vec3` is a value.
+     */
+    getWorldDirection(): import("./math.js").Vec3;
     /** The ray from the camera through the pointer (the mouse, or the finger on a touchscreen). */
     pointerRay(): Ray;
     /**
@@ -206,12 +230,42 @@ export interface Devices {
 }
 
 /**
- * A player's input. `sample` fills its fields from the player's devices each tick, on their machine. A method like
- * `@simulate run(controls: Controls)` gets the input of the entity's owner.
+ * A player's camera, as their input says: every input carries the camera its player's page draws with, rounded to a
+ * tenth of a millimetre and 1/16777216 of a turn, so any machine knows what each player sees. Read it with
+ * `PlayerCamera.of(player)` in a `@simulate`, `@on` or `@command` method's own body (not a method it calls); a remote
+ * player's is as late as their input.
+ */
+export class PlayerCamera {
+    /** Where the camera is in the world. */
+    declare readonly position: Vec3;
+    /** The way it's turned in the world: it looks along its own -z, as a Three.js camera. */
+    declare readonly quaternion: Quat;
+    /** The vertical field of view in degrees, as a Three.js PerspectiveCamera's `fov`; 0 for an orthographic one. */
+    declare readonly fov: f32;
+    /** Width over height. */
+    declare readonly aspect: f32;
+    declare readonly near: f32;
+    declare readonly far: f32;
+    declare readonly orthographic: boolean;
+    /** Half the height an orthographic camera sees, `(top - bottom) / 2 / zoom`; 0 for a perspective one. */
+    declare readonly size: f32;
+
+    private constructor() {}
+
+    /** `player`'s camera, from their input in the match: zeros before their page has drawn. */
+    static of(_player: PlayerID): PlayerCamera {
+        throw simulatedOnly("PlayerCamera.of(player)", "Read it in a @simulate, @on or @command method.");
+    }
+}
+
+/**
+ * A player's input. Its `sample(devices: Devices)` fills its fields from the player's devices each tick, on their
+ * machine, starting from what the page last set with `sim.setInput(controls)`. Leave `sample` out if the page sets every
+ * field. A method like `@simulate run(controls: Controls)` gets the input of the entity's owner.
  */
 export abstract class Input {
-    /** Reads this tick's devices into the fields. Runs on the player's own machine. */
-    abstract sample(devices: Devices): void;
+    /** Never set. Tells an input from other objects for TypeScript. */
+    declare readonly __input?: never;
 }
 
 /** Runs every tick on every machine, for each matching entity. A static method without component parameters runs once. */
@@ -255,6 +309,18 @@ export function view(_method: Function, _context: ClassMethodDecoratorContext): 
  * machine when it hears the event: `@on(Hit) @local flash(hit: Hit)`.
  */
 export function local(_member: undefined | Function, _context: ClassFieldDecoratorContext | ClassMethodDecoratorContext): void {}
+
+/**
+ * On an input's field: while another player's input is late and guessed, the guess keeps this field as it was last,
+ * however long it goes on. For where something is or which one (an aim, a weapon chosen): `@absolute at = Vec3.zero`.
+ */
+export function absolute(_member: undefined, _context: ClassFieldDecoratorContext): void {}
+
+/**
+ * On an input's field: while another player's input is late and guessed, the guess has this field at its default from
+ * the first tick, so a jump isn't held down for others: `@dontPredict jump = false`.
+ */
+export function dontPredict(_member: undefined, _context: ClassFieldDecoratorContext): void {}
 
 /** Smooths prediction corrections on a number, Vec2 or Vec3 in views. Simulated code still reads the exact value. */
 export function position(_member: undefined, _context: ClassFieldDecoratorContext): void {}
@@ -350,12 +416,14 @@ function priorityNumber(priority: unknown, what: string): number {
 /** A bound `@worker`'s static method carries what starts it with a priority and hears its end (bindSimulated). */
 const BEGIN: unique symbol = Symbol("purr.beginWork");
 
+export type WorkerHost = Pick<SimulatedHost, "startWork" | "workPriority" | "endWork">;
+
 /**
  * Starts the worker with what it was `given`, at `priority` (-1: its own), and returns the game's handle to it. Throws
  * where it can't start. `done` or `failed` is called once, in the frame it ends, unless the work was ended first.
  */
 type BeginWork = (given: readonly unknown[], priority: number, done: (value: unknown) => void,
-    failed: (error: unknown) => void) => { readonly host: SimulatedHost; readonly work: object };
+    failed: (error: unknown) => void) => { readonly host: WorkerHost; readonly work: object };
 
 /** The call of a `@view async` method that runs now, here or in what goes on after one of its awaits of a worker. */
 let running: ViewWait | null = null;
@@ -398,7 +466,7 @@ function resumed<V, T>(wait: ViewWait, serial: number, call: (value: V) => T, va
 class Task<R> implements WorkerTask<R> {
     private readonly promise: Promise<R>;
     /** The running game and its handle to the work, until the work is done or cancelled. */
-    private host: SimulatedHost | null = null;
+    private host: WorkerHost | null = null;
     private work: object | null = null;
     /** The view calls that await this, each with the call's number, until it is done or cancelled. */
     private awaited: { readonly wait: ViewWait; readonly serial: number }[] | null = [];
@@ -568,8 +636,56 @@ export type FieldsOf<T> = { -readonly [K in keyof T as K extends keyof Simulated
 /** A class that extends Simulated. */
 export type SimulatedClass<T extends Simulated = Simulated> = (abstract new () => T) & typeof Simulated;
 
-/** @internal What the build binds to a simulated class: its parts in the game's module (bindSimulated). */
+/** @internal Install compiled worker calls on either an ordinary class or a simulated class. */
+export function bindWorkers(type: Function, info: Pick<SimulatedInfo, "workers" | "game" | "name">, standalone?: WorkerHost): void {
+    // A @worker: the build left its body out of the bundle (the game has it), and its call starts it there
+    for (const { method, worker, values: named, priority } of info.workers ?? []) {
+        const values = Object.keys(named), sentAs = Object.values(named);
+        const asking = `${info.name}.${method}`;
+        const own = priority ? PRIORITIES.indexOf(priority) : 0;
+        // A value whose name is a word of the game's (`input`) is `input_` there: a message says the name written
+        const written: Record<string, string> = {};
+        values.forEach((value, i) => { if (sentAs[i] !== value) written[sentAs[i]!] = value; });
+        const begin: BeginWork = (given, asked, done, failed) => {
+            const host = hosts.find(h => h.matchesGame(info.game)) ?? standalone;
+            if (!host) {
+                throw new PurrError("PWB0018", `${asking} needs a compiled worker. Rebuild the Cheetah game and reload the page.`);
+            }
+            const sent: Record<string, unknown> = {};
+            for (let i = 0; i < values.length; i++) {
+                if (given[i] === undefined) throw new PurrError("PWB0013", `${asking} needs ${values[i]}. It takes ${values.join(", ")}.`);
+                sent[sentAs[i]!] = given[i];
+            }
+            if (given.length > values.length) {
+                throw new PurrError("PWB0013", `${asking} takes ${values.length ? values.join(", ") : "nothing"}, ` +
+                    `not ${given.length} values`);
+            }
+            return { host, work: host.startWork(worker, asking, sent, written, asked < 0 ? own : asked, done, failed) };
+        };
+        // The plain call: a Promise, at the worker's own priority. What it throws on its way to start is its rejection
+        const call = (...given: unknown[]): Promise<unknown> => new Promise<unknown>((resolve, reject) => {
+            const wait = running;
+            if (!wait) {
+                begin(given, -1, resolve, reject);
+                return;
+            }
+            // Called in a view's call: what awaits it goes on as part of that call, so a task awaited after it is the view's
+            const serial = wait.serial;
+            const failed = (error: unknown) => { resumed(wait, serial, reject, error); };
+            try {
+                begin(given, -1, value => { resumed(wait, serial, resolve, value); }, failed);
+            } catch (error) {
+                failed(error);
+            }
+        });
+        Object.defineProperty(call, BEGIN, { value: begin });
+        Object.defineProperty(call, "name", { value: method });
+        Object.defineProperty(type, method, { configurable: true, writable: true, value: call });
+    }
+}
+
 export interface SimulatedInfo {
+    readonly workerHost?: WorkerHost;
     readonly name: string;
     readonly game: Game;
     readonly component: Component;
@@ -756,6 +872,7 @@ export const SIMULATED: unique symbol = Symbol("purr.simulated");
 export const DEFINED_ENTITY: unique symbol = Symbol("purr.definedEntity");
 const IS_DEFINED_ENTITY: unique symbol = Symbol("purr.isDefinedEntity");
 const EVENT: unique symbol = Symbol("purr.event");
+const INPUT: unique symbol = Symbol("purr.input");
 const ENTITY: unique symbol = Symbol("purr.entity");
 const HOST: unique symbol = Symbol("purr.host");
 
@@ -1016,6 +1133,24 @@ export function bindEvent(type: abstract new () => MatchEvent, info: EventInfo):
     boundEvents.set(info.name, { type, info });
 }
 
+/** @internal What the build says of an input class: its name in the game, and its fields, TypeScript's name to the game's. */
+export interface InputInfo {
+    readonly name: string;
+    readonly game: Game;
+    readonly fields: Readonly<Record<string, string>>;
+}
+
+/** @internal What @purrnet/vite's build adds after an input class, whose objects the page gives `sim.setInput`. */
+export function bindInput(type: abstract new () => Input, info: InputInfo): void {
+    Object.defineProperty(type, INPUT, { value: Object.freeze(info) });
+}
+
+/** @internal What the build said of `input`'s class, or null for anything but an input's object. */
+export function inputInfo(input: unknown): InputInfo | null {
+    if (!(input instanceof Input)) return null;
+    return (input.constructor as unknown as { [INPUT]?: InputInfo })[INPUT] ?? null;
+}
+
 /** @internal An event as the page's handler is handed it: an object of its class, its fields as the game sent them. */
 export function eventObject(type: Function, values: Readonly<Record<string, unknown>>): MatchEvent {
     // Made without its constructor, which refuses the page's own `new`
@@ -1079,7 +1214,7 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
                 }
                 if (given.length > values.length) {
                     throw new PurrError("PWB0013", `${info.name}.${name} takes ${values.length ? values.join(", ") : "nothing"}, not ${given.length} values. ` +
-                        "The match fills in Sender and component parameters. Mark them optional, like `sender?: Sender`, to leave them out.");
+                        "Pass entity references explicitly. Omit physics components, PurrAnimator and the final sender?: Sender. The match supplies them.");
                 }
                 const sent: Record<string, unknown> = {};
                 sentAs.forEach((value, i) => { if (given[i] !== undefined) sent[value] = given[i]; });
@@ -1087,51 +1222,7 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
             },
         });
     }
-    // A @worker: the build left its body out of the bundle (the game has it), and its call starts it there
-    for (const { method, worker, values: named, priority } of info.workers ?? []) {
-        const values = Object.keys(named), sentAs = Object.values(named);
-        const asking = `${info.name}.${method}`;
-        const own = priority ? PRIORITIES.indexOf(priority) : 0;
-        // A value whose name is a word of the game's (`input`) is `input_` there: a message says the name written
-        const written: Record<string, string> = {};
-        values.forEach((value, i) => { if (sentAs[i] !== value) written[sentAs[i]!] = value; });
-        const begin: BeginWork = (given, asked, done, failed) => {
-            const host = hosts.find(h => h.matchesGame(info.game));
-            if (!host) {
-                throw new PurrError("PWB0018", `${asking} is a worker, which runs in the running game, and no game ` +
-                    "is running. Start the match first: await Simulation.load(game).");
-            }
-            const sent: Record<string, unknown> = {};
-            for (let i = 0; i < values.length; i++) {
-                if (given[i] === undefined) throw new PurrError("PWB0013", `${asking} needs ${values[i]}. It takes ${values.join(", ")}.`);
-                sent[sentAs[i]!] = given[i];
-            }
-            if (given.length > values.length) {
-                throw new PurrError("PWB0013", `${asking} takes ${values.length ? values.join(", ") : "nothing"}, ` +
-                    `not ${given.length} values`);
-            }
-            return { host, work: host.startWork(worker, asking, sent, written, asked < 0 ? own : asked, done, failed) };
-        };
-        // The plain call: a Promise, at the worker's own priority. What it throws on its way to start is its rejection
-        const call = (...given: unknown[]): Promise<unknown> => new Promise<unknown>((resolve, reject) => {
-            const wait = running;
-            if (!wait) {
-                begin(given, -1, resolve, reject);
-                return;
-            }
-            // Called in a view's call: what awaits it goes on as part of that call, so a task awaited after it is the view's
-            const serial = wait.serial;
-            const failed = (error: unknown) => { resumed(wait, serial, reject, error); };
-            try {
-                begin(given, -1, value => { resumed(wait, serial, resolve, value); }, failed);
-            } catch (error) {
-                failed(error);
-            }
-        });
-        Object.defineProperty(call, BEGIN, { value: begin });
-        Object.defineProperty(call, "name", { value: method });
-        Object.defineProperty(type, method, { configurable: true, writable: true, value: call });
-    }
+    if (info.workers?.length) bindWorkers(type, info, info.workerHost);
     // A `@view async` method: not called again for an object while its last call there waits (three calls it each frame)
     for (const name of info.waits ?? []) {
         const view = Object.getOwnPropertyDescriptor(proto, name)?.value as ((this: object, model?: unknown) => unknown) | undefined;

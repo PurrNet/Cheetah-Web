@@ -4,10 +4,18 @@
 
 What a player's machine receives, a cheater can read. `Visibility` keeps an object, or one part of its data, from
 being sent to the players who shouldn't have it: cards in a hand, a spy's intel, an enemy team's base. The server
-leaves hidden state out before it sends anything, so it never reaches their machine.
+leaves hidden state out of the data it sends. A guest can still calculate anything derived from public
+state and shared simulation code. See [predicting without a secret](#predicting-without-a-secret).
 
 First say who may see, with an `Audience`: everyone, nobody, one player, or a list of players. Then give it to what you
 hide.
+
+Publishing a component reveals every field in it. If you publish a score, keep the card that earned it
+in a separate private component. Check what the points themselves reveal, too. A perfect score against
+a public target can identify the card even when you never send its value.
+
+The fixed codes below make it easy to check who receives a component. Anyone with the game can read
+a constant. For a private value supplied during play, see [the card table](#audiences-of-several-players).
 
 ## One part of an object
 
@@ -27,8 +35,19 @@ export class SpyAgent extends Simulated {
 The object itself is still seen by everyone: only that part is hidden. An `Audience` is `All`, `None`, `Only(player)`
 or `From(players)`, and `Add`, `Remove` and `Contains` change and read one you made.
 
+On `PlayerLeft`, remove the departing player from private audiences or destroy their private
+objects. Otherwise the next player assigned that number could receive the previous player's hand.
+To restore a hand on reconnect, first check the account as described in
+[When a player number is reused](who-joins.md#when-a-player-number-is-reused).
+
 In TypeScript they are `Audience.all`, `Audience.none`, `Audience.only(player)` and `Audience.from(players)`, with
-`add`, `remove` and `contains`. `Visibility.resetComponent(this, SpyAgent)` shows the class's data to everyone again.
+`add`, `remove` and `contains`. Call `Visibility.setComponent` once for each class you want to hide on the same
+entity. Each class keeps its own rule, even when two classes share a group. `Visibility.resetComponent(this, SpyAgent)`
+clears only that class's rule. The entity and scene restrictions still apply.
+
+A guest can still list a visible entity with `sim.entities(BidSlip)` when both its `Slip` and `Wallet` parts are
+hidden. Their fields read as `undefined`, and neither `sim.entities(Slip)` nor `sim.entities(Wallet)` lists it.
+Use `Visibility.setGroup` on the entity to hide the whole object, including its model.
 
 ## Whole objects, shared by a group
 
@@ -95,32 +114,56 @@ export class Dossier extends Simulated {
 }
 ```
 
+When a part is hidden but its entity is visible, the page can still reach the part. Its simulated fields read
+`undefined` even though TypeScript shows their declared match types. For a dossier on a visible entity, read
+`const code: number | undefined = entity.dossier.code` and test `code !== undefined` before displaying it.
+Zero is a valid code. Read it again each frame and clear the display when it disappears. A player hosting the
+match sees the full state.
+
+That check tells you what exists locally. When another player joins, your browser can
+[predict the spawn](#predicting-without-a-secret) and briefly read the part's initial values, even if
+its spawn handler calls `Visibility.setComponent`. Once the server's state arrives, the hidden fields
+read as `undefined`. For an owner-only HUD, check `entity.isOwner` as well. If a score can become
+public, wait for the game's publication flag before showing another player's score.
+
+If even an empty ballot box should stay off other players' screens, create it in the first
+accepted vote command and hide the whole entity with `Visibility.setGroup` and `Audience.none`.
+Keep the public tally on a separate entity. This avoids predicting an empty box on player join.
+
 ## Audiences of several players
 
 An audience of some players is made from a list of them. An audience is a value: one you keep grows and shrinks with
 `Add` and `Remove`, and after changing it you hand it back to the group or the part it is for, and the change reaches
 the players on the next tick.
 
-A turn-based card table: each player's hand is theirs alone, the players who sat down see the table's cards, and a
-player who folds shows their hand to everyone.
+Each player secretly chooses one card from their own deck, then reveals it. Only seated players see
+the table's cards. Spawn each seat with its player as owner. Call the choice command from the player's
+UI, then the reveal command when they're ready. The server rejects a second choice.
+
+With visibility enabled, only the server runs the [command](commands.md). Other guests receive no card
+value until reveal. The host can always read it. Keep the choice out of shared inputs and predicted
+ticks, including spawn handlers. A guest can repeat a deal made from shared [random numbers](random.md).
 
 ```ts
 import { Audience, command, Events, on, Simulated, Visibility, withOwnership, type i32 } from "@purrnet/cheetah";
 
 export class Seat extends Simulated {
-    first: i32 = 0;
-    second: i32 = 0;
+    card: i32 = 0;
 
     @on(Events.Spawned)
-    deal() {
-        this.first = Math.floor(Math.random() * 52) + 1;
-        this.second = Math.floor(Math.random() * 52) + 1;
+    hideCard() {
         Visibility.setComponent(this, Seat, Audience.only(this.owner));   // the player in this seat alone
     }
 
     @command @withOwnership
-    fold() {
-        Visibility.setComponent(this, Seat, Audience.all);                // everyone sees the folded hand
+    choose(value: i32) {
+        if (this.card === 0 && value >= 1 && value <= 52) this.card = value;
+    }
+
+    @command @withOwnership
+    reveal() {
+        if (this.card === 0) return;
+        Visibility.setComponent(this, Seat, Audience.all);                // everyone sees the card
     }
 }
 ```
@@ -158,7 +201,15 @@ A command that changes who sees what runs on the host alone, as every command do
 
 ## Predicting without a secret
 
-A hidden component is absent on that client. Test for it before reading it. A missing reserve price doesn't
+A guest can run a join handler before receiving the server's correction. If that handler deals both
+players' cards from shared inputs, the guest can create both hands locally, even when the server sends
+only one. Filtering the HUD cannot make that deal private. Keep private decisions on the server. In a
+match with visibility, a [command](commands.md) runs only there. Another option is to place the dealer
+in a group with no audience **before** guests join and deal only where the dealer is present. For
+unpredictable outcomes, keep the source of the secret off the guest as well. A shared random sequence
+can be reproduced locally.
+
+A hidden component is absent from the match data sent to that client. Test for it before reading it. A missing reserve price doesn't
 mean the reserve is zero. Keep the public auction clock running everywhere, calculate the sale where the
 reserve exists, and announce the result on a [verified event](events.md).
 
@@ -167,11 +218,9 @@ grid, skipping the whole tick when the grid is missing also skips the thief's pu
 Run those independently. Let the grid decide whether to raise the alarm and expose only the intended result.
 Every public change that depends on a secret can cost a correction on a machine without it.
 
-In the network status, **repairs** counts corrections applied to a player's projection. One repair can cover
-several ticks. **Ticks run again** (`againTicks` or `again_ticks`) counts prediction work repeated after
-corrections or wrong guesses. Both can grow with zero **world resends** (replacement worlds) and zero
-**resyncs** (recovery from a full-world hash mismatch). If one role repeats far more ticks, look for public
-work behind a check for a component that role lacks.
+The browser's `sim.status` shows connection state, player number, host role, room, ping and disconnect
+information. It does not expose repair or rollback counters. Check what each guest sees from its first
+connected frame, after a role change and after reconnecting.
 
 ## Comparing hashes
 
@@ -183,6 +232,17 @@ guest against the server's projection for that player. The host and guest can ha
 hashes even when everyone sees every object. Turning off hiding at runtime leaves the projection code in place.
 Compare confirmed public results at the same tick and check each role's access separately. For a full-world
 control, build both peers without visibility references.
+
+## Testing a secret
+
+Run the same match twice with the same public actions. For example, swap two private votes from
+2 and 5 to 5 and 2. The public total stays 7. On an observer, record which fields are present,
+their values and the HUD each frame from join through reveal. Compare the runs at the same game
+steps. Check transient frames too. A predicted ballot with initial values can appear briefly.
+Record its fields so you can tell whether they change with the private vote.
+
+In a disposable build, deliberately show the observer one vote. The comparison should now fail
+before reveal. This also checks that the test reads the field where a leak would occur.
 
 ## Good to know
 

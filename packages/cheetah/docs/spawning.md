@@ -7,6 +7,12 @@ from the end of the tick: every machine shows it from then on.
 
 ## An object for each player
 
+When the host plays too, the match handles that player's join at the end of the first tick.
+If a scene object increments `age` from zero every tick, its join handler already sees `1`.
+A check for `age == 0` would skip the first player. For setup that should happen only once,
+store a flag in the match and set it when you create the objects. A checkpoint keeps the flag
+alongside those objects.
+
 Hear each player join, make their object, and give it to them:
 
 ```ts
@@ -27,7 +33,10 @@ export class Arena extends Simulated {
 }
 ```
 
-`spawn` takes the class's fields, `position`, `rotation`, `owner` and `parent`, and gives the new object back.
+`spawn` takes the class's fields, `position`, `rotation`, `owner` and `parent`. You can pass the returned
+reference into another spawn immediately. The new object's fields become available at the end of the tick.
+Set initial values in the call, as in `Player.spawn({ owner: e.player, number: Arena.joined })` above.
+A separate assignment to `player.number` immediately after spawning would arrive before the field exists.
 
 ## Removing it when they leave
 
@@ -83,7 +92,9 @@ export class Round extends Simulated {
 
 - `owner` is the `PlayerID` who owns it, `noPlayer` for nobody. `giveOwnership(player)` and `removeOwnership()`
   change it during the match, in the match's code.
-- `isOwner` says whether this machine's player owns it: the page reads it.
+- `isOwner` tells you whether this machine's player owns the object. You can read it on the page,
+  including in an instance `@local` event handler with or without `@verified`. In the simulation,
+  compare `this.owner` with the command sender to check who may act.
 
 A player takes or hands back an object by sending a command: see [Commands](commands.md).
 

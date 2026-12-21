@@ -26,6 +26,7 @@ export const BEHAVIOR_STATUS = { k: "behaviorStatus" };
 export const ANIMATOR = { k: "animator" };
 export const ANIM_STATE_INFO = { k: "animStateInfo" };
 export const ANIM_TRANSITION_INFO = { k: "animTransitionInfo" };
+export const PLAYER_CAMERA = { k: "playerCamera" };
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export function purrKeyType(type) {
     return type.k === "entity" || type.k === "defined" ? "Entity" : purrType(type);
@@ -68,6 +69,7 @@ export function purrType(type) {
         case "camera":
         case "screen": return "PurrPageCamera";
         case "ray": return "PurrRay";
+        case "playerCamera": return "PurrPlayerCamera";
         case "input": return type.of.name;
         case "event": return type.name;
         case "bodyType": return "BodyType";
@@ -114,6 +116,7 @@ export function spoken(type) {
         case "camera": return "the camera";
         case "screen": return "the screen";
         case "ray": return "a Ray";
+        case "playerCamera": return "a PlayerCamera";
         case "input": return `a ${type.of.name}`;
         case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
         case "bodyType": return "a BodyType";

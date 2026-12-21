@@ -4,9 +4,10 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { authenticatorFile, hasAuthenticator, namedInConfig, publishAuthenticator } from "./authenticator.js";
+import { authenticatorFile, hasAuthenticator, publishAuthenticator } from "./authenticator.js";
 import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
+import { configuredOptions, settingOrigin, simulationSettings } from "./settings.js";
 import { prepareShared, projectPaths } from "./shared.js";
 import { serverTargets } from "./targets.js";
 import { findPurr } from "./toolchain.js";
@@ -23,19 +24,15 @@ export async function buildDedicatedServer(options) {
     const sourceDir = join(outDir, "source");
     const purrFile = join(sourceDir, "game.purr");
     const packagesFile = join(sourceDir, "purr.packages");
-    const named = options.authenticator === undefined ? await namedInConfig(root) : options.authenticator || undefined;
+    const { options: configured, file: configFile } = await configuredOptions(root);
+    const named = options.authenticator === undefined ? configured.authenticator : options.authenticator || undefined;
     const authenticator = named === undefined ? ""
         : authenticatorFile(named, root, options.authenticator ? "buildDedicatedServer({ authenticator })" : "purr({ authenticator }) in the project's vite.config");
-    const title = resolveTitle(root, options.title);
+    const settings = simulationSettings(root, options, configured);
+    const { title } = settings;
     const frontend = new Frontend(root);
     const shared = await prepareShared(root, sourceDir, outDir, options.purr);
-    const lowered = frontend.lower({
-        title,
-        ...(options.tickRate !== undefined ? { tickRate: options.tickRate } : {}),
-        ...(options.maxPlayers !== undefined ? { maxPlayers: options.maxPlayers } : {}),
-        ...(options.maxRewind !== undefined ? { maxRewind: options.maxRewind } : {}),
-        ...(options.hostMigration !== undefined ? { hostMigration: options.hostMigration } : {}),
-    }, shared);
+    const lowered = frontend.lower(settings, shared);
     if (lowered.problems.length) {
         const lines = lowered.problems.map(p => `${shown(p.file, root)}:${p.line}:${p.column}: error ${p.code}: ${p.message}`);
         throw new Error(`purr: the server can't build. Fix these errors:\n${lines.join("\n")}`);
@@ -82,7 +79,7 @@ export async function buildDedicatedServer(options) {
         args.push(flag);
     const result = await run(command, args, root);
     if (result.code !== 0) {
-        const messages = said(projectPaths(result.output, root, sourceDir), root).map(m => inTypeScript(m, purrFile, lowered, root));
+        const messages = said(projectPaths(result.output, root, sourceDir), root).map(m => inTypeScript(m, purrFile, lowered, root, configFile, options));
         if (messages.some(m => m.kind === "error")) {
             throw new Error(`purr: the server didn't build:\n${messages.map(m => m.text).join("\n")}`);
         }
@@ -199,19 +196,6 @@ function checkRange(name, value, min, max) {
         throw new Error(`purr: ${name} must be a whole number from ${min} to ${max}, got ${JSON.stringify(value)}`);
     }
 }
-function resolveTitle(root, explicit) {
-    if (explicit !== undefined)
-        return explicit;
-    try {
-        const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-        if (typeof pkg.name === "string" && pkg.name.trim())
-            return pkg.name.trim();
-    }
-    catch {
-        // No package.json or unreadable; fall back to "game".
-    }
-    return "game";
-}
 function safeBinaryName(title) {
     const unscoped = title.replace(/^@[^/]+\//, "");
     const cleaned = unscoped.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
@@ -225,10 +209,11 @@ function shown(path, root) {
     const r = relative(root, path).split(sep).join("/");
     return r.startsWith("..") || isAbsolute(r) ? path.replace(/\\/g, "/") : r || ".";
 }
-function inTypeScript(message, purrFile, lowered, root) {
+function inTypeScript(message, purrFile, lowered, root, configFile, options) {
     if (!message.file || !message.line || pathKey(message.file) !== pathKey(purrFile))
         return message;
-    const origin = lowered.origins[message.line - 1];
+    const origin = lowered.origins[message.line - 1] ??
+        settingOrigin(configFile, lowered.purr, message.line, options);
     if (!origin)
         return message;
     const [first, ...rest] = message.text.split("\n");

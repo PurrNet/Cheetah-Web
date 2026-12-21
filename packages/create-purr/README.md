@@ -42,5 +42,7 @@ install -D playwright`): linked in place, they'd look for their own dependencies
 - `npm run build`: builds the simulation + production bundle (`vite build`) and type-checks with `tsc`.
 - `npm run preview`: serves the build, as a test does.
 
-The game is in `src/runner.ts`, the page that draws it in `src/main.ts`. See `node_modules/@purrnet/cheetah/README.md`
+`src/runner.ts` defines the runner, `src/controls.ts` defines its input and `src/main.ts` draws it.
+When replacing the game, remove both starter simulation files or edit them in place. The build
+discovers classes in files included by `tsconfig.json` even if the page never imports them. See `node_modules/@purrnet/cheetah/README.md`
 for the TypeScript simulation guide and API, and its `docs/testing.md` for headless tests.

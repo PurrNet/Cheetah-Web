@@ -114,4 +114,23 @@ and a method marked `@on(T) @local @verified` once the server confirmed it. A fi
 | method marked `@on(T) @local` | On this machine, at once | Effects that should feel instant |
 | method marked `@on(T) @local @verified` | On this machine, once the server confirmed it | What must never be wrong: a "you won" screen, an achievement |
 
+A confirmed event can arrive without a predicted one. For example, your machine may predict
+that a remote musician pressed no keys, then hear the chord only when the server confirms the tick.
+If you want immediate feedback for your own notes and one sound for each remote chord, play
+your own notes on prediction and other players' chords on confirmation. Include the player
+in the event so each handler can tell which sounds to play.
+
+**Inspecting a tick can play its effects again.** Verification protects against prediction errors. When
+`sim.frame()` displays an earlier tick selected with `sim.showTick(tick)`, the page can hear its local and
+verified events again. Entities can trigger `Events.Shown` again too. Holding the same tick for another frame
+doesn't repeat its events.
+
+To skip a sound or notification while paused or replaying, read `const travel = sim.travel;` in the page code
+that plays it and return early with `if (travel.paused || travel.replaying) return;`. This also mutes manual
+steps while paused. For a permanent reward, have the service granting it remember a unique award ID and ignore
+duplicates. For example, if each winner can earn one trophy per race, key the award by match,
+race and winner. When the same winner finishes again after a history cut, both verified deliveries
+use the same key. Keep the trophy in match state too, so a late joiner can display it without hearing
+the original event. See [Testing](testing.md#continue-from-an-earlier-tick) for a two-page check.
+
 The page hears the match's events through the class's `@on(T) @local` methods, which run on the page.

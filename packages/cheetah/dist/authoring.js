@@ -2,6 +2,10 @@
 // match's kinds of entity. Its fields are the match's state, its marked methods run in the match's ticks (lowered to
 // Purr by @purrnet/vite), and on the page an object of the class is one entity of the match, its fields read live.
 import { described, PurrError } from "./errors.js";
+/** Compile a synchronous static method, callable without starting a simulation. */
+export function native(_method, context) {
+    throw new PurrError("PWB0020", `@native ${String(context.name)} needs compiled code. Enable @purrnet/vite and rebuild the game.`);
+}
 import { Quat, Vec2, Vec3 } from "./math.js";
 /** No player. The owner of an entity that belongs to the server. */
 export const noPlayer = 0;
@@ -64,8 +68,22 @@ export var Events;
     Events.Hidden = Hidden;
 })(Events || (Events = {}));
 /**
- * A player's input. `sample` fills its fields from the player's devices each tick, on their machine. A method like
- * `@simulate run(controls: Controls)` gets the input of the entity's owner.
+ * A player's camera, as their input says: every input carries the camera its player's page draws with, rounded to a
+ * tenth of a millimetre and 1/16777216 of a turn, so any machine knows what each player sees. Read it with
+ * `PlayerCamera.of(player)` in a `@simulate`, `@on` or `@command` method's own body (not a method it calls); a remote
+ * player's is as late as their input.
+ */
+export class PlayerCamera {
+    constructor() { }
+    /** `player`'s camera, from their input in the match: zeros before their page has drawn. */
+    static of(_player) {
+        throw simulatedOnly("PlayerCamera.of(player)", "Read it in a @simulate, @on or @command method.");
+    }
+}
+/**
+ * A player's input. Its `sample(devices: Devices)` fills its fields from the player's devices each tick, on their
+ * machine, starting from what the page last set with `sim.setInput(controls)`. Leave `sample` out if the page sets every
+ * field. A method like `@simulate run(controls: Controls)` gets the input of the entity's owner.
  */
 export class Input {
 }
@@ -98,6 +116,16 @@ export function view(_method, _context) { }
  * machine when it hears the event: `@on(Hit) @local flash(hit: Hit)`.
  */
 export function local(_member, _context) { }
+/**
+ * On an input's field: while another player's input is late and guessed, the guess keeps this field as it was last,
+ * however long it goes on. For where something is or which one (an aim, a weapon chosen): `@absolute at = Vec3.zero`.
+ */
+export function absolute(_member, _context) { }
+/**
+ * On an input's field: while another player's input is late and guessed, the guess has this field at its default from
+ * the first tick, so a jump isn't held down for others: `@dontPredict jump = false`.
+ */
+export function dontPredict(_member, _context) { }
 /** Smooths prediction corrections on a number, Vec2 or Vec3 in views. Simulated code still reads the exact value. */
 export function position(_member, _context) { }
 /** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
@@ -281,6 +309,56 @@ export class MatchEvent {
         }
     }
 }
+/** @internal Install compiled worker calls on either an ordinary class or a simulated class. */
+export function bindWorkers(type, info, standalone) {
+    // A @worker: the build left its body out of the bundle (the game has it), and its call starts it there
+    for (const { method, worker, values: named, priority } of info.workers ?? []) {
+        const values = Object.keys(named), sentAs = Object.values(named);
+        const asking = `${info.name}.${method}`;
+        const own = priority ? PRIORITIES.indexOf(priority) : 0;
+        // A value whose name is a word of the game's (`input`) is `input_` there: a message says the name written
+        const written = {};
+        values.forEach((value, i) => { if (sentAs[i] !== value)
+            written[sentAs[i]] = value; });
+        const begin = (given, asked, done, failed) => {
+            const host = hosts.find(h => h.matchesGame(info.game)) ?? standalone;
+            if (!host) {
+                throw new PurrError("PWB0018", `${asking} needs a compiled worker. Rebuild the Cheetah game and reload the page.`);
+            }
+            const sent = {};
+            for (let i = 0; i < values.length; i++) {
+                if (given[i] === undefined)
+                    throw new PurrError("PWB0013", `${asking} needs ${values[i]}. It takes ${values.join(", ")}.`);
+                sent[sentAs[i]] = given[i];
+            }
+            if (given.length > values.length) {
+                throw new PurrError("PWB0013", `${asking} takes ${values.length ? values.join(", ") : "nothing"}, ` +
+                    `not ${given.length} values`);
+            }
+            return { host, work: host.startWork(worker, asking, sent, written, asked < 0 ? own : asked, done, failed) };
+        };
+        // The plain call: a Promise, at the worker's own priority. What it throws on its way to start is its rejection
+        const call = (...given) => new Promise((resolve, reject) => {
+            const wait = running;
+            if (!wait) {
+                begin(given, -1, resolve, reject);
+                return;
+            }
+            // Called in a view's call: what awaits it goes on as part of that call, so a task awaited after it is the view's
+            const serial = wait.serial;
+            const failed = (error) => { resumed(wait, serial, reject, error); };
+            try {
+                begin(given, -1, value => { resumed(wait, serial, resolve, value); }, failed);
+            }
+            catch (error) {
+                failed(error);
+            }
+        });
+        Object.defineProperty(call, BEGIN, { value: begin });
+        Object.defineProperty(call, "name", { value: method });
+        Object.defineProperty(type, method, { configurable: true, writable: true, value: call });
+    }
+}
 /** @internal Tag for built-in physics component instances used inside `defineEntity({ ... })`. */
 export const PHYSICS_COMPONENT = Symbol("purr.physicsComponent");
 /** @internal */
@@ -289,6 +367,7 @@ export const SIMULATED = Symbol("purr.simulated");
 export const DEFINED_ENTITY = Symbol("purr.definedEntity");
 const IS_DEFINED_ENTITY = Symbol("purr.isDefinedEntity");
 const EVENT = Symbol("purr.event");
+const INPUT = Symbol("purr.input");
 const ENTITY = Symbol("purr.entity");
 const HOST = Symbol("purr.host");
 let making = false;
@@ -515,6 +594,16 @@ export function bindEvent(type, info) {
     Object.defineProperty(type, EVENT, { value: Object.freeze(info) });
     boundEvents.set(info.name, { type, info });
 }
+/** @internal What @purrnet/vite's build adds after an input class, whose objects the page gives `sim.setInput`. */
+export function bindInput(type, info) {
+    Object.defineProperty(type, INPUT, { value: Object.freeze(info) });
+}
+/** @internal What the build said of `input`'s class, or null for anything but an input's object. */
+export function inputInfo(input) {
+    if (!(input instanceof Input))
+        return null;
+    return input.constructor[INPUT] ?? null;
+}
 /** @internal An event as the page's handler is handed it: an object of its class, its fields as the game sent them. */
 export function eventObject(type, values) {
     // Made without its constructor, which refuses the page's own `new`
@@ -577,7 +666,7 @@ export function bindSimulated(type, info) {
                 }
                 if (given.length > values.length) {
                     throw new PurrError("PWB0013", `${info.name}.${name} takes ${values.length ? values.join(", ") : "nothing"}, not ${given.length} values. ` +
-                        "The match fills in Sender and component parameters. Mark them optional, like `sender?: Sender`, to leave them out.");
+                        "Pass entity references explicitly. Omit physics components, PurrAnimator and the final sender?: Sender. The match supplies them.");
                 }
                 const sent = {};
                 sentAs.forEach((value, i) => { if (given[i] !== undefined)
@@ -586,54 +675,8 @@ export function bindSimulated(type, info) {
             },
         });
     }
-    // A @worker: the build left its body out of the bundle (the game has it), and its call starts it there
-    for (const { method, worker, values: named, priority } of info.workers ?? []) {
-        const values = Object.keys(named), sentAs = Object.values(named);
-        const asking = `${info.name}.${method}`;
-        const own = priority ? PRIORITIES.indexOf(priority) : 0;
-        // A value whose name is a word of the game's (`input`) is `input_` there: a message says the name written
-        const written = {};
-        values.forEach((value, i) => { if (sentAs[i] !== value)
-            written[sentAs[i]] = value; });
-        const begin = (given, asked, done, failed) => {
-            const host = hosts.find(h => h.matchesGame(info.game));
-            if (!host) {
-                throw new PurrError("PWB0018", `${asking} is a worker, which runs in the running game, and no game ` +
-                    "is running. Start the match first: await Simulation.load(game).");
-            }
-            const sent = {};
-            for (let i = 0; i < values.length; i++) {
-                if (given[i] === undefined)
-                    throw new PurrError("PWB0013", `${asking} needs ${values[i]}. It takes ${values.join(", ")}.`);
-                sent[sentAs[i]] = given[i];
-            }
-            if (given.length > values.length) {
-                throw new PurrError("PWB0013", `${asking} takes ${values.length ? values.join(", ") : "nothing"}, ` +
-                    `not ${given.length} values`);
-            }
-            return { host, work: host.startWork(worker, asking, sent, written, asked < 0 ? own : asked, done, failed) };
-        };
-        // The plain call: a Promise, at the worker's own priority. What it throws on its way to start is its rejection
-        const call = (...given) => new Promise((resolve, reject) => {
-            const wait = running;
-            if (!wait) {
-                begin(given, -1, resolve, reject);
-                return;
-            }
-            // Called in a view's call: what awaits it goes on as part of that call, so a task awaited after it is the view's
-            const serial = wait.serial;
-            const failed = (error) => { resumed(wait, serial, reject, error); };
-            try {
-                begin(given, -1, value => { resumed(wait, serial, resolve, value); }, failed);
-            }
-            catch (error) {
-                failed(error);
-            }
-        });
-        Object.defineProperty(call, BEGIN, { value: begin });
-        Object.defineProperty(call, "name", { value: method });
-        Object.defineProperty(type, method, { configurable: true, writable: true, value: call });
-    }
+    if (info.workers?.length)
+        bindWorkers(type, info, info.workerHost);
     // A `@view async` method: not called again for an object while its last call there waits (three calls it each frame)
     for (const name of info.waits ?? []) {
         const view = Object.getOwnPropertyDescriptor(proto, name)?.value;

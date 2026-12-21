@@ -31,6 +31,22 @@ export interface SchemaEnum {
     readonly members: readonly string[];
     readonly values: readonly number[];
 }
+/** How a number of `size` bytes, named `type` in the game, is read and written. */
+interface Scalar {
+    readonly size: number;
+    /** Whether `get` returns a JS `number` (false for `bool` and `bigint`). */
+    readonly isNumber: boolean;
+    /** A 4-byte number's array type: a list of them is read and written as one, where its bytes are aligned. */
+    readonly typed?: Float32ArrayConstructor | Int32ArrayConstructor | Uint32ArrayConstructor;
+    get(view: DataView, at: number): number | bigint | boolean;
+    set(view: DataView, at: number, value: number | bigint | boolean): void;
+}
+/** @internal Only numeric storage, never a string, collection handle or entity masquerading as an integer. */
+export declare function numericField(type: SchemaType, name: string): {
+    offset: number;
+    width: number;
+    scalar: Scalar;
+};
 /** @internal Options for `Values` decoding behavior. */
 export interface ValuesOptions {
     /** Simulated TypeScript uses numeric enums for user-defined enums. */
@@ -72,6 +88,12 @@ export declare class Values {
      * the name a message says for a field the game names otherwise than the developer did (a worker's `input`, `input_` there).
      */
     write(type: number, name: string, values: Record<string, unknown>, texts: Readonly<Record<string, string>>, written?: Readonly<Record<string, string>>): Uint8Array;
+    /**
+     * An input's value over `view`, which is its size: each field of `fields` (TypeScript's name to the game's) from
+     * `values`, and the rest zero.
+     */
+    writeInput(type: number, name: string, values: Readonly<Record<string, unknown>>, fields: Readonly<Record<string, string>>, view: DataView): void;
     private writeField;
 }
+export {};
 //# sourceMappingURL=values.d.ts.map

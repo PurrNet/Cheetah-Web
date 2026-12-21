@@ -40,7 +40,8 @@ export class Knight extends Simulated {
   later must see goes in a `@view` method.
 - **A method marked `@on(T) @local`** hears an event of the match on this machine, as this machine predicted the tick: a rollback
   may take it back, so let it start an effect, not count. A method marked `@on(T) @local @verified` hears it once the server confirmed
-  the tick, never taken back.
+  the tick. Network rollback can't take that confirmation back. Playing a [recording](testing.md)
+  can deliver the event again.
 - **A `@view` method** runs on this machine every frame, reading the match's fields as this frame has them: a health
   bar, a panel shown while something is true, a model's wobble.
 - **A `@local` field** is this machine's: never sent, rolled back or checked. Only this machine's code reads and

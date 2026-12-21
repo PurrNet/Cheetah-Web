@@ -142,6 +142,18 @@ function scalarOf(kind: string, type: string, size: number): Scalar | null {
     return null;
 }
 
+/** @internal Only numeric storage, never a string, collection handle or entity masquerading as an integer. */
+export function numericField(type: SchemaType, name: string) {
+    const field = type.fields.find(f => f.name === name);
+    if (field && /^(float|double|int|uint|byte|enum)$/.test(field.kind)) {
+        const width = Math.max(1, field.dim);
+        const scalar = scalarOf(field.kind, field.type, field.size / width);
+        if (scalar?.isNumber && width * scalar.size === field.size && field.offset >= 0 && field.offset + field.size <= type.size)
+            return { offset: field.offset, width, scalar };
+    }
+    throw new PurrError("PWB0006", `Choose a numeric field or vector of ${type.name} instead of '${name}'. Use sim.get for other values.`);
+}
+
 /** Drops layout-version tags (e.g. "Map<string, int>#map-order-2" -> "Map<string, int>"). */
 function baseType(type: string): string {
     const hash = type.indexOf("#");
@@ -726,6 +738,22 @@ export class Values {
         at += tail.length * 8;
         tail.forEach((t, i) => out.set(t, at + offsets[i]!));
         return out;
+    }
+
+    /**
+     * An input's value over `view`, which is its size: each field of `fields` (TypeScript's name to the game's) from
+     * `values`, and the rest zero.
+     */
+    writeInput(type: number, name: string, values: Readonly<Record<string, unknown>>, fields: Readonly<Record<string, string>>, view: DataView): void {
+        new Uint8Array(view.buffer, view.byteOffset, view.byteLength).fill(0);
+        const schema = this.types[type]!;
+        for (const written in fields) {
+            const field = schema.fields.find(f => f.name === fields[written]);
+            if (!field) {
+                throw new PurrError("PWB0007", `${name}.${written} isn't in the running game. Build the game again and reload the page.`);
+            }
+            this.writeField(view, field, field.offset, values[written], `${name}.${written}`, []);
+        }
     }
 
     private writeField(view: DataView, field: SchemaField, at: number, given: unknown, what: string, tail: Uint8Array[]): void {

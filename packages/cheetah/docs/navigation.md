@@ -7,7 +7,12 @@ nearest walkable point, and whether a straight walk along the ground is blocked.
 machine gets the same path, to the bit.
 
 Up is +Y, and the triangles face up. Build one from a mesh made in code (see [Procedural geometry](geometry.md)),
-keep it in a field, and ask it things in a tick.
+keep it in a field, and query it each tick.
+
+The first corner is the start projected onto the mesh. On open ground a direct path usually
+has just two corners, the start and the goal. A turn can lie on a tile edge, and adjacent corners
+can coincide. Skip points already within reach. If none remain, stay put. On a partial path the
+last point is reachable even though the goal is beyond it.
 
 ```ts
 import { Events, Geometry, Navigation, on, PathStatus, Simulated, simulate, Vec2, Vec3 } from "@purrnet/cheetah";
@@ -27,8 +32,14 @@ export class Walker extends Simulated {
 
     @simulate walk() {
         const path = this.nav.findPath(this.position, this.goal);
-        if (path.status !== PathStatus.Invalid && path.corners.length > 0)
-            this.nextCorner = path.corners[0];
+        this.nextCorner = this.position;
+        if (path.status !== PathStatus.Invalid) {
+            for (let i = 0; i < path.corners.length; i++) {
+                if (this.position.distance(path.corners[i]) <= 0.01) continue;
+                this.nextCorner = path.corners[i];
+                break;
+            }
+        }
 
         this.blocked = this.nav.raycast(this.position, this.goal).hit;
         const near = this.nav.nearest(this.goal);

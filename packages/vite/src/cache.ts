@@ -131,12 +131,17 @@ export function outputFiles(out: string): string[] {
     }
 }
 
-/** What purr web is run with: a new purr, or another mode, builds again. */
+/** A local installation can replace the web library and page scripts without relinking the CLI. */
 export function toolKey(command: string, args: readonly string[]): string {
     let stat = "";
     try {
         const s = statSync(command);
         stat = `${s.size}:${s.mtimeMs}`;
+        const root = dirname(dirname(command));
+        for (const file of ["lib/web/libpurr_platform.a", "web/purr.js", "web/purr.release.js"]) {
+            const runtime = statSync(join(root, file), { throwIfNoEntry: false });
+            stat += runtime ? `:${runtime.size}:${runtime.mtimeMs}` : ":missing";
+        }
     } catch {
         // A command on PATH: its name alone
     }

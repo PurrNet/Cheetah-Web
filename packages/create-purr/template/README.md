@@ -16,4 +16,7 @@ Deterministic, predicted, rollback-capable multiplayer web game built with `@pur
 - `src/purr.generated.d.ts`: generated when you include shared `.purr` files or a root `purr.packages`.
   Keep Vite running to refresh the declarations after saves.
 
+The build discovers simulation classes in files included by `tsconfig.json` even if the page
+never imports them. Remove the starter `src/controls.ts` before defining another `Controls` class.
+
 See `node_modules/@purrnet/cheetah/README.md` and `node_modules/@purrnet/cheetah/docs/` for the simulation guide (events, `View(() => ...)`, `Session.open()` / `Session.join()`, physics, and TypeScript rules).

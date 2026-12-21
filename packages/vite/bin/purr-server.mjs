@@ -9,28 +9,35 @@ Usage:
   purr-server build [options]
   purr-server run [options]
 
+Build and run read title, tickRate, maxPlayers, maxRewind, hostMigration and
+authenticator from purr(...) in vite.config. Explicit options override them.
+
 Build options:
   --root <dir>          Project folder containing tsconfig.json (default: .)
-  --out <dir>           Output folder for the server binary (default: dist/server)
+  --out <dir>           Server output (default: dist/server, cleared by vite build)
+                        Use --out server-build to keep it outside the web bundle.
   --purr <path>         Path to the purr executable (or set PURR_COMMAND)
-  --title <name>        Override the game's title (default: package.json name)
-  --tick-rate <n>       Match ticks per second (default: 60)
-  --max-players <n>     Max players in a match (build) or max connections (run)
+  --title <name>        Override the game's title
+  --tick-rate <n>       Match ticks per second
+  --max-players <n>     Max players in a match (also caps connections on run)
   --authenticator <file> The module that checks who joins (default: the one purr({ authenticator }) names in vite.config)
-  --release             Build an optimized release server (matches vite build)
-  --distribution        Build a stripped distribution server
+  --release             Optimize and keep symbols (compatible with default vite build)
+  --distribution        Optimize and strip symbols (default vite build mode)
   --linux               Build for Linux (x86-64, glibc 2.31 or newer), from any system
 
 Run options (also accepts all build options):
   --port <n>            UDP port to listen on (default: 7777)
   --relay <url>         PurrLay balancer or WebSocket relay URL (sets PURR_RELAY)
+                        When launching the native executable directly, set PURR_RELAY instead.
   --project-key <key>   PurrLay project key (sets PURR_PROJECT_KEY)
   --max-matches <n>     Maximum concurrent matches (1-4096)
   --udp-only            Listen on UDP only (no PurrLay / relay room)
-  --frames <n>          Stop after n server updates (required with PURR_HIDDEN=1)
+  --frames <n>          Stop after n server loop updates, even when idle
+                        Match ticks advance independently. Required with PURR_HIDDEN=1
   --record-matches <d>  Record each match into folder <d>
-  --no-anonymous        Let in only whom purr_server_entry in the game's own C does (a server with an authenticator
-                        lets in only whom that does, without this)
+  --no-anonymous        Use the game's C admission hook instead of allowing anonymous joins.
+                        With an authenticator, run uses it automatically. Otherwise run adds
+                        --anonymous to the executable's arguments by default.
 
 Examples:
   npx purr-server build
@@ -111,6 +118,8 @@ function parseArgs(argv) {
             opts.frames = parsePositiveInt(arg, needValue(arg, i++));
         } else if (command === "run" && arg === "--record-matches") {
             opts.recordMatches = needValue(arg, i++);
+        } else if (command === "run" && arg === "--anonymous") {
+            usageError("--anonymous is for the built executable. Omit it from purr-server run. The launcher uses your authenticator when configured and allows anonymous joins otherwise.");
         } else if (command === "run" && arg === "--no-anonymous") {
             opts.anonymous = false;
         } else {

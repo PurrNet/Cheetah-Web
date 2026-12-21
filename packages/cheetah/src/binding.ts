@@ -8,6 +8,9 @@ export type { SchemaEnum, SchemaField, SchemaType } from "./values.js";
 export { described, PurrError } from "./errors.js";
 export { authenticatorOf, nameAuthenticator, validated } from "./authentication.js";
 export type { AuthenticationResult, MatchAuthenticator } from "./authentication.js";
-export { bindEntity, bindEvent, bindSimulated, entityInfo, simulatedInfo } from "./authoring.js";
-export type { DefinedEntityInfo, DefinedEntitySlotInfo, EventInfo, HeardInfo, SimulatedInfo } from "./authoring.js";
+export { workerHost } from "./simulation.js";
+export { bindWorkers, bindEntity, bindEvent, bindInput, bindSimulated, entityInfo, simulatedInfo } from "./authoring.js";
+export type { DefinedEntityInfo, DefinedEntitySlotInfo, EventInfo, HeardInfo, InputInfo, SimulatedInfo } from "./authoring.js";
 export { bindLocal, trackLocal } from "./local-commands.js";
+
+export { bindNative } from "./native.js";

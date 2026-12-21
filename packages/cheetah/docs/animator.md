@@ -83,6 +83,15 @@ weights.
 ## Clip events
 
 A clip event runs a match event at a moment of an animation, on every machine, when the match's animation crosses it.
+During forward playback the step includes its ending time. It includes its starting time only on entry.
+On a looping clip, time zero and the clip's end are the same point. An event at either fires on entry at
+zero and on each wrap. Put it at just one end to avoid sending it twice.
+
+Playback carries rounding forward so a small error from adding one tick doesn't build up on each
+loop. Events, poses and root motion use the same playback time. At 60 ticks per second, a marker
+halfway through a one-second loop at normal speed fires on the 30th step, then every 60 steps.
+Changing speed, blending or interrupting a state can change when a marker fires. For a beat that
+must continue independently of the animation, schedule it by match tick.
 
 A state's `events` each name a `MatchEvent` class and a `time` in seconds into the state. Its `@on` methods on that
 entity run when the match crosses that time. An event can also carry a `float`, an `int` and a `string`.

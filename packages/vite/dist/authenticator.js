@@ -26,23 +26,6 @@ import { nameAuthenticator as __purrNameAuthenticator } from "@purrnet/cheetah/b
 __purrNameAuthenticator(game, __purrAuthenticator, ${JSON.stringify(relative(root, file).split(sep).join("/"))});
 `;
 }
-/** What the project's vite.config names, for a server built without saying: a server that asks no one where its game's pages do would let anyone in. */
-export async function namedInConfig(root) {
-    const { loadConfigFromFile } = await import("vite");
-    const loaded = await loadConfigFromFile({ command: "build", mode: "production" }, undefined, root);
-    for (const plugin of await pluginsOf(loaded?.config.plugins)) {
-        if (plugin.name === "@purrnet/vite")
-            return plugin.api?.options?.authenticator;
-    }
-    return undefined;
-}
-/** A config's plugins as one list: Vite takes lists in lists, and promises of either. */
-async function pluginsOf(option) {
-    const plugin = await option;
-    if (Array.isArray(plugin))
-        return (await Promise.all(plugin.map(pluginsOf))).flat();
-    return plugin ? [plugin] : [];
-}
 /** The server's path with no extension: what its authenticator's files are named after. */
 function stemOf(executable) {
     return executable.replace(/\.exe$/i, "");

@@ -17,6 +17,7 @@ import { BuildCache, outputFiles, toolKey } from "./cache.js";
 import { Edits } from "./edits.js";
 import { Frontend, writeAssets } from "./lower/index.js";
 import { said } from "./output.js";
+import { settingOrigin, simulationSettings } from "./settings.js";
 import { prepareShared, projectPaths, sharedFile } from "./shared.js";
 import { findPurr, webCommandError } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
@@ -289,28 +290,14 @@ export default function purr(options = {}) {
         });
     }
     function settings() {
-        let title = options.title;
-        if (title === undefined) {
-            try {
-                title = String(JSON.parse(readFileSync(join(config.root, "package.json"), "utf8")).name ?? "");
-            }
-            catch {
-                title = "";
-            }
-        }
-        return {
-            title: title || "game",
-            ...(options.tickRate !== undefined ? { tickRate: options.tickRate } : {}),
-            ...(options.maxPlayers !== undefined ? { maxPlayers: options.maxPlayers } : {}),
-            ...(options.maxRewind !== undefined ? { maxRewind: options.maxRewind } : {}),
-            ...(options.hostMigration !== undefined ? { hostMigration: options.hostMigration } : {}),
-        };
+        return simulationSettings(config.root, options);
     }
     /** A message of purr's at a line of the Purr the TypeScript became: said at the TypeScript's line. */
     function inTypeScript(message, purrFile) {
         if (!message.file || !message.line || pathKey(message.file) !== pathKey(purrFile))
             return message;
-        const origin = lowered?.origins[message.line - 1];
+        const origin = lowered?.origins[message.line - 1] ??
+            (lowered && settingOrigin(config.configFile, lowered.purr, message.line));
         if (!origin)
             return message;
         const [first, ...rest] = message.text.split("\n");
@@ -400,7 +387,7 @@ export default function purr(options = {}) {
             module = `./${module}`;
         const lines = [
             "",
-            `import { bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindSimulated as __purrBind } from "@purrnet/cheetah/binding";`,
+            `import { bindWorkers as __purrBindWorkers, workerHost as __purrWorkerHost, bindNative as __purrNative, bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindInput as __purrBindInput, bindSimulated as __purrBind } from "@purrnet/cheetah/binding";`,
             `import * as __purrGame from ${JSON.stringify(module)};`,
         ];
         const debug = modeFor(config.command) === "debug";
@@ -422,6 +409,11 @@ export default function purr(options = {}) {
                     `fields: ${JSON.stringify(c.fields)} });`);
                 continue;
             }
+            if (c.kind === "input") {
+                lines.push(`__purrBindInput(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
+                    `fields: ${JSON.stringify(c.fields)} });`);
+                continue;
+            }
             if (c.kind === "entity") {
                 const slots = (c.slots ?? []).map(s => s.kind === "simulated"
                     ? `{ key: ${JSON.stringify(s.key)}, kind: "simulated", simulated: ${c.name}.components[${JSON.stringify(s.key)}] }`
@@ -437,6 +429,14 @@ export default function purr(options = {}) {
             }
             if (c.kind !== "simulated")
                 continue;
+            if (c.natives?.length) {
+                s.appendLeft(c.end, `\nawait __purrNative(${c.name}, __purrGame.game, ${JSON.stringify(c.natives)});\n`);
+            }
+            if (c.nativeOnly) {
+                if (c.workers.length)
+                    s.appendLeft(c.end, `\n__purrBindWorkers(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, workers: ${JSON.stringify(c.workers)} }, __purrWorkerHost(__purrGame.game));\n`);
+                continue;
+            }
             const commands = c.commands.filter(m => !m.dev || modeFor(config.command) === "debug").map(m => `${JSON.stringify(m.name)}: { command: __purrGame[${JSON.stringify(m.purr)}], values: ${JSON.stringify(m.values)} }`);
             const shown = [...c.shown.map(v => ({ event: v.event, method: v.method, isStatic: v.isStatic, verified: v.verified })), ...c.called];
             lines.push(`__purrBind(${c.name}, { name: ${JSON.stringify(c.name)}, game: __purrGame.game, ` +
@@ -446,7 +446,7 @@ export default function purr(options = {}) {
                 `commands: { ${commands.join(", ")} }, views: ${JSON.stringify(c.views)}, staticViews: ${JSON.stringify(c.staticViews)}, ` +
                 `heard: ${JSON.stringify(c.heard)}, shown: ${JSON.stringify(shown)}` +
                 `${c.waits.length ? `, waits: ${JSON.stringify(c.waits)}` : ""}` +
-                `${c.workers.length ? `, workers: ${JSON.stringify(c.workers)}` : ""} });`);
+                `${c.workers.length ? `, workerHost: __purrWorkerHost(__purrGame.game), workers: ${JSON.stringify(c.workers)}` : ""} });`);
         }
         s.append(lines.join("\n") + "\n");
         return { code: s.toString(), map: s.generateMap({ hires: true, source: id.split("?")[0], includeContent: true }) };
@@ -454,7 +454,7 @@ export default function purr(options = {}) {
     return {
         name: "@purrnet/vite",
         enforce: "pre",
-        api: { options }, // For purr-server, whose server asks who joins as the pages do (authenticator.ts)
+        api: { options }, // purr-server reads the same simulation settings and authenticator.
         config(user, env) {
             const output = resolve(user.root ?? process.cwd(), options.out ?? "src/game");
             return {

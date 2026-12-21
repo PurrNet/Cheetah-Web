@@ -2,7 +2,7 @@
 // what it reaches, which says the parameters of the system, handler, command or function it becomes.
 import ts from "@typescript/typescript6";
 import { ownName } from "./classes.js";
-import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, articled, CARRIED, holdsText, problemAt, purrLocal, purrType, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, articled, CARRIED, holdsText, problemAt, purrLocal, purrType, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
 import { bodyTypePurr, jointCommonFields, jointSpec, mergeTilemapCells, physicsComponentFromOwn, physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS, } from "./physics.js";
 function localPose(name) {
     return name === "localPosition" || name === "localRotation" || name === "localScale";
@@ -99,6 +99,9 @@ export class Needs {
             [...this.components].map(([c, a]) => c.name + a).sort().join(";")].join();
     }
 }
+function isWhole(value) {
+    return value.type.k === "int" || value.whole !== undefined || value.rounded === true;
+}
 const MATH = {
     abs: { purr: "Math.Abs", args: 1 }, sign: { purr: "Math.Sign", args: 1 },
     sqrt: { purr: "Math.Sqrt", args: 1 }, sin: { purr: "Math.Sin", args: 1 }, cos: { purr: "Math.Cos", args: 1 },
@@ -130,7 +133,23 @@ const VECTOR_CONSTANTS = {
 };
 /** @purrnet/cheetah's names that are the match's: a worker, which has only what it is passed, uses none of them. */
 const MATCH_OWN = new Set(["Match", "Session", "Physics3D", "Physics2D", "PurrMeshCollider", "Chunks", "Audience", "Visibility",
-    "VisibilityGroup"]);
+    "VisibilityGroup", "PlayerCamera"]);
+/** A PlayerCamera's members, as PurrPlayerCamera has them (compile.c, add_player_camera): Purr's field and its type. */
+const PLAYER_CAMERA_FIELDS = {
+    position: ["position", VEC3], quaternion: ["rotation", QUAT], fov: ["fieldOfView", FLOAT], aspect: ["aspect", FLOAT],
+    near: ["nearClipPlane", FLOAT], far: ["farClipPlane", FLOAT], orthographic: ["orthographic", BOOL],
+    size: ["orthographicSize", FLOAT],
+};
+/**
+ * What an input's `sample` reads of `devices.camera` by Three.js's names: the camera every input carries
+ * (notes/player-camera.md), as the page wrote it this frame (PurrCameraNow, which Sample takes as purrCameraNow).
+ */
+const DEVICE_CAMERA_READS = {
+    position: ["PurrCameraPlace(purrCameraNow.camera)", VEC3],
+    quaternion: ["PurrCameraLookingBack(PurrCameraTurn(purrCameraNow.camera))", QUAT],
+    fov: ["PurrCameraFieldOfView(purrCameraNow.camera)", FLOAT], aspect: ["PurrCameraAspect(purrCameraNow.camera)", FLOAT],
+    near: ["PurrCameraNear(purrCameraNow.camera)", FLOAT], far: ["PurrCameraFar(purrCameraNow.camera)", FLOAT],
+};
 /** Thrown where a construct is refused: the problem's been said, and the method goes no further. */
 class Refused extends Error {
 }
@@ -212,9 +231,13 @@ export class Code {
     needs = new Needs();
     /** Whether an input's sample reads `devices.camera` or `devices.screen`: it takes PurrPageCamera. */
     usesCamera = false;
+    /** Whether it reads the camera every input carries by Three.js's names (`devices.camera.fov`): it takes PurrCameraNow. */
+    usesCameraNow = false;
     /** Its `View(() => ...)`s, as lowered. */
     shown = [];
     scopes = [new Map()];
+    // Track immutable handles and their aliases only until a wait could have drained the queue.
+    pendingSpawns = new Map();
     temps = 0;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     statementCall = null;
@@ -305,8 +328,8 @@ export class Code {
         this.customSupport = ctx.customSupport;
         this.owner = method.owner;
         this.runsFor = as?.view ?? method.owner;
-        this.worker = as?.worker ?? (method.kind === "worker" ? method : null);
-        this.form = as?.form ?? (method.kind === "helper" || method.kind === "worker" ? "function" : "entry");
+        this.worker = as?.worker ?? (method.kind === "worker" || method.kind === "native" ? method : null);
+        this.form = as?.form ?? (method.kind === "helper" || method.kind === "worker" || method.kind === "native" ? "function" : "entry");
         this.inHelper = this.form !== "entry";
         this.isInput = method.owner.kind === "input";
         this.fixedSide = method.kind === "on" && method.eventPhysics !== undefined;
@@ -385,6 +408,9 @@ export class Code {
     /** A worker's refusal at `node`: what it can't do and what to write, said of the method the worker calls where it is one. */
     workerCant(node, what, fix, why = "has only what it is passed") {
         const worker = this.worker;
+        if (worker.kind === "native") {
+            return this.refuse("PTS0013", node, `@native ${worker.name} cannot ${what}. Pass plain values or typed arrays and keep host calls outside the method.`);
+        }
         const lead = worker === this.method ? `A @worker ${why}`
             : `${this.method.owner.name}.${this.method.name} is called by the worker ${worker.owner.name}.${worker.name}, which ${why}`;
         return this.refuse("PTS0013", node, `${lead}, so it can't ${what}. ${fix}`);
@@ -463,7 +489,7 @@ export class Code {
             // this method made, which nothing else names and which is gone when it returns
             const returned = skipOuter(node.expression);
             const made = ts.isIdentifier(returned) ? this.find(returned.text) : undefined;
-            if (this.method.kind !== "worker" && !(made && !made.given && !made.row && !made.optional)) {
+            if (this.method.kind !== "worker" && this.method.kind !== "native" && !(made && !made.given && !made.row && !made.optional)) {
                 this.notShared(node.expression, given);
             }
             const value = this.coerce(given, this.method.returns, node.expression);
@@ -630,6 +656,8 @@ export class Code {
         // A Map's struct named here is the Map's own in TypeScript and a copy in the match: read, never changed
         const held = type.k === "struct" && this.holdsMapValue(d.initializer);
         const purr = this.declare(d.name.text, type, d.name, whole, held);
+        if (value.pendingSpawn && !mutable)
+            this.pendingSpawns.set(this.find(d.name.text), value.pendingSpawn);
         if ((type.k === "devices" || type.k === "camera" || type.k === "screen") && mutable) {
             throw this.refuse("PTS0002", d.name, "Devices are read-only");
         }
@@ -749,8 +777,20 @@ export class Code {
         if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression)
             && e.expression.expression.text === "Math" && ["floor", "trunc", "round", "ceil"].includes(e.expression.name.text))
             return true;
-        if (ts.isPropertyAccessExpression(e) && e.name.text === "length")
-            return true;
+        if (ts.isPropertyAccessExpression(e)) {
+            if (e.name.text === "length")
+                return true;
+            // This scan runs before the loop variable is in scope. Resolve the actual field declaration:
+            // TypeScript's number alone no longer distinguishes a simulated i32 from a float.
+            const field = this.checker.getSymbolAtLocation(e.name)?.valueDeclaration;
+            if (!field || !ts.isPropertyDeclaration(field) || !ts.isClassDeclaration(field.parent))
+                return false;
+            const cls = this.classes.byNode.get(field.parent);
+            if (!cls)
+                return false;
+            const fields = ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Static ? cls.statics : cls.fields;
+            return fields.some(f => f.node === field && f.type.k === "int");
+        }
         if (ts.isIdentifier(e)) {
             if (self && this.checker.getSymbolAtLocation(e) === self)
                 return true;
@@ -1263,6 +1303,7 @@ export class Code {
     }
     /** `await Match.wait(s)`, `await Match.nextTick()`, or `await this.asyncHelper(...)` as a statement. */
     awaitStatement(e, node, indent) {
+        this.pendingSpawns.clear();
         if (!this.method.isAsync) {
             throw this.refuse("PTS0002", e, "await needs an async method, like async reload() { await Match.wait(1.5); }");
         }
@@ -1436,7 +1477,7 @@ export class Code {
             if (list.element === "in")
                 throw this.elementWhole(node.expression, list.type);
             const base = skipOuter(node.expression);
-            if (list.kind === "plain" && ts.isIdentifier(base) && this.find(base.text)?.given) {
+            if (this.method.kind !== "native" && list.kind === "plain" && ts.isIdentifier(base) && this.find(base.text)?.given) {
                 throw this.refuse("PTS0002", node, `List parameters are copies. Set the field directly, or copy ${base.text} with [...${base.text}].`);
             }
             const index = `[${this.index(node.argumentExpression)}]`;
@@ -1625,6 +1666,9 @@ export class Code {
             return { kind: "plain", code: `${this.componentName(owner)}.${field.purr}`, type: field.type };
         }
         const entity = this.expression(object);
+        if (entity.pendingSpawn) {
+            throw this.refuse("PTS0002", node, `This spawn is queued, so a write to ${node.getText()} here has no effect. Set ${name} in ${entity.pendingSpawn}.spawn({ ${name}: ... }) instead.`);
+        }
         if (localPose(name) && (entity.type.k === "entity" || entity.type.k === "defined")) {
             this.requireTransform(entity.type, object);
             this.needs.world = 2;
@@ -1916,6 +1960,7 @@ export class Code {
             return { ...inner, code: `(${inner.code})` };
         }
         if (ts.isAwaitExpression(node)) {
+            this.pendingSpawns.clear();
             if (this.worker)
                 throw this.workerAwait(node);
             if (!this.method.isAsync) {
@@ -1973,7 +2018,7 @@ export class Code {
             const b = this.expression(node.whenFalse, want ?? a.type);
             const type = this.common(a, b, node);
             return { code: `${condition} ? ${this.operand(a, type, node.whenTrue)} : ${this.operand(b, type, node.whenFalse)}`,
-                type };
+                type, rounded: type.k === "float" && isWhole(a) && isWhole(b) };
         }
         if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
             if (want?.k === "bodyType") {
@@ -2154,6 +2199,9 @@ export class Code {
             case "sort":
                 throw this.refuse("PTS0002", node, `Put ${node.getText()}; on its own line because it changes the list` +
                     (name === "pop" || name === "shift" ? `, or store it: const item = items.${name}();` : ""));
+        }
+        if (name === "clear" && ts.isPropertyAccessExpression(node.expression)) {
+            throw this.refuse("PTS0002", node.expression, `To empty a list, use ${node.expression.expression.getText()}.length = 0. Only maps and sets have clear().`);
         }
         throw this.refuse("PTS0002", node.expression, `Simulated lists don't support ${name}(). Use indexing or a for...of loop.`);
     }
@@ -2566,7 +2614,9 @@ export class Code {
                     return { code: `${local.purr}!`, type: local.type };
                 return { code: local.purr, type: local.type, optional: local.optional };
             }
+            const pendingSpawn = local.type.k === "entity" && this.pendingSpawns.get(local);
             return { code: local.purr, type: local.type, ...(local.row ? { row: local.row } : {}),
+                ...(pendingSpawn ? { pendingSpawn } : {}),
                 ...(local.rounded ? { rounded: true } : {}) };
         }
         const symbol = this.checker.getSymbolAtLocation(node);
@@ -2587,13 +2637,14 @@ export class Code {
         }
         const resolved = symbol && (symbol.flags & ts.SymbolFlags.Alias) ? this.checker.getAliasedSymbol(symbol) : symbol;
         const declared = resolved?.declarations?.[0];
-        if (declared
-            && (ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
-            && declared.initializer && this.isConstant(declared.initializer)) {
+        const constant = declared && ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
+            ? declared : undefined;
+        const initializer = constant?.initializer;
+        if (initializer && this.isConstant(initializer)) {
             // A constant literal or compile-time constant expression (const SPEED = 5, const LAYER = 1 << 1): inlined where read
-            const declaredType = !want && declared.type ? this.classes.typeOfNode(declared.type, declared.name) : null;
-            const inlined = this.expression(declared.initializer, want ?? (declaredType?.k === "int" ? INT : undefined));
-            const inner = skipOuter(declared.initializer);
+            const declaredType = !want && constant?.type ? this.classes.typeOfNode(constant.type, constant.name) : null;
+            const inlined = this.expression(initializer, want ?? (declaredType?.k === "int" ? INT : undefined));
+            const inner = skipOuter(initializer);
             return ts.isBinaryExpression(inner) ? { ...inlined, code: `(${inlined.code})` } : inlined;
         }
         if (this.worker) {
@@ -2602,6 +2653,12 @@ export class Code {
                 throw this.workerCant(node, `use \`${node.text}\`, which is ${where}`, "Use it in the @view or the page code that awaits the worker, with what the worker made.", "is written as simulated code");
             }
             throw this.workerCant(node, `use \`${node.text}\`, which is the page's`, "Pass it as a parameter, or make it a const with a literal value.");
+        }
+        if (initializer && (this.checker.getTypeAtLocation(node).flags & ts.TypeFlags.NumberLike) !== 0) {
+            const fix = /\bMath\s*\.\s*PI\b/.test(initializer.getText())
+                ? "You can use Math.PI directly inside a simulated method."
+                : "You can also calculate it inside a simulated method using match values.";
+            throw this.refuse("PTS0003", node, `${node.text} is computed on the page. Use a numeric literal for the shared constant. ${fix}`);
         }
         throw this.refuse("PTS0003", node, `${node.text} belongs to the page. Access it in View(() => ...) or @view. Only literal constants can be shared.`);
     }
@@ -2996,8 +3053,11 @@ export class Code {
                 // ...but the camera and the screen, which the page writes into a local singleton Sample takes
                 const part = ownName(this.checker, type.getSymbol());
                 if (part === "Camera" || part === "Screen") {
-                    this.usesCamera = true;
-                    return { code: "purrCamera", type: part === "Camera" ? { k: "camera" } : { k: "screen" } };
+                    // The page writes PurrPageCamera only for what needs it: the screen, pointerRay and screenToWorld
+                    // (cameraMethod); the camera's own place, turn and lens are the camera every input carries
+                    if (part === "Screen")
+                        this.usesCamera = true;
+                    return { code: "purrPage", type: part === "Camera" ? { k: "camera" } : { k: "screen" } };
                 }
                 const leaf = type.flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral) ? BOOL
                     : type.flags & ts.TypeFlags.Number ? FLOAT
@@ -3008,16 +3068,32 @@ export class Code {
                 if (name === "x" || name === "y" || name === "z")
                     return { code: `${value.code}.${name}`, type: INT };
                 break;
+            case "camera": {
+                const read = Object.hasOwn(DEVICE_CAMERA_READS, name) ? DEVICE_CAMERA_READS[name] : undefined;
+                if (read) {
+                    this.usesCameraNow = true;
+                    return { code: read[0], type: read[1] };
+                }
+                throw this.refuse("PTS0002", node.name, `The camera has ${Object.keys(DEVICE_CAMERA_READS).join(", ")}, getWorldDirection(), ` +
+                    `pointerRay() and screenToWorld(point, depth), not ${name}`);
+            }
             case "screen":
                 if (name === "width")
-                    return { code: "purrCamera.screen.x", type: FLOAT };
+                    return { code: "purrPage.screen.x", type: FLOAT };
                 if (name === "height")
-                    return { code: "purrCamera.screen.y", type: FLOAT };
+                    return { code: "purrPage.screen.y", type: FLOAT };
                 break;
             case "ray":
                 if (name === "origin" || name === "direction")
                     return { code: `${value.code}.${name}`, type: VEC3 };
                 break;
+            case "playerCamera": {
+                const field = Object.hasOwn(PLAYER_CAMERA_FIELDS, name) ? PLAYER_CAMERA_FIELDS[name] : undefined;
+                // Sent by Unity's convention (looking along its +z); a Three.js camera looks down its -z
+                if (field)
+                    return { code: name === "quaternion" ? `PurrCameraLookingBack(${value.code}.${field[0]})` : `${value.code}.${field[0]}`, type: field[1] };
+                throw this.refuse("PTS0002", node.name, `A PlayerCamera has ${Object.keys(PLAYER_CAMERA_FIELDS).join(", ")}, not ${name}`);
+            }
             case "shared": {
                 const field = this.classes.shared.fields.get(value.type.name + "." + name);
                 if (field)
@@ -3246,6 +3322,8 @@ export class Code {
                 throw this.workersCall(node);
             if (own === "Quat")
                 return this.quatStatic(name, node);
+            if (own === "PlayerCamera")
+                return this.playerCameraOf(callee, node);
             if (own === "Match") {
                 if (name === "send")
                     return this.sendEvent(node, null);
@@ -3299,6 +3377,12 @@ export class Code {
                 const bt = btCls?.behaviorTrees.find(b => b.name === object.name.text);
                 if (bt)
                     return this.behaviorTreeCall(bt, name, node);
+            }
+            if (ts.isPropertyAccessExpression(object) && (name === "run" || name === "restart" || name === "ticksIn")) {
+                const smCls = this.staticsAt(object.expression);
+                const sm = smCls?.stateMachines.find(s => s.name === object.name.text);
+                if (sm)
+                    return this.stateMachineCall(sm, name, node);
             }
             const event = this.eventAt(object);
             if (event) {
@@ -3522,6 +3606,14 @@ export class Code {
      * the camera the page wrote this frame (PurrPageCamera) and the player's pointer.
      */
     cameraMethod(value, name, node) {
+        if (name === "getWorldDirection" && value.type.k === "camera") {
+            // Three.js's camera looks down its -z: the sent turn's +z, by the convention every engine sends
+            this.args(node, 0);
+            this.usesCameraNow = true;
+            return { code: "(PurrCameraTurn(purrCameraNow.camera) * float3(0.0, 0.0, 1.0))", type: VEC3 };
+        }
+        if (value.type.k === "camera")
+            this.usesCamera = true;
         this.support.add("purrRay");
         if (value.type.k === "ray") {
             if (name === "pointAtHeight") {
@@ -3534,13 +3626,30 @@ export class Code {
         if (name === "pointerRay") {
             this.args(node, 0);
             const devices = this.method.params.find(p => p.type.k === "devices");
-            return { code: `purrPointerRay(purrCamera, ${this.purrName(devices.name)}.pointer.position)`, type: { k: "ray" } };
+            return { code: `purrPointerRay(purrPage, ${this.purrName(devices.name)}.pointer.position)`, type: { k: "ray" } };
         }
         if (name === "screenToWorld") {
             const [point, depth] = this.args(node, 2);
-            return { code: `purrScreenToWorld(purrCamera, ${this.typed(point, VEC2)}, ${this.typed(depth, FLOAT)})`, type: VEC3 };
+            return { code: `purrScreenToWorld(purrPage, ${this.typed(point, VEC2)}, ${this.typed(depth, FLOAT)})`, type: VEC3 };
         }
-        throw this.refuse("PTS0002", node.expression, `The camera has pointerRay() and screenToWorld(point, depth), not ${name}`);
+        throw this.refuse("PTS0002", node.expression, `The camera has getWorldDirection(), pointerRay() and screenToWorld(point, depth), not ${name}`);
+    }
+    /**
+     * `PlayerCamera.of(player)`: the camera every input carries (notes/player-camera.md), read from the player's input in
+     * the world, so only where the match has it: a system's or a handler's own body, as purrc asks.
+     */
+    playerCameraOf(callee, node) {
+        if (callee.name.text !== "of")
+            throw this.refuse("PTS0002", callee.name, `PlayerCamera has one method, of: PlayerCamera.of(player)`);
+        if (this.isInput) {
+            throw this.refuse("PTS0002", node, "An input's sample can only read devices. Its player's camera is devices.camera, which every input carries already.");
+        }
+        if (this.inHelper || this.method.isAsync || !["simulate", "on", "command"].includes(this.method.kind)) {
+            throw this.refuse("PTS0002", node, "PlayerCamera.of reads the players' inputs in the match: call it in a @simulate, @on or @command " +
+                `method's own body (not a method it calls${this.method.isAsync ? ", nor an async one" : ""}), and pass the camera on.`);
+        }
+        const [player] = this.args(node, 1);
+        return { code: `PurrPlayerCamera.Of(${this.typed(player, PLAYER)})`, type: PLAYER_CAMERA };
     }
     /** Whose a name that simulated code can't use is, as a refusal says it. */
     declaredWhere(symbol) {
@@ -3633,7 +3742,7 @@ export class Code {
         const type = allInt && intable ? INT : FLOAT;
         const code = `${fn.purr}(${args.map((a, i) => this.operand(a, type, node.arguments[i])).join(", ")})`;
         // Of whole numbers, min, max, abs and sign are whole: an i32 takes them as int(...)
-        const whole = intable && args.every(a => a.rounded || a.whole !== undefined || a.type.k === "int");
+        const whole = intable && args.every(isWhole);
         if (fn.whole || whole)
             return { code, type, rounded: type.k === "float" };
         return { code, type };
@@ -3959,7 +4068,8 @@ export class Code {
             parts.push("BehaviorTrees.Agent");
         if (inChunk)
             parts.push(`Visibility { group = ${inChunk}.group }`);
-        return this.parentSpawn({ code: `Spawn(${parts.join(", ")})`, type: { k: "entity", of: cls } }, parent, world);
+        const spawned = this.parentSpawn({ code: `Spawn(${parts.join(", ")})`, type: { k: "entity", of: cls } }, parent, world);
+        return { ...spawned, pendingSpawn: cls.name };
     }
     // ----------------------------------------------------------------------------------------- defineEntity & physics
     /** `Crate.spawn({ position: ..., crate: { hp: 50 } })` -> `Spawn(...)` (wrapped in `purrAttachParts_Crate` if compound). */
@@ -4904,7 +5014,7 @@ export class Code {
                     "    {",
                     "        mut Visibility v = default;",
                     `        v.Set<${cls.name}>(val);`,
-                    "        e.Add(v);",
+                    `        e.PatchVisibility<${cls.name}>(v);`,
                     "    }",
                     "}",
                 ]);
@@ -4926,6 +5036,10 @@ export class Code {
                     "    if (world.Has<Visibility>(e))",
                     "    {",
                     `        world.Edit<Visibility>(e, v) { v.Reset<${cls.name}>(); }`,
+                    "    }",
+                    "    else",
+                    "    {",
+                    `        e.PatchVisibility<${cls.name}>(Visibility);`,
                     "    }",
                     "}",
                 ]);
@@ -5252,6 +5366,54 @@ export class Code {
         u.time = false;
         const passed = ["purrAgent", bt.param, "purrTime", ...this.handed(u, bt.owner)];
         return { code: `${bt.run}(${passed.join(", ")})`, type: BEHAVIOR_STATUS };
+    }
+    /**
+     * A state machine's run, restart or ticksIn on this entity (notes/state-machines.md): its state is in the entity's
+     * own component, so it takes `this`; another entity's state changes by setting its field.
+     */
+    stateMachineCall(sm, name, node) {
+        if (this.isInput)
+            throw this.refuse("PTS0002", node, "An input's sample can only read devices");
+        const [arg] = this.args(node, 1);
+        if (arg.kind !== ts.SyntaxKind.ThisKeyword || this.method.isStatic) {
+            throw this.refuse("PTS0002", arg, `Call ${sm.name}.${name}(this) from a method of ${sm.owner.name}, with \`this\`. ` +
+                `To change another entity's state, set its ${sm.field} field.`);
+        }
+        // A method of a class under the machine's: its own code isn't the machine's class's (as C#'s refuses)
+        if (this.method.owner !== sm.owner) {
+            throw this.refuse("PTS0002", node, `${sm.name} is ${sm.owner.name}'s: call ${sm.owner.name}.${sm.name}.${name}(this) in ` +
+                `${sm.owner.name}'s own methods, which run for ${this.method.owner.name} too.`);
+        }
+        this.classes.usesStateMachines = true;
+        // Where the tick runs apart for a class under it, the machine is still in the machine's class's component
+        const self = this.componentName(sm.owner);
+        if (name === "restart") {
+            sm.touched = true;
+            this.need(sm.owner, 2);
+            return { code: `${self}.${sm.machine}.Restart()`, type: VOID };
+        }
+        if (name === "ticksIn") {
+            sm.touched = true;
+            this.need(sm.owner, 1);
+            this.needs.time = true;
+            return { code: `${self}.${sm.machine}.TicksIn(purrTime.tick)`, type: INT };
+        }
+        sm.used = true;
+        const u = new Needs();
+        for (const s of sm.states) {
+            for (const m of [s.enter, s.simulate, s.exit]) {
+                if (!m)
+                    continue;
+                const v = this.tree.variant(m, sm.owner, "function");
+                this.ctx.use(v);
+                const ln = this.helperNeeds.get(v.key);
+                if (ln)
+                    mergeNeeds(u, ln);
+            }
+        }
+        u.self = 2;
+        u.time = true;
+        return { code: `${sm.run}(${this.handed(u, sm.owner).join(", ")})`, type: VOID };
     }
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
@@ -5582,15 +5744,16 @@ export class Code {
             return { code: `float(${leftValue.code}) / ${rightValue.code}`, type: FLOAT };
         }
         if (op === ts.SyntaxKind.PercentToken && type.k !== "int") {
-            throw this.refuse("PTS0002", node, "% needs two i32 values. For other numbers, use a - Math.trunc(a / b) * b.");
+            const hint = isWhole(leftValue) && isWhole(rightValue)
+                ? "Declare whole-number locals as i32, for example const index: i32 = Math.floor(x)."
+                : "For fractional values, use a - Math.trunc(a / b) * b.";
+            throw this.refuse("PTS0002", node, `% needs two i32 values. ${hint}`);
         }
         if (![ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken,
             ts.SyntaxKind.PercentToken].includes(op)) {
             throw this.refuse("PTS0002", node.operatorToken, `${text} isn't supported in simulated code`);
         }
-        const wholeResult = op !== ts.SyntaxKind.SlashToken
-            && (leftValue.type.k === "int" || leftValue.whole !== undefined || leftValue.rounded)
-            && (rightValue.type.k === "int" || rightValue.whole !== undefined || rightValue.rounded);
+        const wholeResult = op !== ts.SyntaxKind.SlashToken && isWhole(leftValue) && isWhole(rightValue);
         return {
             code: `${this.operand(leftValue, type, node.left)} ${text} ${this.operand(rightValue, type, node.right)}`,
             type,
@@ -5948,7 +6111,7 @@ export const SUPPORT = {
         "    }",
         "    else",
         "    {",
-        "        e.Add(Visibility { group = g });",
+        "        e.PatchVisibility(Visibility { group = g });",
         "    }",
         "}",
     ],

@@ -29,8 +29,18 @@ A page joins by room code. For a manual join, call `await Simulation.load(game)`
 A page playing solo goes from `"connecting"` to `"connected"` with `sim.status.server === true`. A guest is
 `"connected"` with `server === false`. During host migration the new host can briefly be `"connecting"` again.
 
-After `Session.leave()` or a refused join, `sim.status.state` is `"offline"` and there are no match entities.
-Use `Session.onDisconnected` to show the reason. Call `Session.start()` to play solo again.
+Use `sim.status.state` to decide whether the page is connected. `sim.status.reason` defaults to `"left"`
+even while connected. Read it when the page goes offline.
+
+After `Session.leave()` or a refused join, the page goes offline and both `sim.status.room` and
+`Session.room` clear. Stop drawing the match when the page goes offline. The last displayed entities
+can still be present until a later frame. Keep calling `sim.frame()` and use `Session.onDisconnected`
+to show the reason. To test cleanup, wait with a deadline for the callback and for the old player
+to disappear from `sim.entities(...)`. Call `Session.start()` to play solo again.
+
+To check that the match processed the departure, watch for the player's removal on another
+connected page before closing the first browser. A dedicated server can keep the same room open
+after the last player leaves. Clear private grants and baggage on departure before reusing a seat.
 
 The host also decides who stays:
 
@@ -65,7 +75,10 @@ Give the project's key as the page loads the game: `Simulation.load(game, { proj
 
 ## Your own network, no relay
 
-A page can't listen on a port: browsers meet through a relay.
+Browsers meet through a relay. For a local two-browser test, set `PURR_HIDDEN=1` and run `npx purr-relay`.
+Give both pages the loopback address it prints. [Two machines](testing.md#two-machines) shows how to
+open the room, join it and check both players. For a [local dedicated server](testing.md#join-a-local-dedicated-server),
+request one match with `CODE/0` and share the resulting `sim.status.room` with the other players.
 
 On the internet, a host behind a router forwards the port (UDP) and gives its public address out by hand: a machine
 doesn't know its own.
@@ -84,16 +97,25 @@ on their machine, so draw what lasts (an open door) from a field, not from an ev
 
 Keep inventory and the current level in simulated state. A local scene change affects only that machine.
 
-A player who comes back is a new claim on what they had. Have the host check who they are before it gives it back: a
-name or a seat number the client sends could be anyone's. An authenticator does that, and makes one account one player
-of the match ([Who may join a match](who-joins.md)).
+A new account can receive a departed player's number. Clear personal state on leave and verify the
+account before restoring saved progress. See [when a player number is reused](who-joins.md#when-a-player-number-is-reused).
 
 ## When the host leaves
 
 The match ends for everyone, and each player hears `ServerLeft`, unless host migration is on. Then another player's
-machine becomes the host and the match goes on, with everyone's state and player number kept.
+machine becomes the host and continues from its last verified world. Players who stay keep their player numbers.
+The match receives `PlayerLeft` for the departed host. See [recovering a player](who-joins.md) for what happens
+when a guest or the original host comes back.
+
+A clean departure or a disconnect reported by the transport can start the handover immediately.
+If the host simply goes silent, connected guests wait five seconds after the last message before
+starting the handover. Reconnecting to the new host takes additional time.
 
 `purr({ hostMigration: true })` in `vite.config.ts`. It works in relay rooms.
+Watch `sim.status.server` to see when this page takes over. It can become true while the state is still
+`"connecting"`. A successful handover does not call `Session.onDisconnected`. The new host starts a fresh
+time travel history at tick zero. `sim.travel.first` and `sim.travel.last` refer to that history, while a
+season clock stored in the simulated world continues from its previous value.
 
 No player holds the whole world in a game that hides state from players, so host migration doesn't go with
 [Visibility](visibility.md) or [chunks](chunks.md).
@@ -109,13 +131,35 @@ npx purr-server build                 # dist/server/<name>-server
 npx purr-server run --port 7777       # builds and starts it, and prints its room
 ```
 
-`--release` builds the server that `vite build`'s pages join. Without it, `vite dev`'s pages join it. `--linux` builds a
-Linux server on any system. The server prints its room, which pages join.
+By default, Vite clears `dist` on each page build, including `dist/server`. Keep server files out of the
+published site. To rebuild either side independently, use `npx purr-server build --release --out server-build`
+and publish only the page's `dist` folder. Rebuild both sides after changing simulation code or settings.
+
+If you have several Cheetah installations, set `PURR_COMMAND` to the absolute path of the same
+executable in every shell that builds the page or server. To pin it explicitly on Windows, use
+`purr({ purr: "D:/tools/purr/bin/purr.exe" })` in the Vite plugins list and run
+`npx purr-server build --purr "D:/tools/purr/bin/purr.exe" --release --out server-build`.
+If either build fails, stop before launching the server. An executable left by an earlier build
+can still start and reject the new page as a different simulation.
+
+For `vite build` pages, use `--release` to keep server symbols or `--distribution` to strip them.
+For `vite dev`, omit both flags. `--linux` builds a Linux server on any system. Read the room from stderr.
+
+The server build reads the production Vite configuration, including `tickRate`, `maxPlayers`, `title`
+and the authenticator. Explicit command-line options override those values. Keep simulation settings
+the same as the page's. For a local relay, pass `--relay <url>` to `npx purr-server run`. When starting
+the built executable directly, set its `PURR_RELAY` environment variable to that URL instead.
 
 A Linux server can be built on any system. It runs on Ubuntu 20.04, Debian 11 and newer with nothing to install.
 After copying it there from Windows, run `chmod +x` on it once.
 
-Start it with `--port <n>`, `--anonymous` (anyone may make and join matches; a game with an
+**When using the launcher**, `npx purr-server run` uses the project's authenticator if configured.
+Otherwise it passes `--anonymous` to the executable for you. Use `--no-anonymous` only if your
+own C code handles admission. With `PURR_HIDDEN=1`, pass `--frames <n>` to the launcher or
+the executable. This counts server loop updates, including idle ones. To stop after a specific
+match tick, check the tick in the test and keep a separate timeout.
+
+Start the built executable with `--port <n>`, `--anonymous` (anyone may make and join matches; a game with an
 [authenticator](who-joins.md) asks that instead, and needs no `--anonymous`) and `--udp-only` (direct UDP, without a
 room on the relay). `--help` lists the rest.
 

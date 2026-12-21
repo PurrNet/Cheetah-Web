@@ -35,7 +35,7 @@ export declare class BuildCache {
 }
 /** purr web's output as it was left: each file `game.js` and the build wrote, still in `out`. */
 export declare function outputFiles(out: string): string[];
-/** What purr web is run with: a new purr, or another mode, builds again. */
+/** A local installation can replace the web library and page scripts without relinking the CLI. */
 export declare function toolKey(command: string, args: readonly string[]): string;
 export {};
 //# sourceMappingURL=cache.d.ts.map

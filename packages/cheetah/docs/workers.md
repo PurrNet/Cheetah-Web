@@ -3,8 +3,15 @@
 # Long work on another thread
 
 Building a chunk's mesh or a large level can take longer than a frame. Put that work in a `@worker` method and it runs on
-another thread, so the game doesn't stutter. Calling it starts it, and `await` gives you what it made. It's for what
-this machine shows, not for the match itself.
+another thread. Calling it starts it, and `await` gives you what it made. You can use it in a menu, an editor tool,
+or a view. You don’t need a running match.
+
+**Build the game first.** A worker needs its compiled code, even in the editor. If the code is missing or the
+arguments have changed, rebuild the Cheetah game. The call won’t run the original method on the caller’s thread.
+
+The worker gets a copy of the inputs when you call it. You can immediately reuse your array. To keep the worker’s
+changes, return the array and use the result of `await`. A call started before a match can finish after the match
+starts. On the web, enable cross-origin isolation so the browser can start WebAssembly threads.
 
 ```ts
 import { local, Simulated, Vec3, view, worker, type i32 } from "@purrnet/cheetah";
@@ -58,7 +65,7 @@ export class Chunk extends Simulated {
   `PlayerID`, structs, and arrays, `Map`s and `Set`s of them. A struct is a type of fields:
   `type ChunkInput = { seed: i32; size: i32 }`, and a plain object on the page.
 - **A worker is `static async` and says what it returns**: `Promise<ChunkMesh>`.
-- **A worker runs in the running game.** Before `Simulation.load(game)` its call is rejected (`PWB0018`).
+- **Before `Simulation.load(game)`** the first call loads the compiled program. A missing worker rejects the Promise (`PWB0018`).
 - **A view goes on after its `await` even if its object is gone by then.** Check `this.alive` before showing.
 
 ## Where you can await one

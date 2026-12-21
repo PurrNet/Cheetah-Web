@@ -17,7 +17,7 @@ export class AuthenticationResult {
     }
     /**
      * Lets the player in. `account` must be unique to the player and never change, like a login ID. A player who joins
-     * again with the same account gets their place back.
+     * again with the same account gets their place back while the slot is still theirs.
      */
     static accept(account) {
         if (typeof account !== "string" || !account) {

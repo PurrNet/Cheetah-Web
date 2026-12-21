@@ -48,6 +48,8 @@ export declare class Classes {
     /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
     readonly behaviorAgentClasses: Set<SimClass>;
     private readonly pendingBehaviorTrees;
+    usesStateMachines: boolean;
+    private readonly pendingStateMachines;
     /** The methods marked @after or @before, said once every class is read. */
     private readonly orders;
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
@@ -118,6 +120,7 @@ export declare class Classes {
     private orderTarget;
     /** The simulated class of a class symbol's declaration. */
     classOf(symbol: ts.Symbol | undefined): SimClass | undefined;
+    private compiled;
     private find;
     /** The class each class under another extends, once every class is found. */
     private link;
@@ -151,5 +154,20 @@ export declare class Classes {
     private isBehaviorTreeField;
     private parseBehaviorTrees;
     private parseBtNode;
+    /** A field of @purrnet/cheetah's `own` type, by its type or its value's. */
+    private isOwnTyped;
+    /**
+     * `StateMachine.of<T, S>(g => g.mode).state(Mode.Patrol, { simulate: g => g.patrol() })...`: the enum field that holds
+     * the state, and each state's methods (notes/state-machines.md)
+     */
+    private parseStateMachines;
+    /** `g => g.mode` where mode is a class above `cls`'s: that class and the field's name. */
+    private stateFieldAbove;
+    /** `g => g.mode`, a field of `cls` whose type is an enum: that field. */
+    private stateField;
+    /** `Mode.Chase`, a member of `decl`: its name in Purr. */
+    private stateMember;
+    /** `g => g.chase()`, a method of `cls` with no parameters: that method, or null after saying what's wrong. */
+    private stateMethod;
 }
 //# sourceMappingURL=classes.d.ts.map

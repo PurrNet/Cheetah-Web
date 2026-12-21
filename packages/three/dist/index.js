@@ -157,7 +157,7 @@ export class Simulation extends Core {
         this.toWorld.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
         camera.getWorldPosition(this.eye);
         camera.getWorldDirection(this.look);
-        this.pageCamera(this.toWorld.elements, this.eye, this.look);
+        this.pageCamera(this.toWorld.elements, this.eye, this.look, camera);
     }
     close() {
         this.stopFollowing();

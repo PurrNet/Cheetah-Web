@@ -1,4 +1,4 @@
-export type PurrErrorCode = "PWB0001" | "PWB0002" | "PWB0003" | "PWB0004" | "PWB0005" | "PWB0006" | "PWB0007" | "PWB0008" | "PWB0009" | "PWB0010" | "PWB0011" | "PWB0012" | "PWB0013" | "PWB0014" | "PWB0015" | "PWB0016" | "PWB0017" | "PWB0018" | "PWB0019";
+export type PurrErrorCode = "PWB0001" | "PWB0002" | "PWB0003" | "PWB0004" | "PWB0005" | "PWB0006" | "PWB0007" | "PWB0008" | "PWB0009" | "PWB0010" | "PWB0011" | "PWB0012" | "PWB0013" | "PWB0014" | "PWB0015" | "PWB0016" | "PWB0017" | "PWB0018" | "PWB0020" | "PWB0019";
 /** A line in the game's source. */
 export interface SourceAt {
     readonly file: string;

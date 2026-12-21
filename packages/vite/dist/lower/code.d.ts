@@ -92,9 +92,12 @@ export declare class Code {
     readonly needs: Needs;
     /** Whether an input's sample reads `devices.camera` or `devices.screen`: it takes PurrPageCamera. */
     usesCamera: boolean;
+    /** Whether it reads the camera every input carries by Three.js's names (`devices.camera.fov`): it takes PurrCameraNow. */
+    usesCameraNow: boolean;
     /** Its `View(() => ...)`s, as lowered. */
     readonly shown: Shown[];
     private readonly scopes;
+    private readonly pendingSpawns;
     private temps;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     private statementCall;
@@ -274,6 +277,11 @@ export declare class Code {
      * the camera the page wrote this frame (PurrPageCamera) and the player's pointer.
      */
     private cameraMethod;
+    /**
+     * `PlayerCamera.of(player)`: the camera every input carries (notes/player-camera.md), read from the player's input in
+     * the world, so only where the match has it: a system's or a handler's own body, as purrc asks.
+     */
+    private playerCameraOf;
     /** Whose a name that simulated code can't use is, as a refusal says it. */
     private declaredWhere;
     /** `target.giveOwnership(player)` -> `target.Add(Owner { player = p })`; `target.removeOwnership()` -> `target.Remove(Owner)`. */
@@ -344,6 +352,11 @@ export declare class Code {
     private geoMeshMethod;
     private geoBoundsMethod;
     private behaviorTreeCall;
+    /**
+     * A state machine's run, restart or ticksIn on this entity (notes/state-machines.md): its state is in the entity's
+     * own component, so it takes `this`; another entity's state changes by setting its field.
+     */
+    private stateMachineCall;
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
      * default where the call leaves one out) to the page's method, on `self`'s object (notes/three/view-calls.md).

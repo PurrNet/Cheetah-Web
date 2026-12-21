@@ -51,6 +51,18 @@ Keep the generated file out of source control. The shared code runs in the simul
   If you see `unknown command 'web'`, check the executable named in the error. Set `PURR_COMMAND` to the absolute path of the matching Cheetah installation's `bin/purr` (`bin/purr.exe` on Windows). Update the config path if present, then restart Vite.
 - **Dedicated servers**: the `purr-server` command, and `buildDedicatedServer` / `spawnDedicatedServer` from this package, build and run the game as a headless native server.
 
+## Matching the browser build
+
+`npx purr-server build` and `npx purr-server run` read `title`, `tickRate`, `maxPlayers`, `maxRewind`,
+`hostMigration` and `authenticator` from the production build's `purr(...)` in Vite config.
+Explicit command-line or `buildDedicatedServer` options take precedence. Keep the simulation settings
+identical on both sides so the server accepts the browser's build.
+
+The server defaults to debug for `vite dev`. For the default `vite build`, use `--distribution`
+to strip symbols or `--release` to keep them. Both use the same simulation identity.
+To use a local relay, pass `--relay ws://127.0.0.1:5280` to `npx purr-server run`. When starting
+the compiled executable directly, set the `PURR_RELAY` environment variable to that URL.
+
 ## A relay on this machine: `npx purr-relay`
 
 Players find each other's matches through a relay. By default that's PurrLay, over the internet. To play on a LAN, or

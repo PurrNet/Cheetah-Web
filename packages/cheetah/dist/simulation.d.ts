@@ -1,8 +1,9 @@
-import { type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type PlayerID, type Simulated, type SimulatedHost } from "./authoring.js";
+import { Input, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type PlayerID, type Simulated, type SimulatedHost, type WorkerHost } from "./authoring.js";
 import { PurrError } from "./errors.js";
 import { type RunningProgram } from "./failure.js";
 import { Quat, Vec3 } from "./math.js";
 import { FramePacket, PacketEntity } from "./packet.js";
+import { ComponentRows } from "./rows.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
 import { type SchemaEnum, type SchemaType } from "./values.js";
 /** Time travel options for `Simulation.load`. */
@@ -99,9 +100,9 @@ export interface Status {
     readonly server: boolean;
     /** Round trip to the server in milliseconds. */
     readonly ping: number;
-    /** Why the last match ended, like a kick's message, or "". */
+    /** Why the match ended or opening the room was refused, or "". */
     readonly message: string;
-    /** Why the last match ended, or "left" if this machine left or never joined one. */
+    /** Why the match ended or opening the room was refused. Defaults to "left". */
     readonly reason: DisconnectReason;
 }
 declare const REASONS: readonly ["left", "timed-out", "wrong-build", "server-left", "failed", "ended", "kicked", "banned", "full", "closed", "denied"];
@@ -209,6 +210,8 @@ export interface Schema {
         readonly inputs: number;
         readonly result: number;
     }[];
+    /** The type of a player's input, -1 for a game with none. */
+    readonly input?: number;
 }
 /** The arguments `send` takes after the command: its values, which may be left out when all have defaults, then the
  * entity it's for, when its code takes an entity's components. */
@@ -265,8 +268,16 @@ export declare class Simulation implements SimulatedHost {
             readonly elements: ArrayLike<number>;
         };
     } | null;
+    /** The last input the page set, a copy: given again to a build that replaces the running one. */
+    private givenInput;
     /** Where PurrPageCamera's fields are: toWorld0..3, position, forward, screen (-1 for one it hasn't). */
     private cameraOffsets;
+    /** The game's PurrCameraNow, the camera every input carries (notes/player-camera.md); -1 for a build without it. */
+    private cameraNowNumber;
+    /** Where PurrCameraNow's numbers are, in PLAYER_CAMERA_PARTS' order (-1 for one it hasn't). */
+    private cameraNowOffsets;
+    /** The player's camera as the input sends it, in PLAYER_CAMERA_PARTS' order: kept while no camera is known. */
+    private readonly sentCamera;
     private page;
     private readonly options;
     private readonly previousHashes;
@@ -288,12 +299,7 @@ export declare class Simulation implements SimulatedHost {
     private readonly staticViews;
     /** Each static `@view async` method's waits, by `Class.method`: kept when the hearers are bound again. */
     private readonly viewWaits;
-    /** The game's workers by name, each one's place in the schema's list, which is its number. */
-    private readonly workerOf;
-    /** The work the page started and still awaits, by its number. Empty, a frame asks the game nothing of work. */
-    private readonly works;
-    /** Where a result's packet is read: its own, apart from the frame's. */
-    private workPacket;
+    private readonly workQueue;
     /** The bound classes of this game, with their component's type. */
     private classes;
     private values;
@@ -337,7 +343,8 @@ export declare class Simulation implements SimulatedHost {
     resume(): boolean;
     /** While paused, runs one tick. */
     step(): boolean;
-    /** While paused or replaying, shows the world after `tick` ticks. */
+    /** While paused or replaying, selects the world after `tick` ticks. On success, `travel.shown` and
+     * `travel.hash` update immediately. The next `frame()` refreshes the fields read through `entities()`. */
     showTick(tick: number): boolean;
     /** While paused on an earlier tick, continues the match from there. */
     continueFromHere(): boolean;
@@ -396,7 +403,8 @@ export declare class Simulation implements SimulatedHost {
      * @internal The camera the page draws with, which `devices.camera` asks in an input's sample: `toWorld` (16
      * numbers, by columns, as Three.js's Matrix4.elements) takes clip space to the world (the camera's world matrix
      * times its projection's inverse), `position` where it is and `forward` the way it looks. `@purrnet/three` gives
-     * the camera each frame was drawn with.
+     * the camera each frame was drawn with, and that camera itself (`camera`), whose place, turn and lens every input
+     * carries.
      */
     pageCamera(toWorld: ArrayLike<number>, position: {
         x: number;
@@ -406,7 +414,7 @@ export declare class Simulation implements SimulatedHost {
         x: number;
         y: number;
         z: number;
-    }): void;
+    }, camera?: NamedCamera): void;
     /**
      * Names the camera the page draws the game with, like the `THREE.PerspectiveCamera` it gives `renderer.render(scene,
      * camera)`: what `devices.camera` asks in an input's `sample` from the next frame on. Call it again to switch
@@ -421,8 +429,31 @@ export declare class Simulation implements SimulatedHost {
             readonly elements: ArrayLike<number>;
         };
     }): void;
+    /**
+     * Sets this player's input: `input` is an object of the game's `Input` class, which simulated code reads as
+     * `controls: Controls`. Each call copies the fields. The next local sample takes the latest values and keeps
+     * any boolean set true since the previous sample. For a tap that may end before the next frame, call setInput
+     * on press and release. Changing the object alone sends nothing. Throws if `input` isn't this game's input.
+     */
+    setInput(input: Input): void;
+    private giveInput;
+    /** Another build of the game runs: the last input the page set is set in it too, as a page may set one only once. */
+    private giveInputAgain;
     /** The named camera, as its world matrix was last worked out (as Three.js does to draw it). */
     private askNamedCamera;
+    /**
+     * The camera every input carries, from the camera the page draws with, quantized as the input sends it (compile.c,
+     * add_player_camera): its place in tenths of a millimetre; its turn by the convention every engine sends, Unity's
+     * (looking along its +z, up its +y: a Three.js camera's world quaternion times half a turn about its own y), as
+     * Three.js's Euler in the order 'YXZ' (pitch, yaw, roll: Y times X times Z, as purr_euler_q puts them together,
+     * read back for Three.js by PurrCameraLookingBack) in 1/16777216 of a turn, each kept unwrapped
+     * (the one nearest the last), so passing a whole turn is a small change; its lens in hundredths of a degree, 1/10000
+     * and millimetres. A Three.js camera's lens is its own numbers (`fov`, `aspect`, `near`, `far`, and for an
+     * orthographic one `(top - bottom) / 2 / zoom`); a camera of matrices alone has its lens read from its projection.
+     */
+    private takeCamera;
+    /** PurrCameraNow, this frame's: the camera last drawn with (or named), or the last one known. */
+    private writeCameraNow;
     /** PurrPageCamera, this frame's: the camera the page last drew with and the screen's size. */
     private writeCamera;
     /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
@@ -459,6 +490,9 @@ export declare class Simulation implements SimulatedHost {
     entities<D extends EntityDefinition>(def: DefinedEntity<D>): EntityInstance<D>[];
     entities<T extends Simulated>(type: abstract new () => T): T[];
     entities<V>(component: Component<V>): Entity[];
+    /** This frame's component rows, including entities without a model. */
+    findAll<V>(component: ComponentOf<V>): ComponentRows<V>;
+    private readonly refreshRows;
     /** @internal A binding's: the live object for a `defineEntity` bundle, the same one while the entity lives. */
     definedObjectOf<D extends EntityDefinition>(info: DefinedEntityInfo, entity: PacketEntity): EntityInstance<D>;
     /**
@@ -537,30 +571,9 @@ export declare class Simulation implements SimulatedHost {
     private reread;
     /** Records what bitset the packet currently in hand was written with. */
     private takeSent;
-    /**
-     * @internal SimulatedHost's: starts the game's worker `worker` with `values` (a class's `@worker`; notes/three/workers.md).
-     * Its inputs are written as the schema lays that worker's inputs out, as a command's values are.
-     */
-    startWork(worker: string, asking: string, values: Record<string, unknown>, written: Readonly<Record<string, string>>, priority: number, resolve: (value: unknown) => void, reject: (error: unknown) => void): object;
-    /**
-     * @internal SimulatedHost's: a task was cancelled. Its work is ended in the game (one that waits never starts, one
-     * that runs stops soon) and forgotten here, so nothing is settled. Work that is done, or went with its program
-     * (whose next one counts its work from the same number), isn't among `works` any more, and nothing happens.
-     */
-    endWork(started: object): void;
-    /** @internal SimulatedHost's: the priority of work that still waits for a thread. The game leaves one that runs as it is. */
-    workPriority(started: object, priority: number): void;
-    /** `started` if it is work this simulation still awaits. */
-    private awaitedWork;
-    /**
-     * Each work that stopped being pending since this was last asked: its Promise settled with what the worker
-     * returned, read where the game has it, and the game told the page is done with it.
-     */
-    private takeWork;
-    /** What a finished work returned: its result's packet has one section, of the worker's result type, whose `value` it is. */
-    private workValue;
-    /** Every work still awaited ends with no result: the program that ran it is going. */
-    private dropWork;
+    startWork(...args: Parameters<WorkerHost["startWork"]>): object;
+    endWork(work: object): void;
+    workPriority(work: object, priority: number): void;
     /** @internal SimulatedHost's: whether `game` is this simulation's current or pre-HMR game. */
     matchesGame(game: Game): boolean;
     /** @internal SimulatedHost's: singleton values looked up by Purr type name (used across HMR). */
@@ -579,6 +592,15 @@ export declare class Simulation implements SimulatedHost {
     /** @internal The program stopped: every later call says so. */
     fail(error: PurrError): PurrError;
 }
+/** A camera the page draws with: Three.js's, or anything with its two matrices of 16 numbers. */
+type NamedCamera = {
+    readonly matrixWorld: {
+        readonly elements: ArrayLike<number>;
+    };
+    readonly projectionMatrixInverse: {
+        readonly elements: ArrayLike<number>;
+    };
+};
 /** Opens, joins, leaves and manages the page's match. Call `await Simulation.load(game)` first. */
 export declare const Session: {
     /** Lets others join this machine's match. The code appears in `Session.room`. */
@@ -615,5 +637,8 @@ declare global {
     var Purr: Record<string, unknown> | undefined;
     var PURR_FILES: unknown;
 }
+export declare function workerHost(game: Game): WorkerHost;
+/** Use the same loader and thread/memory negotiation as a match, without running main. */
+export declare function nativeProgram(game: Game): Promise<WebAssembly.Exports>;
 export {};
 //# sourceMappingURL=simulation.d.ts.map

@@ -135,7 +135,9 @@ const code = document.createElement("input");
 code.placeholder = "Room code";
 menu.append(line, code, button("Host", () => Session.open()), button("Join", () => Session.join(code.value.trim())));
 document.body.append(menu);
-Session.onDisconnected(({ message }) => { line.textContent = message; });
+Session.onDisconnected(({ reason, message }) => {
+    line.textContent = message || (reason === "server-left" ? "The host left." : "Disconnected: " + reason);
+});
 setInterval(() => { if (Session.room !== "") line.textContent = "Room: " + Session.room; }, 250);
 
 function button(text: string, pressed: () => void): HTMLButtonElement {

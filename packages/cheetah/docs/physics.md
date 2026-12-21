@@ -12,8 +12,8 @@ and spawn it from simulated code. `@purrnet/three` moves the entity's model from
 
 ## Bodies and colliders
 
-A body is **dynamic** (gravity and pushes move it), **kinematic** (only your code moves it, and it pushes what is in
-its way) or **static** (scenery: never moves). Its colliders (boxes, spheres, capsules, convex hulls, and for scenery
+A body is **dynamic** (gravity and pushes move it), **kinematic** (only your code moves it, and it can push
+dynamic bodies) or **static** (scenery: never moves). Its colliders (boxes, spheres, capsules, convex hulls, and for scenery
 triangle meshes and height maps) give it its shape and, from their volume, how it turns. A collider can be a
 **trigger**: bodies pass through it and it hears what comes in and goes out. Simulated code pushes a body by an
 impulse, a force or a torque, or sets its speed.
@@ -195,8 +195,7 @@ meet where each one's mask has the other's layer. A query's `mask` says which la
 
 ## Touches
 
-The match's physics says, on every machine, when two colliders start touching, when they stop, and when two bodies
-meet fast. A trigger's touch is the same event as a solid one's, marked as a trigger's. A touch is heard in simulated
+The match reports when two colliders start and stop touching. A trigger's touch is marked as a trigger's. A touch is heard in simulated
 code, which may change the match; a method marked `@on(T) @local` hears it on this machine, for a sound or a spark.
 
 ```ts
@@ -225,7 +224,7 @@ entity that has it.
 ## A character
 
 A character is a capsule your code walks: it climbs ground up to a slope limit and steps up to a step height, slides
-along what it meets, and says whether it stands on the ground. Nothing pushes it; it stops what comes at it.
+along what it meets, and says whether it stands on the ground. It can block a dynamic body.
 
 ```ts
 import { defineEntity, Match, Physics3D, simulate, Simulated, Vec3, type f32 } from "@purrnet/cheetah";

@@ -185,13 +185,27 @@ export class Door extends Simulated {
 A board game's state is one entity with a list. It needs no Three.js model: a **static** `@view` gets every entity of its parameter's class each frame, model or not, and draws it however the page likes (DOM, a canvas, meshes it made itself).
 
 ```ts
-import { Events, Simulated, on, command, view, type Sender, type i32 } from "@purrnet/cheetah";
+import { Events, Simulated, on, command, view, noPlayer, type PlayerID, type Sender, type i32 } from "@purrnet/cheetah";
 
 const discs: HTMLElement[] = [];   // the page's own cells, made by the page
 
 export class Board extends Simulated {
   cells: i32[] = [];
   turn: i32 = 1;
+  moves: i32 = 0;
+  revision: i32 = 0;
+  static red: PlayerID = noPlayer;
+  static blue: PlayerID = noPlayer;
+
+  @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+    if (Board.red === noPlayer) Board.red = e.player;
+    else if (Board.blue === noPlayer) Board.blue = e.player;
+  }
+
+  @on(Events.PlayerLeft) static leave(e: Events.PlayerLeft) {
+    if (Board.red === e.player) Board.red = noPlayer;
+    if (Board.blue === e.player) Board.blue = noPlayer;
+  }
 
   @on(Events.Started) static start() { Board.spawn({}); }
 
@@ -199,16 +213,30 @@ export class Board extends Simulated {
     for (let i: i32 = 0; i < 42; i++) this.cells.push(0);
   }
 
-  @command drop(column: i32, sender?: Sender) {     // the page calls board.drop(3)
-    if (column < 0 || column >= 7) return;
+  @command drop(column: i32, expected: i32, sender?: Sender) {
+    if (expected !== this.revision || column < 0 || column >= 7) return;
+    if (Board.red === noPlayer || Board.blue === noPlayer) return;
+    if (this.turn === 1 && sender! !== Board.red) return;
+    if (this.turn === 2 && sender! !== Board.blue) return;
     for (let row: i32 = 5; row >= 0; row--) {
       const at = row * 7 + column;
       if (this.cells[at] === 0) {
         this.cells[at] = this.turn;
         this.turn = 3 - this.turn;
+        this.moves++;
+        this.revision++;
         return;
       }
     }
+  }
+
+  @command reset(expected: i32, sender?: Sender) {
+    if (expected !== this.revision || this.moves !== 42) return;
+    if (sender! !== Board.red && sender! !== Board.blue) return;
+    for (let i: i32 = 0; i < 42; i++) this.cells[i] = 0;
+    this.turn = 1;
+    this.moves = 0;
+    this.revision++;
   }
 
   @view static draw(board: Board) {                  // every frame, for each Board
@@ -219,7 +247,14 @@ export class Board extends Simulated {
 }
 ```
 
-On the page, `sim.entities(Board)[0]` is the board, and `board.drop(column)` sends the command.
+Set `maxPlayers: 2` for this example. The first player takes red. The second takes blue. Play waits
+for both seats, and a replacement takes the empty seat. On the page, get `const board = sim.entities(Board)[0]`.
+When a player clicks, send `board.drop(column, board.revision)` using the revision they saw. The match
+checks the sender and turn. If both click at once, only the player whose turn it was can move.
+
+Either player can call `board.reset(board.revision)` when the board is full. The revision keeps
+increasing across resets, so a delayed click from the previous game can't place the first disc.
+See [Testing](https://purrnet.github.io/Cheetah/testing.html?engine=web) for a local relay and two browser processes.
 
 ## Input devices
 
@@ -271,6 +306,8 @@ Controls)` reads `controls.aim`, and on every machine it's that player's.
 | `camera.pointerRay()` | The ray from the camera through `devices.pointer` (the mouse, or the finger on a touchscreen): `origin` on the camera's near plane, `direction` a unit vector |
 | `ray.pointAtHeight(y)` | Where the ray meets the level plane at height `y`, or `null` where it never does: it points away from the plane (a pointer at the sky), runs level with it, or no camera is known yet. Check it (`if (p)`, `p !== null`) or give a fallback (`?? Vec3.zero`); using it unchecked is refused (PTS0002), with the check written out |
 | `camera.screenToWorld(point, depth)` | The place at `point` (pixels from the bottom left, as `mouse.position`) `depth` along the camera's view from the camera |
+| `camera.position`, `camera.quaternion`, `camera.fov`, `.aspect`, `.near`, `.far` | The camera itself, by Three.js's names and meanings (it looks down its own -z), as this frame's input carries it (`PlayerCamera`): a tenth of a millimetre and 1/16777216 of a turn |
+| `camera.getWorldDirection()` | The way it looks, a unit vector (its -z in the world), as Three.js's `getWorldDirection` gives it, with no target |
 | `screen.width`, `screen.height` | The game's element (`LoadOptions.canvas`) in pixels, or the window's |
 
 - **Which camera**: with `@purrnet/three`, the one the scene was last drawn with (`renderer.render(scene, camera)`),
@@ -301,7 +338,9 @@ import { Session } from "@purrnet/cheetah";
 Session.open();          // host: others join with the code in sim.status.room
 Session.join(roomCode);  // join the host's room, like "K7QF2M"
 Session.leave();         // leave the current match
-Session.onDisconnected(({ reason, message }) => menu.say(message));  // why a match ended, or a join failed
+Session.onDisconnected(({ reason, message }) => {
+    menu.say(message || (reason === "server-left" ? "The host left." : "Disconnected: " + reason));
+});
 ```
 
 | Member | What it does |
@@ -339,7 +378,7 @@ input arrives), and on the host's screen a joining player is that moment behind 
 
 Keep inventory and the current level in simulated state. For a level change within one match, advance the level there and let each view rebuild its scenery from that value. Changing a local scene alone cannot advance the other peers.
 
-Treat a returning connection as a new claim on the saved inventory. Have the host verify the returning account before transferring control. A client-supplied seat number or display name alone lets someone else claim that inventory. Name an authenticator for that: one account is one player of the match ([Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)).
+Release reservations and remove the departing player's private inventory on leave. A different account can get the same player number as soon as every slot has been used. Start a fresh record on join. Keep durable progress under a verified account in trusted storage. See [Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web).
 
 ## TypeScript subset rules in simulated methods
 
@@ -349,22 +388,27 @@ Treat a returning connection as a new claim on the saved inventory. Have the hos
 
 | What | Where it works | Instead |
 |---|---|---|
-| `for (const x of Foo.findAll())` | Directly in a marked method, as a `for ... of` loop | In a helper or a `BehaviorTree` leaf: fill a field in the marked method first. `Foo.findAll().length`: count in the loop, or keep a counter field |
+| `for (const x of Foo.findAll())` | In a simulated method or an instance or static helper it calls | For `Foo.findAll().length`, count in the loop or keep a counter field. Put any `await` outside the loop |
 | `this.snap()`, `x.snap()` | Directly in a marked method (`PTS0002`) | Move the call out of the helper into the method that calls it, or send an event and snap in its `@on` method |
 | `await Match.wait(s)`, `await Match.nextTick()` | In an `async` `@on(...)` method or an `async` helper | `@simulate` and `@command` can't be `async`: call an async helper from them |
 | `View(() => ...)` | In a method of a simulated class | Page code calls the function directly |
-| `isOwner` | The page only | In simulated code compare owners: `this.owner === sender` |
+| `isOwner` | Page code, including instance `@local` handlers | In simulated code compare owners: `this.owner === sender` |
 | `spawn`, `destroy`, `send`, `findAll`, `giveOwnership`, field writes, `Match.*` | Simulated code only | The page sends a `@command` |
 | `Session`, the DOM, `console`, the page's variables | The page only (`PTS0003`) | `View(() => ...)`, `@on(...) @local` or `@view` |
 
 ### The rest
 
-- Inside a `for (const x of Foo.findAll())` loop, `x.field = value` changes the entity at once (later methods of the tick see it), but a read of `x.field` later in the same loop body gives the value it had when the loop reached `x`. Keep the new value in a local when the loop needs it again.
+- Inside a `for (const x of Foo.findAll())` loop, reading `x.field` after writing it sees the updated value. For example, `x.count++; Coin.spawn({ value: x.count });` gives the coin the incremented count.
 - Parameters are read-only: copy one into a `let` to change it (`let steer = input.steer;`).
-- Compile-time literal constants (`const SPEED = 8;`, in the same file or imported) are folded into both method bodies and class field initializers. Non-constant page variables and DOM/Three.js calls are refused (`PTS0003`). Move them into `View(() => ...)`, `@on(...) @local`, or `@view`.
+- Share a literal constant such as `export const SPEED = 8;` with simulated methods and field initializers, in the same file or across imports. Page variables and DOM/Three.js calls belong in `View(() => ...)`, `@on(...) @local`, or `@view`.
+- With `const TICKS = 30;`, a numeric field can start at `TRANSIT_TICKS` declared as `export const TRANSIT_TICKS = 18 * TICKS;`. A simulated method reading that module constant gets `PTS0003` because its initializer refers to another constant. Use `export const TRANSIT_TICKS = 540;` to share it everywhere, or write `18 * TICKS` inside the method.
+- Use `const tau = Math.PI * 2;` **inside** a simulated method. For a module-level constant shared with the page, write a literal such as `const TAU = 6.2831853;`.
 - Reusable simulated helper functions must be instance or `static` methods on a `Simulated` class (not free module-level functions).
-- Use booleans in conditions. Compare numbers and strings explicitly, for example `if (count !== 0)`. For nullable objects, `if (ground)` checks that a value exists. A raycast hit works the same way, so `if (hit && controls.jump)` checks for a hit and a pressed jump button.
-- On `@command` methods that also take injected match parameters (`body?: Physics3D.Body`, `sender?: Sender`), mark injected parameters optional so page callers only pass payload arguments (`entity.myCmd(arg)`), put `sender?: Sender` **last**, and access them with `sender!` / `body!` inside the simulated body.
+- Use booleans in conditions. Compare numbers and strings explicitly, for example `if (count !== 0)`. In simulated code, test a nullable entity reference with `if (this.plan !== null)`. In the pointer example, `if (ground)` checks whether the ray reached the ground. A raycast hit also supports a direct check, so `if (hit && controls.jump)` checks for a hit and a pressed jump button.
+- On a `@command`, the caller supplies the required arguments, including any `Simulated` entity references. Validate those references in the match. The match supplies physics components, `PurrAnimator` and the sender. Mark these optional after the required arguments (`body?: Physics3D.Body`, then `sender?: Sender` **last**) so the page can omit them. Use `body!` and `sender!` in the method.
+- With `const Delegate = defineEntity({ seat: Seat, ballot: Ballot })`, spawn with `Delegate.spawn({ seat: { index }, owner })` in the match. A `@simulate step(ballot: Ballot)` on `Seat` receives its sibling. A `@command` on `Seat` taking `ballot: Ballot` would let the caller choose the ballot. To act on the delegate's own ballot, put `@command @withOwnership cast(choice: i32)` on `Ballot` and call `entity.ballot.cast(choice)` for an entity from `sim.entities(Delegate)`.
+- The page shares the match's TypeScript declarations. Vite and `tsc` can accept writes to simulated fields (including statics) and calls to `spawn`, `findAll` or `destroy`. These throw `PWB0015` when executed on the page. Read with `sim.entities(...)` and send commands for changes.
+- On a visible entity, a hidden part's simulated fields read `undefined` on the receiving page even when declared as numbers. Read `const vote: number | undefined = entity.ballot.vote` each frame and test `vote !== undefined` so a visible zero still counts. Clear any previous display when hidden. The hosting player sees the full state.
 - Use `i32` for integer counters/scores and `f32` (default `number`) for floats. A whole number into an `i32` comes from `Math.floor`, `ceil`, `round` or `trunc`, from another `i32`, or from a local whole by its code: `let lap = 0` counted up with `+= 1` or `++`, a `for` loop's counter, `let cell = Math.floor(x)`, so `4 + i` is whole with no type written. Anything else that may be a fraction is refused (`PTS0005`), with `Math.trunc(...)` or `let x: i32` as the fix. `NaN`, `Infinity`, and `undefined` are not allowed in simulation state. Use `noPlayer` (not `0`) as the default for `PlayerID` fields; omit `owner` (or pass `owner: noPlayer`) in `spawn(...)` for unowned entities.
 - Use numeric `enum` or `const enum` declarations for discrete state, such as `enum ConvoyAlert { Green, Amber, Red }` and `alert: ConvoyAlert = ConvoyAlert.Green`. Members must have constant signed 32-bit integer values. Compare members of the same enum, store them in lists and maps, or watch the field with `@onChanged("alert")`.
 - On a fresh checkout, run `npm run build` (or `npm run dev`) before `tsc --noEmit` so `@purrnet/vite` generates `src/game/game.d.ts`. If you include `vite.config.ts` in strict type checking, run `npm install -D @types/node`. If your tsconfig lists `compilerOptions.types`, include `"node"` alongside `"vite/client"`.
@@ -385,7 +429,7 @@ A class that extends `Simulated` is a kind of entity. In simulated code:
 | `alive` | False once destroyed |
 | `send(Event, { ... })` | Sends it an event; its `@on(Event)` methods run at the end of the tick |
 | `giveOwnership(player)`, `removeOwnership()` | At the end of the tick |
-| `snap()` | Skips view smoothing this tick, for a teleport or a respawn |
+| `snap()` | Skips view smoothing this tick. Call directly in `@simulate`, `@on` or `@command` for a teleport or respawn |
 | `destroy()` | At the end of the tick |
 
 On the page, `sim.entities(Foo)` gives the live objects: their fields, `position`, `rotation`, `owner`, `isOwner` (this machine's player owns it), `alive`, and their `@command` methods to call. A class's `static` fields are match state too, read on the page as `Foo.field`.
@@ -424,6 +468,10 @@ Immutable: each operation returns a new value. In simulated code they're the mat
 
 `number` is `f32`; `i32` is a whole number. `Math.*` in simulated code is the match's deterministic math, and `Math.random()` its deterministic random.
 
+`@purrnet/three` copies 3D positions and rotations directly. Positive yaw around +Y turns
+`Vec3.forward` (+Z) toward +X. With +Y up, +X appears on the right when the camera looks
+along −Z and on the left when it looks along +Z.
+
 ### `Simulation` and `LoadOptions`
 
 `await Simulation.load(game, options)` boots the game (use `@purrnet/three`'s `Simulation`, which adds `scene` and models). Options:
@@ -456,7 +504,8 @@ The simulation, on the page:
 ## Async coroutines, ordering, behavior trees & collections
 
 - **Async coroutines**: mark `@on(...)` handlers or helper methods `async` and `await Match.wait(seconds)` or `await Match.nextTick()` (deterministic, rolled back, and paused when `Match.timeScale === 0`).
-- **Standalone systems & execution ordering**: write `static @simulate` methods on any `Simulated` class and decorate with `@before(Stages.Physics)`, `@after(Stages.Physics)`, `@before(OtherClass)`, or `@after(OtherClass)` (imported from `@purrnet/cheetah`).
+- **Standalone systems & execution ordering**. A parameterless `@simulate static tick()` runs once each tick, even with no instances of its class. With component parameters it runs once per matching entity. Use `@before(Stages.Physics)`, `@after(Stages.Physics)`, `@before(OtherClass)`, or `@after(OtherClass)` to order it.
+  Within `Ferry`, use `@after(() => Ferry.voyage)` for a static method and `@after(() => Ferry.prototype.sail)` for an instance method.
 - **Behavior trees (`BehaviorTree`)**: declare `static readonly brain = BehaviorTree.selector<Guard>(g => g.stunned(), g => g.chase(), g => g.patrol())` and call `Guard.brain.run(this)` in `@simulate` (works on both `Guard.spawn(...)` and `defineEntity({ guard: Guard, ... })`). Note that `selector` and `sequence` resume a `BehaviorStatus.Running` leaf directly on the next tick without re-checking higher-priority branches. Return `BehaviorStatus.Success` from per-tick priority leaves (or call `Guard.brain.reset(this)` on interrupts). Populate perception fields in `@simulate` before `brain.run(this)` if leaves need `findAll()` results.
 - **`Map<K, V>` and `Set<K>`**: keys may be `i32`, numeric enums, `string`, `PlayerID`, or entity references. Use `map.get(key) ?? fallback` for lookups, `map.set(k, v)`, `map.has(k)`, `map.delete(k)`, `map.clear()`, `map.size`, and `set.add(k)`, `set.has(k)`, `set.delete(k)`, `set.clear()`, `set.size`. On the page, they deserialize into standard JavaScript `Map` and `Set` instances.
 
@@ -503,7 +552,7 @@ The simulation, on the page:
   - Save and restore with `sim.saveCheckpoint()` and `sim.loadCheckpoint(bytes)`. Use `sim.recording()`, `sim.replay(bytes)`, and `sim.endReplay()` for replay. Call `sim.resume()` after ending replay to continue live ticks.
   - With `Simulation` from `@purrnet/three`, enable live determinism checks and keep recent ticks with `const sim = await Simulation.load(game, { scene, canvas, desyncCheck: true, timeTravel: { keepSeconds: 3 } })`. Live checks report mismatches as errors in the console. Only replay increments `sim.travel.checked` as it compares ticks against recorded hashes.
   - Send events via `target.send(MyEvent, { ... })` (targeted to an entity) or `Match.send(GlobalEvent, { ... })` (match-wide); use distinct `MatchEvent` classes for targeted vs. global sends whenever an instance `@on(Ev)` handler exists.
-  - Note: continuous numeric/vector fields (`f32`, `Vec2`, `Vec3`, `Quat`) on `Simulated` classes are render-interpolated between simulation ticks when read on the page; call `this.snap()` (or `entity.snap()`) in simulated code when teleporting so views jump immediately without sliding, and use `i32`/`boolean` flags, `@on` / `Events`, `@onChanged("field")` (`@local` / `@verified`), or `View(() => ...)` for discrete transitions.
+  - Note: continuous numeric/vector fields (`f32`, `Vec2`, `Vec3`, `Quat`) on `Simulated` classes are render-interpolated between simulation ticks when read on the page; call `this.snap()` (or `entity.snap()`) directly in `@simulate`, `@on` or `@command` when teleporting so views jump immediately without sliding, and use `i32`/`boolean` flags, `@on` / `Events`, `@onChanged("field")` (`@local` / `@verified`), or `View(() => ...)` for discrete transitions.
   - **Animator 1D Blend Spaces**: in `AnimatorController.define(...)`, pass `blend1D: { parameter: "speed", children: [{ clip: "Idle", threshold: 0 }, { clip: "Run", threshold: 1 }] }` on a state instead of `clip` to blend linearly between clips by a float parameter.
   - **HMR & Vite builds**: editing simulated TypeScript hot-reloads WASM in place (preserving instance & static state and binding newly-added fields) and dispatches `window` event `"purr:reloaded"` (`detail: { typesHash, restored }`). For `vite build` with top-level `await`, set `build: { target: "esnext" }` in `vite.config.ts` or wrap startup in an `async function main()`.
 

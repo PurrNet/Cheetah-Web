@@ -5,7 +5,7 @@ export { Session, Simulation } from "./simulation.js";
 export { AuthenticationResult, MatchAuthenticator } from "./authentication.js";
 export { PurrError } from "./errors.js";
 export { Quat, Vec2, Vec3 } from "./math.js";
-export { after, before, command, defineEntity, Events, Input, local, Match, MatchEvent, noPlayer, on, onChanged, position, rotation, simulate, Simulated, Stages, dev, verified, view, View, viewCall, withOwnership, worker, Workers, } from "./authoring.js";
+export { absolute, after, before, command, defineEntity, dontPredict, Events, Input, local, Match, MatchEvent, noPlayer, on, onChanged, position, rotation, simulate, Simulated, Stages, dev, verified, view, View, viewCall, withOwnership, native, worker, Workers, PlayerCamera, } from "./authoring.js";
 export { Physics3D } from "./physics3d.js";
 export { Physics2D } from "./physics2d.js";
 export { Geometry, PurrMeshCollider } from "./geometry.js";
@@ -13,5 +13,6 @@ export { Navigation, PathStatus } from "./navigation.js";
 export { Chunk, Chunks, Int3 } from "./chunks.js";
 export { Audience, Visibility, VisibilityGroup } from "./visibility.js";
 export { BehaviorStatus, BehaviorTree } from "./behavior-trees.js";
+export { StateMachine } from "./state-machines.js";
 export { AnimatorController, PurrAnimator } from "./animator.js";
 //# sourceMappingURL=index.js.map

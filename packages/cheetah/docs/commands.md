@@ -48,6 +48,10 @@ export class Racer extends Simulated {
 
 ## Sending a command from this machine's code
 
+An unowned scene object can receive a command from any player when the command takes the sender.
+In the example above, the claim command checks that the racer is free before giving ownership to the sender.
+After that, only its owner can rename it.
+
 Call the command from plain code as a method of the object. Leave out the sender. The call queues a request.
 Read the result when the match applies it. Even a successful send can reach a handler whose game rules refuse it.
 
@@ -68,6 +72,11 @@ export function onCheerClicked(sim: Simulation) {
 The page calls a command on an object from `sim.entities(Racer)`. Write the sender as an optional last parameter,
 `sender?: Sender`, so the page calls it with the values alone. Write it `sender: Sender` where only the match calls it.
 
+The match also supplies physics components and `PurrAnimator`. Mark those optional before the sender.
+A `Simulated` parameter such as `ballot: Ballot` is a reference the caller sends. Validate it in the match.
+If the command always acts on the same entity's ballot, put `cast(choice: i32)` on `Ballot` with
+`@command @withOwnership` and call `entity.ballot.cast(choice)` on the page.
+
 ## What a command can carry
 
 Numbers, `i32`, numeric enums (including `const enum`), booleans, `string`, `Vec2`, `Vec3`, `Quat`, a player, an entity, and lists of those (not `string[]`).
@@ -76,7 +85,12 @@ Use the enum type throughout. For example, pass `CellKind.Mirror` to a parameter
 in a `CellKind` field or a `CellKind[]`. An `i32` and an enum are distinct even when their numbers match.
 A `Map` or a `Set` can't be sent.
 
-Held input (moving, a trigger held down) isn't a command: it is [input](input.md), sent every tick.
+Use [input](input.md) for a held control such as throttle. The match samples it every tick.
+For a discrete action such as switching tracks, send one command when the player presses the button.
+
+Each player can queue up to 32 unsent commands per channel. A headless test can run hundreds of frames
+between ticks. Sending a command every frame can fill that queue before the match advances. Have the
+test send the request once and wait for its result in the match, with a timeout.
 
 ## Acting on a predicted turn
 
@@ -86,6 +100,10 @@ It can also run later if delivery takes time or an earlier ordered command is mi
 
 For a one-shot action, enable the button on a [verified event](events.md) announcing the turn. Still check the
 sender, turn and phase in the handler. Two players can act on the same confirmed state.
+
+The same timing matters after a scene change. A guest can already see a new object while the server
+is still in the previous scene. A command addressed to that object can arrive before it exists.
+Wait for confirmation of the new scene and its target before enabling the action.
 
 For example, give a shared machine each job's round, ticket and step. Send all three with a request. Reject a
 stale ticket or step, report a busy arm separately, and advance the step on success. A second request for the
@@ -100,7 +118,40 @@ A command may also change who sees what: a hand of cards shown to everyone when 
 for the players who sat down. [Hiding state from players](visibility.md#audiences-of-several-players) has a
 turn-based card table built of commands and audiences.
 
+## Two players changing one switch
+
+Either player can flip this switch. Send the revision shown when the player clicked. The match accepts
+the first request it processes for that revision and remembers who flipped the switch. Later requests
+for the same revision leave the switch where it is.
+
+```ts
+import { command, noPlayer, Simulated, type i32, type PlayerID, type Sender } from "@purrnet/cheetah";
+
+export class RouteSwitch extends Simulated {
+    revision: i32 = 0;
+    diverted = false;
+    lastOperator: PlayerID = noPlayer;
+
+    @command flip(expected: i32, sender?: Sender) {
+        if (expected !== this.revision) return;
+        this.diverted = !this.diverted;
+        this.lastOperator = sender!;
+        this.revision += 1;
+    }
+}
+```
+
+From a button, call `route.flip(displayedRevision)`.
+
+For a two-player test, have both players send revision 0. Wait for revision 1 on both machines
+with a deadline. Check that both show the diverted route and the same operator. Send revision 0
+again, then send revision 1 from the same player. The ordered requests should leave both machines
+at revision 2 with the original route restored. Keep the revision increasing across round resets
+so a delayed click from a previous round can't match a new one.
+
 ## Refused
 
 - A `@command` with neither a last `sender: Sender` nor `@withOwnership` (PTS0004).
-- The page setting a simulated field, or calling `spawn`, `findAll` or `destroy` (PWB0015): send a command instead.
+- At runtime, setting a simulated instance or static field on the page, or calling `spawn`, `findAll` or `destroy`
+  there, throws PWB0015 when the line runs. The page and the match share TypeScript declarations, so these lines
+  can pass both Vite and `tsc`. Read with `sim.entities(Racer)` and send a command to change the match.
