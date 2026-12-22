@@ -5839,7 +5839,9 @@ export class Code {
         }
         if (!isNumber(leftValue.type) || !isNumber(rightValue.type)) {
             const vectors = isVector(leftValue.type) || isVector(rightValue.type);
+            const player = leftValue.type.k === "player" || rightValue.type.k === "player";
             throw this.refuse("PTS0002", node, vectors ? `${text} doesn't work on vectors. Use a.${opMethod(op)}(b).`
+                : player ? `${text} needs numbers, and a PlayerID isn't one. To number players, count them in a static i32 field in @on(Events.PlayerJoined), and give each one's object its number as you spawn it.`
                 : `${text} needs numbers, and this is ${spoken(isNumber(leftValue.type) ? rightValue.type : leftValue.type)}`);
         }
         const type = this.arith(leftValue, rightValue);

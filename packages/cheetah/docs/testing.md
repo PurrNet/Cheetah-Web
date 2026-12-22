@@ -161,7 +161,7 @@ try {
   machines only while both are in front: a tab in the background stops `requestAnimationFrame`, so its `sim.frame()`,
   its ticks and its input stop with it.
 - **The relay.** Rooms go through PurrLay, PurrNet's relay. Without a `projectKey` in `Simulation.load`, rooms
-  work on the dev server's pages only, and the test needs the internet. A test with no internet, or of a built page with
+  work on the dev server's pages and a [temporary link](share-link.md) only, and the test needs the internet. A test with no internet, or of a built page with
   no project, runs a relay of its own, where matches are Player Hosted: start `npx purr-relay` (it comes with `@purrnet/vite`, and prints its address first, like
   `ws://192.168.1.20:5280`), and give both pages that address, `?host&relay=ws://...` and `?join=CODE&relay=ws://...`
   with the hooks above. With `PURR_HIDDEN=1` it listens on this machine alone and prints `ws://127.0.0.1:5280`;

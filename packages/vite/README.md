@@ -65,7 +65,7 @@ the compiled executable directly, set the `PURR_RELAY` environment variable to t
 
 ## Consensus rooms
 
-Unless a page is loaded with `hosting: "player-hosted"`, it opens rooms no player hosts ([`@purrnet/cheetah`'s README](https://www.npmjs.com/package/@purrnet/cheetah#consensus-rooms)). With no `projectKey`, rooms work on the dev server's pages and `npm run build` warns that they won't in what it built. With one, your PurrNet project must know the build that opens a room:
+Unless a page is loaded with `hosting: "player-hosted"`, it opens rooms no player hosts ([`@purrnet/cheetah`'s README](https://www.npmjs.com/package/@purrnet/cheetah#consensus-rooms)). With no `projectKey`, rooms work on the dev server's pages and on a temporary link (`npm run share`), and `npm run build` warns that they won't on any other site. With one, your PurrNet project must know the build that opens a room:
 
 - **`npm run dev`** registers the build when the page opens a room. The first time, `Session.open()` is refused with a link. Open it, sign in to purrnet.dev as a member of the project, then open the room again.
 - **`npm run build`** registers what it built, with the same sign-in. It reads `projectKey` from your `Simulation.load` call, as text or as a variable like `import.meta.env.VITE_PURRNET_PROJECT`, and warns if it can't register.

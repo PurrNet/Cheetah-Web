@@ -42,4 +42,5 @@ app.ticker.add(() => sim.frame());
 - Draw models around their middle, (0, 0). Set a sprite's `anchor` to 0.5.
 - The package sets a model's `position` and `rotation`, and its `scale` if the entity has no physics body. Animate its children in `@view` methods.
 - `scene` is the camera: move, turn or scale it (evenly) to look elsewhere. In an input's `sample`, `devices.camera.screenToWorld(devices.mouse.position, 10)` is where the pointer is in the match.
-- A match on x and z, seen from above, isn't supported: make a top-down game on x and y, with no gravity.
+- A match on x and z, seen from above, isn't supported: make a top-down game on x and y, with no gravity. What moves
+  without physics writes its place in `@simulate`: `this.position = new Vec3(x, y, 0)`.

@@ -36,7 +36,7 @@ Session.leave();
 
 ## When a room won't open
 
-- **No project**: rooms without one work on the dev server's pages only. Give `Simulation.load` a `projectKey` and build
+- **No project**: rooms without one work on the dev server's pages and on a [temporary link](share-link.md) only. Give `Simulation.load` a `projectKey` and build
   again. Rooms made with a project and rooms made without one are apart.
 - **Unregistered build**: a room takes only builds its project knows. `npm run dev` registers what you play. The first
   time, the room is refused with a link that signs you in to purrnet.dev. Open a room again once you have.

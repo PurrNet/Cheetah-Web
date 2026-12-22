@@ -355,7 +355,7 @@ Session.onDisconnected(({ reason, message }) => {
 | `room` | The code others join with, or `""` |
 | `onDisconnected(listener)` | Calls `listener({ reason, message })` when this machine leaves, is removed or can't join; returns a function that stops it ([reasons](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)) |
 
-Rooms go through PurrLay, PurrNet's relay. On the pages of `npm run dev` they work with nothing to sign up for. A built page can't open or join rooms until you pass the public key of a free project from [purrnet.dev](https://purrnet.dev) (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280", hosting: "player-hosted" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
+Rooms go through PurrLay, PurrNet's relay. On the pages of `npm run dev`, and of a build published to a [temporary link](https://purrnet.github.io/Cheetah/share-link.html?engine=web) (`npm run share`), they work with nothing to sign up for. On any other site a page can't open or join rooms until you pass the public key of a free project from [purrnet.dev](https://purrnet.dev) (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280", hosting: "player-hosted" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
 
 ### Consensus rooms
 
@@ -498,7 +498,7 @@ along −Z and on the left when it looks along +Z.
 | `canvas` | The element the game is played on (`renderer.domElement`): the mouse, touches and screen size are measured on it. Default: the window |
 | `camera` | The camera the page draws with, which `devices.camera` asks in an input's `sample` ([Aiming with the pointer](#aiming-with-the-pointer)). `@purrnet/three` needs none |
 | `relay` | Address of another relay to use instead of PurrLay |
-| `projectKey` | The PurrNet project's public key, for rooms on PurrLay. Without it, rooms work on the dev server's pages only |
+| `projectKey` | The PurrNet project's public key, for rooms on PurrLay. Without it, rooms work on the dev server's pages and on a [temporary link](https://purrnet.github.io/Cheetah/share-link.html?engine=web) only |
 | `hosting` | `"consensus"` (default), a room no player hosts ([Consensus rooms](#consensus-rooms)), or `"player-hosted"` |
 | `region` | Where a Consensus room opens, like `"france"`. Default: the region that answers first |
 | `desyncCheck` | Runs every tick twice and reports fields that differ as errors in the console, to find nondeterministic code |

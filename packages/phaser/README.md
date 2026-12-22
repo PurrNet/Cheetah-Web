@@ -56,4 +56,5 @@ new Phaser.Game({ scene: Level });
 - A game object is destroyed with its entity. To play an effect where something died, make a new one.
 - The match closes when the scene shuts down. Start the scene again and `create()` loads a new one.
 - In an input's `sample`, `devices.camera.screenToWorld(devices.mouse.position, 10)` is where the pointer is in the match, through the scene's main camera.
-- A match on x and z, seen from above, isn't supported: make a top-down game on x and y, with no gravity.
+- A match on x and z, seen from above, isn't supported: make a top-down game on x and y, with no gravity. What moves
+  without physics writes its place in `@simulate`: `this.position = new Vec3(x, y, 0)`.

@@ -2,9 +2,7 @@
 
 Makes a ready-to-run multiplayer game project with Vite and TypeScript, 3D or 2D, drawn with the library you pick. Needs Node 24.22.1 or a newer 24.x.
 
-## From the npm registry
-
-When the packages are published to your registry:
+## Make a game
 
 ```bash
 npm create purr my-game
@@ -54,7 +52,8 @@ install -D playwright`): linked in place, they'd look for their own dependencies
 
 - `npm run dev`: compiles the simulation to WebAssembly and starts the Vite dev server.
 - `npm run build`: builds the simulation + production bundle (`vite build`) and type-checks with `tsc`.
-- `npm run preview`: serves the build, as a test does.
+- `npm run preview`: serves the build, as a test does. Its page plays alone: rooms work on `npm run dev`'s pages and on the
+  link of `npm run share`.
 - `npm run share`: builds the game, puts it online and prints a link anyone can play it at, with no account. Run it again to
   update the same link. The link is temporary: it stays up until nobody has played it for 7 days.
 
