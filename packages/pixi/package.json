@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/pixi",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "A PurrNet Cheetah game shown with PixiJS: a model for each entity, placed where the match has it, every frame.",
   "license": "MIT",
   "type": "module",
@@ -17,7 +17,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@purrnet/cheetah": "0.30.0"
+    "@purrnet/cheetah": "0.31.0"
   },
   "peerDependencies": {
     "pixi.js": ">=8.0.0"

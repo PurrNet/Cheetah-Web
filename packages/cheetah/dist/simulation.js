@@ -2351,6 +2351,7 @@ async function boot(game, options, attach, resumes = false) {
         pageFrames: true,
         arguments: words,
         initialJoin,
+        unlinked: globalThis.PURR_DEV_SERVER === true,
         resumes, // The running build's match is to go on in it: not the one the page's address says
         onBackgroundFrame: () => {
             const target = attach?.() ?? null;

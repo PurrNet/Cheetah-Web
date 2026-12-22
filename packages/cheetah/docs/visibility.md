@@ -222,6 +222,23 @@ The browser's `sim.status` shows connection state, player number, host role, roo
 information. It does not expose repair or rollback counters. Check what each guest sees from its first
 connected frame, after a role change and after reconnecting.
 
+## What hiding costs on the network
+
+Each machine runs the match itself, so what every player can see costs next to nothing to keep in sync, however many
+objects move. What a guest's machine couldn't work out has to be sent:
+
+| What | What a guest receives |
+|---|---|
+| An object that everyone sees moves, fights, dies | Nothing for the object itself |
+| An object comes into view | The object, once |
+| Something hidden changes something the guest sees | The changed object |
+| A [command](commands.md) runs | What it changed, for every guest that sees it |
+| An event sent to the whole match by an object the guest can't see | That tick's events |
+
+Send an event to the object it is about rather than to the whole match. Only the players who see that object then
+receive it. Keep the whole match for what everyone should hear, such as the end of a round. See
+[events](events.md).
+
 ## Comparing hashes
 
 Time travel hashes the world held on this machine at the shown tick. In a full-world match, compare the same

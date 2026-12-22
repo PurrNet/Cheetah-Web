@@ -2449,6 +2449,8 @@ declare global {
     // purr.js's configuration and the files it downloads, which it reads as it starts (platform/web/purr.js)
     var Purr: Record<string, unknown> | undefined;
     var PURR_FILES: unknown;
+    // @purrnet/vite's dev server serves this page: it has rooms with no project linked
+    var PURR_DEV_SERVER: boolean | undefined;
 }
 
 // Scripts read two page globals. Keep overlapping rebuilds from booting each other's program.
@@ -2596,6 +2598,7 @@ async function boot(game: Game, options: LoadOptions,
         pageFrames: true,
         arguments: words,
         initialJoin,
+        unlinked: globalThis.PURR_DEV_SERVER === true,
         resumes, // The running build's match is to go on in it: not the one the page's address says
         onBackgroundFrame: () => {
             const target = attach?.() ?? null;

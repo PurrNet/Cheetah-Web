@@ -4,11 +4,14 @@ A multiplayer game in TypeScript: `@purrnet/cheetah` runs it, `@purrnet/r3f` sho
 
 - `npm run dev`: builds the game and starts Vite. It builds again on each save.
 - `npm run build`: the game and the page, ready to publish, then the type check.
+- `npm run share`: builds the game, puts it online and prints a link anyone can play it at. No account is needed. Run it
+  again to update the same link.
 
 ## Files
 
 - `src/runner.ts`: the game. Every machine in the match runs it the same way.
 - `src/controls.ts`: a player's input each tick.
+- `src/invite.ts`: the Invite button, which opens the match and copies a link that joins it. Keep it in your own game.
 - `src/App.tsx`: the page. What each runner looks like, the camera, the HUD.
 - `src/game/`: written by `@purrnet/vite`, ignored by git.
 

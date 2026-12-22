@@ -7,6 +7,9 @@ their browser. Rooms work there too, so it is the quickest way to play with frie
 
 ## Publish it
 
+A project from `npm create purr` does it all with `npm run share`: it builds the page, publishes it and prints the link.
+In any other project:
+
 1. Run `npm run build`. The page is in `dist`.
 2. Save [publish-game.mjs](https://purrnet.dev/publish-game.mjs) beside your project. It needs
    [Node.js](https://nodejs.org) 18 or newer and nothing else.
@@ -25,6 +28,9 @@ has a tool for it, `publish_web_game`.
 
 Add `?join=` and the room's code to the link: `https://<your game>.purrgames.dev/?join=K7QF2M`. Whoever opens it is in
 that room as the game starts, with nothing to type and no code to write for it.
+
+The **Invite** button of a project from `npm create purr` opens the room and copies this link. It is `src/invite.ts`,
+which works with any renderer, so copy it into a project of your own.
 
 If your page asks for something first, such as a name, use another word in the link (`?invite=K7QF2M`), read it from
 `location.search`, and call `Session.join(code)` once the player is ready.

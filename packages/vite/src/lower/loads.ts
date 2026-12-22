@@ -6,7 +6,7 @@ import ts from "@typescript/typescript6";
 /** What an option is: its text, a variable of Vite's env, or something only the running page knows. */
 export type LoadOption = { readonly text: string } | { readonly env: string } | { readonly either: readonly LoadOption[] } | null;
 
-/** A `Simulation.load(game, { hosting: ... })` call. With no `hosting` it is Consensus. */
+/** A `Simulation.load(game, { hosting: ... })` call, or React Three Fiber's `<Simulation game={game} hosting=...>`. With no `hosting` it is Consensus. */
 export interface Load {
     readonly file: string;
     readonly line: number;
@@ -29,16 +29,20 @@ export function loadsOf(program: ts.Program): Load[] {
     const checker = program.getTypeChecker();
     const loads: Load[] = [];
     for (const file of program.getSourceFiles()) {
-        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\.load\b/.test(file.text)) continue;
+        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\.load\b|<Simulation\b/.test(file.text)) continue;
+        const add = (node: ts.Node, hosting: LoadOption | undefined, projectKey: LoadOption | undefined): void => {
+            const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+            loads.push({ file: file.fileName, line: line + 1, column: character + 1, ...(hosting !== undefined ? { hosting } : {}),
+                ...(projectKey !== undefined ? { projectKey } : {}) });
+        };
         const visit = (node: ts.Node): void => {
             if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "load"
                 && node.arguments[0] && isSimulation(checker, node.expression.expression)) {
                 const options = node.arguments[1];
-                const hosting = options && option(checker, options, "hosting");
-                const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
-                const projectKey = options && option(checker, options, "projectKey");
-                loads.push({ file: file.fileName, line: line + 1, column: character + 1, ...(hosting !== undefined ? { hosting } : {}),
-                    ...(projectKey !== undefined ? { projectKey } : {}) });
+                add(node, options && option(checker, options, "hosting"), options && option(checker, options, "projectKey"));
+            } else if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && ts.isIdentifier(node.tagName)
+                && isComponent(checker, node.tagName)) {
+                add(node, attribute(checker, node.attributes, "hosting"), attribute(checker, node.attributes, "projectKey"));
             }
             ts.forEachChild(node, visit);
         };
@@ -59,6 +63,12 @@ export function optionText(value: LoadOption, env: Readonly<Record<string, unkno
     return "";
 }
 
+/** @purrnet/r3f's <Simulation>, whatever the page's import calls it: the package has other components. */
+function isComponent(checker: ts.TypeChecker, name: ts.Identifier): boolean {
+    const symbol = checker.getSymbolAtLocation(name);
+    return !!symbol && !!(symbol.flags & ts.SymbolFlags.Alias) && checker.getAliasedSymbol(symbol).name === "Simulation" && isSimulation(checker, name);
+}
+
 /** The Simulation of @purrnet/cheetah or @purrnet/three, or a class that extends one. */
 function isSimulation(checker: ts.TypeChecker, node: ts.Expression): boolean {
     let symbol = checker.getSymbolAtLocation(node);
@@ -73,6 +83,22 @@ function isSimulation(checker: ts.TypeChecker, node: ts.Expression): boolean {
         symbol = parent ? checker.getSymbolAtLocation(parent) : undefined;
     }
     return false;
+}
+
+/** An element's option: undefined where it has none. */
+function attribute(checker: ts.TypeChecker, attributes: ts.JsxAttributes, name: string): LoadOption | undefined {
+    for (let i = attributes.properties.length - 1; i >= 0; i--) {
+        const property = attributes.properties[i]!;
+        if (ts.isJsxSpreadAttribute(property)) {
+            const spread = option(checker, property.expression, name);
+            if (spread !== undefined) return spread;
+        } else if (property.name.getText() === name) {
+            const value = property.initializer;
+            if (value && ts.isStringLiteral(value)) return { text: value.text };
+            return value && ts.isJsxExpression(value) && value.expression ? valueOf(checker, value.expression) : null;
+        }
+    }
+    return undefined;
 }
 
 /** An options object's option: undefined where it has none. */

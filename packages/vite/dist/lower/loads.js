@@ -12,17 +12,22 @@ export function loadsOf(program) {
     const checker = program.getTypeChecker();
     const loads = [];
     for (const file of program.getSourceFiles()) {
-        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\.load\b/.test(file.text))
+        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\.load\b|<Simulation\b/.test(file.text))
             continue;
+        const add = (node, hosting, projectKey) => {
+            const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+            loads.push({ file: file.fileName, line: line + 1, column: character + 1, ...(hosting !== undefined ? { hosting } : {}),
+                ...(projectKey !== undefined ? { projectKey } : {}) });
+        };
         const visit = (node) => {
             if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "load"
                 && node.arguments[0] && isSimulation(checker, node.expression.expression)) {
                 const options = node.arguments[1];
-                const hosting = options && option(checker, options, "hosting");
-                const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
-                const projectKey = options && option(checker, options, "projectKey");
-                loads.push({ file: file.fileName, line: line + 1, column: character + 1, ...(hosting !== undefined ? { hosting } : {}),
-                    ...(projectKey !== undefined ? { projectKey } : {}) });
+                add(node, options && option(checker, options, "hosting"), options && option(checker, options, "projectKey"));
+            }
+            else if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && ts.isIdentifier(node.tagName)
+                && isComponent(checker, node.tagName)) {
+                add(node, attribute(checker, node.attributes, "hosting"), attribute(checker, node.attributes, "projectKey"));
             }
             ts.forEachChild(node, visit);
         };
@@ -45,6 +50,11 @@ export function optionText(value, env) {
     }
     return "";
 }
+/** @purrnet/r3f's <Simulation>, whatever the page's import calls it: the package has other components. */
+function isComponent(checker, name) {
+    const symbol = checker.getSymbolAtLocation(name);
+    return !!symbol && !!(symbol.flags & ts.SymbolFlags.Alias) && checker.getAliasedSymbol(symbol).name === "Simulation" && isSimulation(checker, name);
+}
 /** The Simulation of @purrnet/cheetah or @purrnet/three, or a class that extends one. */
 function isSimulation(checker, node) {
     let symbol = checker.getSymbolAtLocation(node);
@@ -60,6 +70,24 @@ function isSimulation(checker, node) {
         symbol = parent ? checker.getSymbolAtLocation(parent) : undefined;
     }
     return false;
+}
+/** An element's option: undefined where it has none. */
+function attribute(checker, attributes, name) {
+    for (let i = attributes.properties.length - 1; i >= 0; i--) {
+        const property = attributes.properties[i];
+        if (ts.isJsxSpreadAttribute(property)) {
+            const spread = option(checker, property.expression, name);
+            if (spread !== undefined)
+                return spread;
+        }
+        else if (property.name.getText() === name) {
+            const value = property.initializer;
+            if (value && ts.isStringLiteral(value))
+                return { text: value.text };
+            return value && ts.isJsxExpression(value) && value.expression ? valueOf(checker, value.expression) : null;
+        }
+    }
+    return undefined;
 }
 /** An options object's option: undefined where it has none. */
 function option(checker, options, name) {

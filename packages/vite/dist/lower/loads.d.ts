@@ -7,7 +7,7 @@ export type LoadOption = {
 } | {
     readonly either: readonly LoadOption[];
 } | null;
-/** A `Simulation.load(game, { hosting: ... })` call. With no `hosting` it is Consensus. */
+/** A `Simulation.load(game, { hosting: ... })` call, or React Three Fiber's `<Simulation game={game} hosting=...>`. With no `hosting` it is Consensus. */
 export interface Load {
     readonly file: string;
     readonly line: number;

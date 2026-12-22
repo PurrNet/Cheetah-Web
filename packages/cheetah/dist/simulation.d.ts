@@ -660,6 +660,7 @@ export declare const Session: {
 declare global {
     var Purr: Record<string, unknown> | undefined;
     var PURR_FILES: unknown;
+    var PURR_DEV_SERVER: boolean | undefined;
 }
 export declare function workerHost(game: Game): WorkerHost;
 /** Use the same loader and thread/memory negotiation as a match, without running main. */

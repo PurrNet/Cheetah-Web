@@ -55,6 +55,11 @@ install -D playwright`): linked in place, they'd look for their own dependencies
 - `npm run dev`: compiles the simulation to WebAssembly and starts the Vite dev server.
 - `npm run build`: builds the simulation + production bundle (`vite build`) and type-checks with `tsc`.
 - `npm run preview`: serves the build, as a test does.
+- `npm run share`: builds the game, puts it online and prints a link anyone can play it at, with no account. Run it again to
+  update the same link. The link is temporary: it stays up until nobody has played it for 7 days.
+
+The **Invite** button on the page opens the match to others and copies a link that joins it. It is `src/invite.ts`, which
+works with any renderer: keep it when you replace the starter's game.
 
 `src/runner.ts` defines the runner, `src/controls.ts` defines its input and `src/main.ts` draws it (`src/App.tsx` with React).
 When replacing the game, remove both starter simulation files or edit them in place. The build

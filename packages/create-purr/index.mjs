@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // npm create purr [folder]: a new Vite + TypeScript project with a PurrNet Cheetah game in it, drawn with Three.js or with
-// what `--renderer` names (notes/three/vite.md). A project is the two folders `renderers` gives it: the page that draws
-// the game, then the game itself without the files the page has its own of. The 3D game is template-3d/ and the 2D one
-// template-2d/, whatever draws them. Its package.json is written here, with the versions of this release's packages.
+// what `--renderer` names (notes/three/vite.md). A project is the folders `renderers` gives it: the page that draws
+// the game, then the game itself without the files the page has its own of, then what every project has (the Invite
+// button, and purrnet.dev's publish-game.mjs for `npm run share`). The 3D game is template-3d/ and the 2D one template-2d/,
+// whatever draws them. Its package.json is written here, with the versions of this release's packages.
 //
 //   npm create purr@latest my-game
 //   npm create purr@latest my-game -- --renderer phaser
@@ -23,13 +24,13 @@ const own = JSON.parse(readFileSync(join(here, "package.json"), "utf8"));
 const three = { dependencies: { three: "^0.187.0" }, devDependencies: { "@types/three": "^0.187.0" } };
 /** What each --renderer's project is made of: its templates, our packages for it, and what it takes from npm. */
 const renderers = {
-    three: { says: "3D, with Three.js", templates: ["template-three", "template-3d"], packages: ["three"], ...three },
-    r3f: { says: "3D, with React Three Fiber", templates: ["template-r3f", "template-3d"], packages: ["r3f", "three"], page: "App.tsx",
+    three: { says: "3D, with Three.js", templates: ["template-three", "template-3d", "template-common"], packages: ["three"], ...three },
+    r3f: { says: "3D, with React Three Fiber", templates: ["template-r3f", "template-3d", "template-common"], packages: ["r3f", "three"], page: "App.tsx",
         dependencies: { "@react-three/fiber": "^9.8.2", react: "^19.3.1", "react-dom": "^19.3.1", ...three.dependencies },
         devDependencies: { "@types/react": "^19.3.4", "@types/react-dom": "^19.3.0", "@vitejs/plugin-react": "^6.4.0", ...three.devDependencies } },
-    babylon: { says: "3D, with Babylon.js", templates: ["template-babylon", "template-3d"], packages: ["babylon"], dependencies: { "@babylonjs/core": "^9.40.0" } },
-    pixi: { says: "2D, with PixiJS", templates: ["template-pixi", "template-2d"], packages: ["pixi"], dependencies: { "pixi.js": "^8.24.0" } },
-    phaser: { says: "2D, with Phaser", templates: ["template-phaser", "template-2d"], packages: ["phaser"], dependencies: { phaser: "^4.3.0" } },
+    babylon: { says: "3D, with Babylon.js", templates: ["template-babylon", "template-3d", "template-common"], packages: ["babylon"], dependencies: { "@babylonjs/core": "^9.40.0" } },
+    pixi: { says: "2D, with PixiJS", templates: ["template-pixi", "template-2d", "template-common"], packages: ["pixi"], dependencies: { "pixi.js": "^8.24.0" } },
+    phaser: { says: "2D, with Phaser", templates: ["template-phaser", "template-2d", "template-common"], packages: ["phaser"], dependencies: { phaser: "^4.3.0" } },
 };
 const choices = Object.entries(renderers).map(([name, { says }]) => `  ${name.padEnd(8)} ${says}${name === "three" ? " (the default)" : ""}`).join("\n");
 
@@ -93,6 +94,8 @@ writeFileSync(join(folder, "package.json"), JSON.stringify({
         // vite build builds the game first, which writes src/game: the page's types are checked against it after
         build: "vite build && tsc",
         preview: "vite preview",
+        // The title goes through a shell: letters, digits and spaces of the folder's name
+        share: `npm run build && node publish-game.mjs dist --title "${title.replace(/[^\p{L}\p{N} _-]+/gu, " ").trim() || name}"`,
     },
     dependencies: {
         "@purrnet/cheetah": ours("cheetah"),
@@ -112,7 +115,7 @@ writeFileSync(join(folder, "package.json"), JSON.stringify({
 if (packages !== null) writeFileSync(join(folder, ".npmrc"), "install-links=true\n");
 
 const shownFolder = relative(process.cwd(), folder) || ".";
-console.log(`Created a PurrNet Cheetah game in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install\n  npm run dev\n\n` +
+console.log(`Created a PurrNet Cheetah game in ${shownFolder}. To play it:\n\n  cd ${shownFolder}\n  npm install\n  npm run dev\n\nTo play it with others, get a link to send:\n\n  npm run share\n\n` +
     `The game is in src/runner.ts. The page that shows it is src/${renderer.page ?? "main.ts"}.`);
 
 function fail(message) {
