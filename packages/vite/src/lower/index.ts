@@ -14,11 +14,12 @@ import {
 } from "./code.js";
 import {
     problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot,
-    type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimField, type SimMethod,
+    type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimField, type SimMethod, type SimParam,
 } from "./model.js";
-import { loadsOf, type Load } from "./loads.js";
+import { loadsOf, opensRooms, type Load } from "./loads.js";
 import { Out, type Origin } from "./out.js";
 import { Tree, type Dispatch, type Region, type Variant } from "./tree.js";
+import { isWheel, WHEEL_CHANGES, WHEEL_COMPONENT } from "./wheels.js";
 
 // These Match getters throw as soon as the page reads them, even without a call.
 const MATCH_CLOCKS = new Set(["tick", "time", "deltaTime", "fixedTime", "fixedDeltaTime",
@@ -60,6 +61,9 @@ export interface Settings {
     readonly hostMigration?: boolean;
 }
 
+/** A component a method of the page's asks for: its name, or for a collider that is a part of the entity the one that keeps it too. */
+export type Asked = string | { readonly part: string; readonly of: string };
+
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
@@ -76,7 +80,7 @@ export interface Binding {
     readonly commands: readonly { readonly dev?: boolean; readonly name: string; readonly purr: string; readonly values: Readonly<Record<string, string>> }[];
     readonly views: readonly string[];
     /** `waits`: an `async` one, not called again for an entity while its last call there waits. */
-    readonly staticViews: readonly { readonly method: string; readonly components: readonly string[]; readonly waits?: true }[];
+    readonly staticViews: readonly { readonly method: string; readonly components: readonly Asked[]; readonly waits?: true }[];
     /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
     readonly waits: readonly string[];
     /** Synchronous entry points. A plain class keeps all of its other members on the page. */
@@ -90,7 +94,7 @@ export interface Binding {
                                  readonly priority?: "urgent" | "background" }[];
     /** Its `@on(...) @local` / `@onChanged(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
     readonly heard: readonly { readonly event: string; readonly method: string; readonly isStatic: boolean;
-                               readonly components?: readonly string[]; readonly eventParam?: boolean; readonly verified: boolean; readonly changedParams?: 0 | 1 | 2 }[];
+                               readonly components?: readonly Asked[]; readonly eventParam?: boolean; readonly verified: boolean; readonly changedParams?: 0 | 1 | 2 }[];
     /** Its `View(() => ...)`s: each the simulated method it's written in, its lambda, and what the lambda reads. */
     readonly shown: readonly {
         readonly event: string;
@@ -111,7 +115,8 @@ export interface Binding {
         readonly kind: "simulated" | "component";
         readonly simulated?: string;
         readonly componentName?: string;
-        readonly body?: "3d" | "2d";
+        /** For a collider that is an entity of its own (a wheel, a second one of a kind): the component that keeps it, null where none does. */
+        readonly part?: string | null;
     }[];
     readonly entityViews?: readonly { readonly simulated: string; readonly names: readonly string[] }[];
 }
@@ -133,8 +138,10 @@ export interface Lowered {
     readonly texts: ReadonlyMap<string, string>;
     /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
-    /** The page's `Simulation.load` calls that say how their matches are hosted. */
+    /** The page's `Simulation.load` calls. */
     readonly loads: readonly Load[];
+    /** The page's code opens or joins rooms. */
+    readonly opensRooms: boolean;
 }
 
 /** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
@@ -180,9 +187,9 @@ export class Frontend {
         const checker = program.getTypeChecker();
         const conflict = shared.conflict(program);
         if (conflict) return failed(conflict.file, "PTS0001", conflict.message, conflict.line, conflict.column);
-        const files = program.getSourceFiles().filter(f => !f.isDeclarationFile
-            && !/[\\/]node_modules[\\/]/.test(f.fileName) && holdsSimulated(checker, f));
-        const classes = new Classes(checker, files, shared);
+        const sources = program.getSourceFiles().filter(f => !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName));
+        const files = sources.filter(f => holdsSimulated(checker, f));
+        const classes = new Classes(checker, files, shared, sources);
         const problems: Problem[] = [...classes.problems];
         // TypeScript's own errors in a file with simulated classes or defined entities: the lowering reads what TypeScript worked out
         const withClasses = new Set([...classes.all.map(c => c.file), ...classes.entities.map(e => e.file)]);
@@ -207,7 +214,7 @@ export class Frontend {
             if (!problems.some(p => p.file === late.file && p.line === late.line && p.column === late.column
                 && p.code === late.code && p.message === late.message)) problems.push(late);
         }
-        for (const node of [...classes.enums, ...classes.structs.keys()]) {
+        for (const node of [...classes.enums, ...[...classes.structs].filter(([, struct]) => !struct.own).map(([node]) => node)]) {
             const file = node.getSourceFile();
             if (!withClasses.has(file)) {
                 withClasses.add(file);
@@ -283,13 +290,14 @@ export class Frontend {
         const assets = collectAnimatorAssets(classes.animatorControllers);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
         return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, files: bindings, texts,
-                 empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program) };
+                 empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program),
+                 opensRooms: opensRooms(program) };
     }
 }
 
 function failed(file: string, code: string, message: string, line = 1, column = 1): Lowered {
     return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], files: new Map(),
-             texts: new Map(), empty: true, loads: [] };
+             texts: new Map(), empty: true, loads: [], opensRooms: false };
 }
 
 /** Both the page and the native server need every clip referenced by the lowered program. */
@@ -312,10 +320,15 @@ function flatten(text: string | ts.DiagnosticMessageChain): string {
 const PHYSICS_STEP = "PhysicsStages.Step";
 const ANIMATOR_STEP = "Animator.AnimatorStages.Step";
 
-/** Whether a @simulate method changes a body or a collider, or asks the physics: it's before the step, as FixedUpdate. */
+/** Whether a @simulate method changes a body, a collider or a wheel, or asks the physics: it's before the step, as FixedUpdate. */
 function changesPhysics(method: SimMethod, needs: Needs): boolean {
-    return needs.body === 2 || needs.capsule === 2 || needs.physics > 0
-        || method.params.some(p => p.component === "physics" && needs.paramAccess.get(p.name) === 2);
+    return needs.body === 2 || needs.capsule === 2 || needs.physics > 0 || needs.edits.has(WHEEL_COMPONENT)
+        || method.params.some(p => p.component === "physics" && (needs.paramAccess.get(p.name) === 2 || !!p.part && needs.edits.has(purrType(p.type))));
+}
+
+/** The component of its entity that a parameter asks for: a class, a body, a collider, or the one that keeps a part of it. */
+function asked(p: SimParam): string {
+    return p.part ?? (p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type));
 }
 
 /** What a method does with its entity's animator: 2 sets or plays it, 1 only reads it, 0 neither. */
@@ -394,6 +407,7 @@ class Writer {
         for (const ent of this.classes.entities) {
             this.declareEntity(ent);
         }
+        this.declareParts();
         emitAnimatorControllers(out, this.classes.animatorControllers);
         if (this.classes.timeScaled) this.writeMatchTime();
         this.planSystems();
@@ -521,7 +535,12 @@ class Writer {
                 continue;
             }
             names.set(struct.name, "a struct");
-            if (struct.broken) continue; // Said where it is declared
+            if (struct.broken || struct.own === "package") continue; // Said where it is declared; a package's own is its
+            if (struct.own) {
+                out.blank();
+                out.line(0, `struct ${struct.name} { ${struct.fields.map(f => `${purrType(f.type)} ${f.name};`).join(" ")} }`, null);
+                continue;
+            }
             out.blank();
             out.doc(0, struct.doc, struct.node);
             out.line(0, `struct ${struct.name}`, struct.node.name);
@@ -542,6 +561,20 @@ class Writer {
         out.line(0, `component ${ent.name} { }`, ent.node.name);
     }
 
+    /** The components that keep an entity's wheels, and its second colliders the code names: each the part's entity. */
+    private declareParts(): void {
+        const declared = new Set<string>();
+        for (const ent of this.classes.entities) {
+            for (const slot of ent.slots) {
+                if (slot.kind !== "physics" || !slot.part?.kept || declared.has(slot.part.kept)) continue;
+                declared.add(slot.part.kept);
+                this.out.blank();
+                this.out.line(0, `/// The ${slot.key} of an entity: a ${slot.tsName} that is a part of it, on an entity of its own`, slot.node);
+                this.out.line(0, `component ${slot.part.kept} { Entity<${isWheel(slot) ? WHEEL_COMPONENT : slot.purr}> of; }`, slot.node);
+            }
+        }
+    }
+
     /** Attaches extra compound / tilemap `Part` shapes to a spawned `defineEntity`. */
     private attachPartsFunction(ent: SimEntity): void {
         const out = this.out;
@@ -558,10 +591,10 @@ class Writer {
             checker: this.checker, classes: this.classes, tree: this.tree, helperNeeds: this.helperNeeds,
             shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport, use: () => {}, useAny: () => {},
         }, dummyMethod, new Out(), this.problems);
-        const lines = helper.compileEntityParts(ent);
+        const { params, lines } = helper.compileEntityParts(ent);
         if (!lines.length) return;
         out.blank();
-        out.line(0, `Entity<${ent.name}> purrAttachParts_${ent.name}(Entity<${ent.name}> owner)`, ent.node.name);
+        out.line(0, `Entity<${ent.name}> purrAttachParts_${ent.name}(${[`Entity<${ent.name}> owner`, ...params].join(", ")})`, ent.node.name);
         out.line(0, "{", null);
         for (const line of lines) out.line(1, line, ent.node.name);
         out.line(1, "return owner;", ent.node.name);
@@ -697,7 +730,7 @@ class Writer {
         out.line(0, `local event(${method.verified ? "verified " : ""}${method.event} heard) ` +
             `PurrHeard_${cls.name}_${method.name}(${method.isStatic
                 ? method.event === "PlayerJoined" || method.event === "PlayerLeft" || method.changedField?.isStatic ? ""
-                : method.params.filter(p => p.component).map(p => `with ${p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type)}`).join(", ")
+                : method.params.filter(p => p.component).map(p => `with ${asked(p)}`).join(", ")
                 : `with ${cls.name}`}) { }`, method.node.name);
     }
 
@@ -906,21 +939,21 @@ class Writer {
             let literal: ts.Expression = node;
             while (ts.isParenthesizedExpression(literal) || ts.isAsExpression(literal) || ts.isSatisfiesExpression(literal)) literal = literal.expression;
             const struct = type.of;
-            if (!ts.isObjectLiteralExpression(literal)) return refuse(`an object literal with ${struct.name}'s fields, like { ${struct.fields[0]?.name ?? "x"}: ... }`);
+            if (!ts.isObjectLiteralExpression(literal)) return refuse(`an object literal with ${struct.said}'s fields, like { ${struct.fields[0]?.name ?? "x"}: ... }`);
             if (struct.broken) return null;
             const given = new Map<string, ts.Expression>();
             for (const property of literal.properties) {
                 const name = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : null;
-                if (!name || !ts.isPropertyAssignment(property)) return refuse(`a value for each field of ${struct.name}, written field: value`);
+                if (!name || !ts.isPropertyAssignment(property)) return refuse(`a value for each field of ${struct.said}, written field: value`);
                 if (!struct.fields.some(f => f.name === name)) {
-                    return refuse(`a field of ${struct.name} (${struct.fields.map(f => f.name).join(", ")}), and it has no ${name}`);
+                    return refuse(`a field of ${struct.said} (${struct.fields.map(f => f.name).join(", ")}), and it has no ${name}`);
                 }
                 given.set(name, property.initializer);
             }
             const parts: string[] = [];
             for (const field of struct.fields) {
                 const value = given.get(field.name);
-                if (!value) return refuse(`a value for every field of ${struct.name}, and ${field.name} has none`);
+                if (!value) return refuse(`a value for every field of ${struct.said}, and ${field.name} has none`);
                 const before = this.problems.length;
                 const constant = this.constant(value, field.type);
                 if (this.problems.length !== before) return null;
@@ -1214,7 +1247,13 @@ class Writer {
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         needs.appendQueries(params, "parameters");
         if (needs.world) params.push(`${needs.world === 2 ? "mut " : ""}World purrWorld`);
-        for (const p of method.params) params.push(`${purrType(p.type)} ${name(p.name)}`);
+        for (const p of method.params) {
+            // A component of the entity's, which super.drive(body) hands on: one that is a part goes as its own entity
+            const type = !p.component ? purrType(p.type)
+                : p.part ? (p.type.k === "physicsComp" ? `Entity<${purrType(p.type)}>` : purrType(p.type))
+                : `${needs.paramAccess.get(p.name) === 2 ? "mut " : ""}${asked(p)}`;
+            params.push(`${type} ${name(p.name)}`);
+        }
         out.blank();
         if (variant.form === "base") {
             out.line(0, `/// ${cls.name}.${method.name} as a function, for super.${method.name}() in an override` +
@@ -1376,7 +1415,7 @@ class Writer {
         // Sibling / ECS component parameters (`body: Physics3D.Body`, `crate: CrateState`, etc.)
         for (const p of method.params) {
             if (!p.component) continue;
-            const compType = p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type);
+            const compType = asked(p);
             const access = needs.paramAccess.get(p.name) ?? 0;
             if (access === 2) params.push(`mut ${compType} ${name(p.name)}`);
             else if (access === 1) params.push(`${compType} ${name(p.name)}`);
@@ -1440,7 +1479,7 @@ class Writer {
             }
             for (const p of method.params) {
                 if (!p.component) continue;
-                const type = p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type);
+                const type = asked(p);
                 const access = needs.paramAccess.get(p.name) ?? 0;
                 const id = name(p.name);
                 rows.push(access === 1 ? `${type} ${id}` : `with ${type}`);
@@ -1641,6 +1680,16 @@ class Writer {
         }
     }
 
+    /** The member of a wheel that `expr` is or is in (`car.frontLeft.steerAngle`, `wheel.suspensionSpring.spring`). */
+    private wheelMemberIn(expr: ts.Expression): string | null {
+        if (this.classes.physics !== 3) return null;
+        for (let at = expr; ts.isPropertyAccessExpression(at); at = at.expression) {
+            const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(at.expression));
+            if (ownName(this.checker, type.getSymbol()) === "Physics3D.WheelCollider") return at.name.text;
+        }
+        return null;
+    }
+
     /** A view, or a method that hears an event here, is the page's: it reads the match, and doesn't set it. */
     private checkView(method: Pick<SimMethod, "owner" | "params" | "name" | "node" | "eventOf">): void {
         const cls = method.owner;
@@ -1669,7 +1718,16 @@ class Writer {
                     && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
                     ? node.operand : undefined;
             const expr = write ?? (ts.isCallExpression(node) ? node.expression : undefined);
-            if (expr && ts.isPropertyAccessExpression(expr)) {
+            const wheel = expr && this.wheelMemberIn(expr);
+            if (wheel) {
+                // Reached from a parameter, an object of the page's or a variable: a wheel is the match's wherever it is
+                if (write) {
+                    this.problems.push(problemAt("PTS0009", node,
+                        `${wheel} is read-only here. Change it in @simulate or store a @local value.`));
+                } else if (WHEEL_CHANGES.has(wheel)) {
+                    this.problems.push(problemAt("PTS0007", node, `Call ${wheel} in @simulate: it changes the wheel, which is the match's.`));
+                }
+            } else if (expr && ts.isPropertyAccessExpression(expr)) {
                 let access = expr;
                 while (ts.isPropertyAccessExpression(access.expression)) access = access.expression;
                 const base = access.expression;
@@ -1699,8 +1757,10 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
     const file = cls.file;
     const blank: { start: number; end: number }[] = [];
     const whole = (node: ts.Node) => blank.push({ start: node.getStart(file), end: node.end });
-    const components = (m: SimMethod) => m.params.filter(p => p.component).map(({ type }) =>
-        type.k === "entity" && type.of ? type.of.name : type.k === "physicsComp" ? `Box${type.dim}D.${type.purr}` : purrType(type));
+    const components = (m: SimMethod): Asked[] => m.params.filter(p => p.component).map(p => {
+        const of = p.type.k === "physicsComp" ? `Box${p.type.dim}D.${p.type.purr}` : p.type.k === "wheel" ? WHEEL_COMPONENT : asked(p);
+        return p.part ? { part: p.part, of } : of;
+    });
     const withViews = new Set(shown.map(s => s.in.node));
     for (const member of cls.node.members) {
         const decorators = ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : [];
@@ -1770,8 +1830,7 @@ function entityBindingOf(ent: SimEntity): Binding {
         : s.kind === "animator"
             ? { key: s.key, kind: "component" as const, componentName: "Animator.Animated" }
             : {
-                key: s.key, kind: "component" as const, componentName: s.schemaName,
-                ...(s.tsName === "Body" ? { body: s.dim === 3 ? "3d" as const : "2d" as const } : {}),
+                key: s.key, kind: "component" as const, componentName: s.schemaName, ...(s.part ? { part: s.part.kept } : {}),
             });
     const entityViews = ent.slots
         .filter((s): s is Extract<typeof s, { kind: "simulated" }> => s.kind === "simulated")

@@ -1,6 +1,7 @@
 // A game on the page: purr.js runs its program (built by purr web), whose frames the page runs from its own loop
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
-import { bodyView, boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventObject, hostStarted, hostStopped, Input, inputInfo, refreshSimulatedBindings, simulatedInfo, simulatedObject, ViewWaits, } from "./authoring.js";
+import { boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventObject, hostStarted, hostStopped, Input, inputInfo, refreshSimulatedBindings, simulatedInfo, simulatedObject, ViewWaits, } from "./authoring.js";
+import { componentsRead, componentView, partView } from "./components.js";
 import { Authentication, keepAuthenticator, namedAuthenticator } from "./authentication.js";
 import { described, PurrError } from "./errors.js";
 import { described as failure, Output, reportFailure } from "./failure.js";
@@ -1214,19 +1215,15 @@ export class Simulation {
         for (const { type, info, component } of this.classes) {
             const methods = type;
             // Resolve once per layout. Static handlers need no instance of the declaring class.
-            const bindRows = (method, names, waits = null) => {
-                const slots = names.map(name => {
-                    const index = this.typeOf.get(name) ?? -1;
-                    if (index >= 0)
-                        this.markWanted(index);
+            const bindRows = (method, asked, waits = null) => {
+                const slots = asked.map(component => {
+                    // A part's row is its own entity's, found by the component that keeps it: `index` is that one's
+                    const [name, part] = typeof component === "string" ? [component, undefined] : [component.of, component.part];
+                    const index = this.typeOf.get(part ?? name) ?? -1;
+                    for (const wanted of [...part ? [part] : [], ...componentsRead(name)])
+                        this.markWanted(this.typeOf.get(wanted) ?? -1);
                     const script = this.classes.find(c => c.component === index);
-                    const dim = name === "Box3D.Body" ? "3d" : name === "Box2D.Body" ? "2d" : undefined;
-                    if (dim) {
-                        const filter = this.typeOf.get(name.replace(".Body", ".CollisionFilter"));
-                        if (filter !== undefined)
-                            this.markWanted(filter);
-                    }
-                    return { index, script, name, dim };
+                    return { index, script, name, part };
                 });
                 const rows = [];
                 const args = [];
@@ -1241,9 +1238,12 @@ export class Simulation {
                     args.length = 0;
                     for (const value of values)
                         args.push(value);
-                    for (const slot of slots)
-                        args.push(slot.script ? this.objectOf(slot.script.type, entity)
-                            : slot.dim ? bodyView(this, entity, slot.name, slot.dim) : this.cached(entity, slot.index));
+                    for (const slot of slots) {
+                        const value = slot.script ? this.objectOf(slot.script.type, entity) : this.componentOf(entity, slot.name, slot.part);
+                        if (!value)
+                            return;
+                        args.push(value);
+                    }
                     if (!waits) {
                         methods[method].apply(type, args);
                         return;
@@ -1649,6 +1649,10 @@ export class Simulation {
         if (type === undefined)
             return undefined;
         return this.cached(entity, type);
+    }
+    /** @internal SimulatedHost's: one of an entity's built-in components, with the members TypeScript has of it. */
+    componentOf(entity, componentName, part) {
+        return part ? partView(this, entity, part, componentName) : componentView(this, entity, componentName);
     }
     /** @internal SimulatedHost's: live Simulated object for an entity. */
     simulatedFor(type, entity) {
@@ -2069,8 +2073,8 @@ function checkOptions(options, known) {
     if (options.hosting !== undefined && options.hosting !== "consensus" && options.hosting !== "player-hosted") {
         throw new PurrError("PWB0010", `Simulation.load's \`hosting\` must be "consensus" or "player-hosted", not ${described(options.hosting)}`);
     }
-    if (options.region && options.hosting !== "consensus") {
-        throw new PurrError("PWB0010", "Simulation.load's `region` is where a Consensus room opens. Add `hosting: \"consensus\"`, or remove `region`.");
+    if (options.region && options.hosting === "player-hosted") {
+        throw new PurrError("PWB0010", "Simulation.load's `region` is where a Consensus room opens. Remove `region`, or `hosting: \"player-hosted\"`.");
     }
     if (options.checkpoint !== undefined && !(options.checkpoint instanceof Uint8Array)) {
         throw new PurrError("PWB0010", `Simulation.load's \`checkpoint\` must be a Uint8Array from sim.saveCheckpoint(), not ${described(options.checkpoint)}`);
@@ -2318,7 +2322,7 @@ async function boot(game, options, attach, resumes = false) {
     // purr.js still handles ?host, latency and the other page arguments, and skips its own join for --join.
     const initialJoin = resumes || typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("join") ?? "").replace(/[^0-9a-z/]/gi, "");
     const words = initialJoin ? ["--join", initialJoin] : [];
-    if (options.hosting === "consensus")
+    if (options.hosting !== "player-hosted")
         words.push("--hosting", "consensus");
     if (options.region)
         words.push("--region", options.region);

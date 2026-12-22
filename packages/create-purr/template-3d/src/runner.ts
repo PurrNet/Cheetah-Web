@@ -1,7 +1,6 @@
 // The game. Every machine in the match runs this code the same way, tick by tick. Classes that extend Simulated are
-// entities. Their fields and decorated methods belong to the match. main.ts draws them with Three.js.
+// entities. Their fields and decorated methods belong to the match. The page draws them.
 import { command, Events, local, Match, on, simulate, Simulated, Vec3, view, withOwnership, type i32 } from "@purrnet/cheetah";
-import type { Object3D } from "three";
 import { Controls } from "./controls.js";
 
 /** A player's runner. Move with WASD or the arrow keys, or click the ground. */
@@ -50,10 +49,10 @@ export class Runner extends Simulated {
         Runner.spawn({ target: at, position: at, owner: e.player });
     }
 
-    /** Runs every frame on this machine. Bobs the model while the runner moves. */
-    @view bob(model: Object3D) {
+    /** Runs every frame on this machine, once the match has placed the model. Bobs it while the runner moves. */
+    @view bob(model: { position: { y: number } }) {
         this.stride = this.going ? this.stride + 0.3 : 0;
-        model.children[0]?.position.set(0, Math.abs(Math.sin(this.stride)) * 0.15, 0);
+        model.position.y += Math.abs(Math.sin(this.stride)) * 0.15;
     }
 
     /** Removes a player's runner when they leave. */

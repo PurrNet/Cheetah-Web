@@ -54,10 +54,12 @@ export type PType =
     | { readonly k: "event"; readonly name: string; readonly of: SimClass | null; readonly physics?: 2 | 3 }
     /** Physics BodyType enum ("static" | "kinematic" | "dynamic"). */
     | { readonly k: "bodyType" }
-    /** Physics RayHit struct (3D or 2D). */
-    | { readonly k: "rayHit"; readonly dim: 2 | 3 }
+    /** Physics RayHit struct (3D or 2D), or what a wheel stands on (`wheel`: Physics3D.WheelHit). Null where it has no entity. */
+    | { readonly k: "rayHit"; readonly dim: 2 | 3; readonly wheel?: true }
     /** A built-in physics component parameter (e.g. `body: Physics3D.Body`, `box: Physics2D.BoxCollider`). */
     | { readonly k: "physicsComp"; readonly dim: 2 | 3; readonly name: string; readonly purr: string }
+    /** A Physics3D.WheelCollider: a part of its car, an entity of its own, so a value of it is a reference (wheels.ts). */
+    | { readonly k: "wheel" }
     /** A handle to an entity of a `defineEntity` bundle. */
     | { readonly k: "defined"; readonly of: SimEntity };
 
@@ -87,6 +89,7 @@ export const ANIMATOR: PType = { k: "animator" };
 export const ANIM_STATE_INFO: PType = { k: "animStateInfo" };
 export const ANIM_TRANSITION_INFO: PType = { k: "animTransitionInfo" };
 export const PLAYER_CAMERA: PType = { k: "playerCamera" };
+export const WHEEL: PType = { k: "wheel" };
 
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export function purrKeyType(type: PType): string {
@@ -134,8 +137,9 @@ export function purrType(type: PType): string {
     case "input": return type.of.name;
     case "event": return type.name;
     case "bodyType": return "BodyType";
-    case "rayHit": return "RayHit";
+    case "rayHit": return type.wheel ? "Box3D.WheelGround" : "RayHit";
     case "physicsComp": return type.purr;
+    case "wheel": return "Entity<Box3D.Wheel>";
     case "defined": return `Entity<${type.of.name}>`;
     }
 }
@@ -154,7 +158,7 @@ export function spoken(type: PType): string {
     case "enum": return `a ${type.of.name.text} value`;
     case "void": return "nothing";
     case "shared": return type.name;
-    case "struct": return articled(type.of.name);
+    case "struct": return articled(type.of.said);
     case "geoMesh": return "a Geometry.Mesh";
     case "geoBounds": return "a Geometry.Bounds";
     case "navMesh": return "a Navigation.NavMesh";
@@ -182,8 +186,9 @@ export function spoken(type: PType): string {
     case "input": return `a ${type.of.name}`;
     case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
     case "bodyType": return "a BodyType";
-    case "rayHit": return `a Physics${type.dim}D.RayHit`;
+    case "rayHit": return `a Physics${type.dim}D.${type.wheel ? "WheelHit" : "RayHit"}`;
     case "physicsComp": return `a Physics${type.dim}D.${type.name}`;
+    case "wheel": return "a Physics3D.WheelCollider";
     case "defined": return `a ${type.of.name}`;
     }
 }
@@ -204,7 +209,7 @@ export function sameType(a: PType, b: PType): boolean {
     if (a.k === "list" && b.k === "list") return sameType(a.of, b.of);
     if (a.k === "map" && b.k === "map") return sameType(a.key, b.key) && sameType(a.value, b.value);
     if (a.k === "set" && b.k === "set") return sameType(a.of, b.of);
-    if (a.k === "rayHit" && b.k === "rayHit") return a.dim === b.dim;
+    if (a.k === "rayHit" && b.k === "rayHit") return a.dim === b.dim && a.wheel === b.wheel;
     if (a.k === "physicsComp" && b.k === "physicsComp") return a.dim === b.dim && a.name === b.name;
     if (a.k === "defined" && b.k === "defined") return a.of === b.of;
     return true;
@@ -216,6 +221,10 @@ export function sameType(a: PType, b: PType): boolean {
  */
 export interface SimStruct {
     readonly name: string;
+    /** Its name in a message: `name`, or for one of @purrnet/cheetah's own the name it exports it as. */
+    readonly said: string;
+    /** One of @purrnet/cheetah's own (Physics3D.WheelFrictionCurve), and whether the game declares it or a package has it. */
+    readonly own?: "game" | "package";
     readonly node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
     /** In the order they're written. Filled as it is read, so a struct may hold a list of itself. */
     readonly fields: SimStructField[];
@@ -227,8 +236,18 @@ export interface SimStruct {
 export interface SimStructField {
     readonly name: string;
     readonly type: PType;
-    readonly node: ts.PropertySignature;
+    readonly node: ts.Node;
     readonly doc: string;
+}
+
+/** Whether a wheel is anywhere in `type`: what the match can't keep, since a wheel is asked for by its name. */
+export function holdsWheel(type: PType): boolean {
+    switch (type.k) {
+    case "wheel": return true;
+    case "list": case "set": return holdsWheel(type.of);
+    case "map": return holdsWheel(type.key) || holdsWheel(type.value);
+    default: return false;
+    }
 }
 
 /**
@@ -297,6 +316,11 @@ export interface SimParam {
     readonly type: PType;
     /** Sibling / ECS component parameter injected on a @simulate, @on or @command method. */
     readonly component?: "simulated" | "physics" | "animator";
+    /**
+     * For a collider that is a part of the entity (a wheel, a second collider of a kind): the entity's component that
+     * keeps the part, `PurrWheel_frontLeft`, asked for by the name defineEntity gives it.
+     */
+    readonly part?: string;
 }
 
 export interface SimMethod {
@@ -368,6 +392,12 @@ export type SimEntitySlot =
         /** Parsed static option expressions from `new Physics3D.Body({ ... })`, by TS option name. */
         readonly options: ReadonlyMap<string, ts.Expression>;
         readonly node: ts.Node;
+        /**
+         * A collider that is an entity of its own, a part of this one: a wheel, or a second collider of a kind, since an
+         * entity has one component of each. `kept`: the component that keeps which, `PurrWheel_frontLeft`; null where
+         * nothing in the game names the collider.
+         */
+        readonly part?: { readonly kept: string | null };
     }
     | {
         readonly key: string;

@@ -2,8 +2,9 @@
 // what it reaches, which says the parameters of the system, handler, command or function it becomes.
 import ts from "@typescript/typescript6";
 import { ownName } from "./classes.js";
-import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, articled, CARRIED, holdsText, problemAt, purrLocal, purrType, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, WHEEL, articled, CARRIED, holdsText, problemAt, purrLocal, purrType, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
 import { bodyTypePurr, jointCommonFields, jointSpec, mergeTilemapCells, physicsComponentFromOwn, physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS, } from "./physics.js";
+import { FRICTION_DEFAULTS, isWheel, SPRING_FIELDS, WHEEL_CHANGES, WHEEL_COMPONENT, WHEEL_HIT_FIELDS, WHEEL_MEMBERS, WHEEL_METHODS, WHEEL_REFUSED, WHEEL_SUPPORT, } from "./wheels.js";
 function localPose(name) {
     return name === "localPosition" || name === "localRotation" || name === "localScale";
 }
@@ -96,7 +97,8 @@ export class Needs {
             this.world, this.entity, [...this.edits].sort().join(";"),
             this.queries.size ? [...this.queries].map(([name, reads]) => name + Number(reads)).sort().join(";") : "",
             [...this.statics].map(([c, a]) => c.name + a).sort().join(),
-            [...this.components].map(([c, a]) => c.name + a).sort().join(";")].join();
+            [...this.components].map(([c, a]) => c.name + a).sort().join(";"),
+            [...this.paramAccess].map(([p, a]) => p + a).sort().join(";")].join();
     }
 }
 function isWhole(value) {
@@ -251,6 +253,8 @@ export class Code {
     classes;
     tree;
     helperNeeds;
+    /** The entities whose starting value was refused (`const car = Car.spawn({ wrong })`), of which nothing is known. */
+    unknown = new Set();
     shownIndex;
     support;
     customSupport;
@@ -335,13 +339,13 @@ export class Code {
         this.fixedSide = method.kind === "on" && method.eventPhysics !== undefined;
         this.hasMatchedEntity = !method.isStatic || method.params.some(p => p.component !== undefined);
         for (const p of method.params) {
-            this.declare(p.name, p.type, p.node.name, false, true, p.component ? { tsName: p.name, kind: p.component } : undefined);
+            this.declare(p.name, p.type, p.node.name, false, true, p.component ? { tsName: p.name, kind: p.component, ...(p.part ? { part: p.part } : {}) } : undefined);
             if (p.component) {
                 this.needs.paramAccess.set(p.name, 0);
                 if (p.component === "physics" && p.type.k === "physicsComp" && p.type.name === "Body") {
                     this.bodyParamName = p.name;
                 }
-                if (p.component === "physics" && p.type.k === "physicsComp" && p.type.name === "CapsuleCollider") {
+                if (p.component === "physics" && p.type.k === "physicsComp" && p.type.name === "CapsuleCollider" && !p.part) {
                     this.capsuleParamName = p.name;
                 }
             }
@@ -642,10 +646,14 @@ export class Code {
             if (err instanceof Refused) {
                 // Keep the local name in scope so downstream lines don't cascade misleading PTS0003 errors.
                 const tsType = this.checker.getTypeAtLocation(d.name);
-                const fallback = type
+                const struct = this.classes.structOfType(tsType);
+                const fallback = type ?? (struct ? { k: "struct", of: struct } : undefined)
                     ?? ((tsType.flags & ts.TypeFlags.StringLike) !== 0 ? TEXT
                         : (tsType.flags & ts.TypeFlags.BooleanLike) !== 0 ? BOOL : FLOAT);
                 this.declare(d.name.text, fallback, d.name);
+                const symbol = this.checker.getSymbolAtLocation(d.name);
+                if (symbol && !type && this.classes.isReference(d.name))
+                    this.unknown.add(symbol);
             }
             throw err;
         }
@@ -671,11 +679,14 @@ export class Code {
     assigned(name) {
         const symbol = this.checker.getSymbolAtLocation(name);
         let found = false;
-        // What a write changes: items[i], items.length, and struct list fields like nav.vertices change their root
+        // What a write changes: items[i], items.length, and struct list fields like nav.vertices change their root.
+        // runner.hp changes the runner, whatever names it: no variable
         const root = (e) => {
             e = skipOuter(e);
             while (ts.isElementAccessExpression(e) || ts.isPropertyAccessExpression(e)) {
                 e = skipOuter(e.expression);
+                if (this.classes.isReference(e))
+                    return null;
             }
             return e;
         };
@@ -1124,7 +1135,8 @@ export class Code {
             const value = this.expression(expression);
             const type = value.whole !== undefined && value.type.k === "int" ? FLOAT : value.type;
             if (!CARRIED.includes(type.k)) {
-                throw this.refuse("PTS0001", expression, `A View can't use ${expression.getText()} (${spoken(type)}). Read the value you need from it, like hit.damage.`);
+                const like = type.k === "wheel" ? `${expression.getText()}.rpm` : type.k === "rayHit" ? `${expression.getText()}.point` : "hit.damage";
+                throw this.refuse("PTS0001", expression, `A View can't use ${expression.getText()} (${spoken(type)}). Read the value you need from it, like ${like}.`);
             }
             let field = fields.get(value.code);
             if (!field) {
@@ -1157,6 +1169,20 @@ export class Code {
             }
             return isStruct(root) && copied(root);
         };
+        // Whether `e` is a component of the match's a method asked for or holds, or what is read through one: a member of it
+        // is copied, as body.velocity.y, frontLeft.rpm, car.rearLeft.sprungMass, hit.point and wheels[0].rpm are
+        const ofComponent = (e) => {
+            e = skipOuter(e);
+            if (ts.isPropertyAccessExpression(e))
+                return ofComponent(e.expression);
+            const listed = ts.isElementAccessExpression(e) ? skipOuter(e.expression) : e;
+            if (!ts.isIdentifier(listed))
+                return false;
+            let type = outerLocal(listed)?.type;
+            if (listed !== e)
+                type = type?.k === "list" ? type.of : undefined;
+            return !!type && ["physicsComp", "wheel", "animator", "rayHit", "defined"].includes(type.k);
+        };
         const visit = (n) => {
             // A write: of the match's, or of what's copied
             const target = ts.isBinaryExpression(n) && isAssignment(n.operatorToken.kind) ? n.left
@@ -1167,13 +1193,26 @@ export class Code {
                 const t = skipOuter(target);
                 if ((ts.isPropertyAccessExpression(t) && t.expression.kind === ts.SyntaxKind.ThisKeyword
                     && isMatchField(t.name.text)) || (ts.isIdentifier(t) && outerLocal(t))
-                    || (ts.isPropertyAccessExpression(t) && isStruct(t.expression) && copied(t.expression))) {
+                    || (ts.isPropertyAccessExpression(t) && ((isStruct(t.expression) && copied(t.expression)) || ofComponent(t.expression)))) {
                     throw this.refuse("PTS0009", n, `Change ${t.getText()} before View(), or store the result in a @local field.`);
                 }
             }
             if (ts.isPropertyAccessExpression(n)) {
                 const root = n.expression;
                 const name = n.name.text;
+                if (ofComponent(root)) {
+                    if (!ts.isCallExpression(n.parent) || n.parent.expression !== n) {
+                        capture(n);
+                        return;
+                    }
+                    // wheel.groundHit(), and in body.velocity.length() the vector it's called on
+                    const on = skipOuter(root);
+                    if (!ts.isPropertyAccessExpression(on)) {
+                        throw this.refuse("PTS0007", n, `${name} only runs in simulated code. Call it before View() and use its result.`);
+                    }
+                    visit(root);
+                    return;
+                }
                 // this.at.y, here.x: the field that is read is copied, not the struct it is in
                 if (isStruct(root) && copied(root)) {
                     capture(n);
@@ -1407,6 +1446,8 @@ export class Code {
             throw this.refuse("PTS0002", cleanLeft, `Parameters are read-only in simulated code. Copy ${cleanLeft.text} into a let ` +
                 `and change that: let ${cleanLeft.text}2 = ${cleanLeft.text};`);
         }
+        if (this.wheelAssignment(cleanLeft, operator, right, node, indent))
+            return;
         const target = this.target(left);
         if (target.element === "in" && holdsText(target.type, this.classes.shared.fields))
             throw this.elementWhole(left, target.type);
@@ -1563,6 +1604,9 @@ export class Code {
                     }
                     throw this.refuse("PTS0002", node.name, `PurrAnimator.${name} is read-only in simulated code. Only speed and applyRootMotion can be set.`);
                 }
+                if (local.componentParam.part && local.type.k === "physicsComp") {
+                    return this.partTarget(node, local.type.dim, local.type.name, this.partOf(local));
+                }
                 if (local.componentParam.kind === "physics" && local.type.k === "physicsComp") {
                     if (local.type.name === "CharacterController" && (name === "isGrounded" || name === "velocity" || name === "collisionFlags")) {
                         throw this.refuse("PTS0002", node.name, `Physics3D.CharacterController.${name} is read-only. Use move or simpleMove.`);
@@ -1597,7 +1641,7 @@ export class Code {
                 if (local.componentParam.kind === "simulated" && local.type.k === "entity" && local.type.of) {
                     const cls = local.type.of;
                     if (name === "position" || name === "rotation") {
-                        return this.selfPoseTarget(name);
+                        return this.selfPoseTarget(name, node);
                     }
                     const { field, owner } = this.instanceField(cls, name, node);
                     if (owner === cls) {
@@ -1619,6 +1663,8 @@ export class Code {
                 const slot = ent.slots.find(s => s.key === slotKey);
                 if (!slot)
                     throw this.refuse("PTS0002", object.name, `${ent.name} has no component ${slotKey}`);
+                if (baseVal.pendingSpawn)
+                    throw this.queuedWrite(node, baseVal.pendingSpawn, slotKey, name);
                 this.needs.world = 2;
                 if (slot.kind === "animator") {
                     if (name === "speed" || name === "applyRootMotion") {
@@ -1634,6 +1680,8 @@ export class Code {
                 if (slot.tsName === "CharacterController" && (name === "isGrounded" || name === "velocity" || name === "collisionFlags")) {
                     throw this.refuse("PTS0002", node.name, `Physics3D.CharacterController.${name} is read-only. Use move or simpleMove.`);
                 }
+                if (slot.part?.kept)
+                    return this.partTarget(node, slot.dim, slot.tsName, `purrWorld.Get<${slot.part.kept}>(${baseVal.code}).of`);
                 const spec = physicsComponentSpec(slot.dim, slot.tsName);
                 const field = spec?.fields[name];
                 if (!field)
@@ -1659,7 +1707,7 @@ export class Code {
                 return { kind: "plain", code: field.purr, type: field.type };
             }
             if (name === "position" || name === "rotation") {
-                return this.selfPoseTarget(name);
+                return this.selfPoseTarget(name, node);
             }
             const { field, owner } = this.instanceField(cls, name, node);
             this.need(owner, 2);
@@ -1712,6 +1760,12 @@ export class Code {
             if (name === "indices")
                 return { kind: "plain", code: `${entity.code}.indices`, type: { k: "list", of: INT } };
         }
+        if (entity.type.k === "physicsComp") {
+            const of = object.getText();
+            throw this.refuse("PTS0002", node, `${of} is a copy here, so setting its ${name} would change nothing. ` + (this.method.params.some(p => p.name === of)
+                ? `Return the value from ${this.method.name}, and set ${name} in the @simulate or @on method that asks for the ${spoken(entity.type).replace(/^an? /, "")} as a parameter.`
+                : `Set it on the entity's own, like car.body.${name} = ...`));
+        }
         if (entity.type.k !== "entity") {
             throw this.refuse("PTS0002", node, `Can't set a field of ${object.getText()} (${spoken(entity.type)}). Assign a whole new value.`);
         }
@@ -1724,6 +1778,8 @@ export class Code {
             if (this.classes.bodyDimFor(of) === 3) {
                 return { kind: "edit", component: "Body", entity: entity.code, field: name, type: name === "position" ? VEC3 : QUAT };
             }
+            if (this.classes.bodyDimFor(of) === 2)
+                throw this.body2dPose(node, "Set", of);
             return { kind: "edit", component: "Transform", entity: entity.code,
                 field: name === "position" ? (this.classes.parenting ? "position" : "localPosition") : "localRotation", type: name === "position" ? VEC3 : QUAT };
         }
@@ -1741,13 +1797,13 @@ export class Code {
             throw this.refuse("PTS0002", node, from
                 ? `A Map's value is changed by setting it again. Copy it, change it, and set it: const item = { ...${object.getText()}! }; ` +
                     `item.${name} = ...; ${from}.set(key, item);`
-                : `${object.getText()} is a copy of ${articled(struct.name)}, so changing its ${name} changes nothing. Keep it in a variable: ` +
+                : `${object.getText()} is a copy of ${articled(struct.said)}, so changing its ${name} changes nothing. Keep it in a variable: ` +
                     `const item = ${object.getText()}; item.${name} = ...;`);
         }
         if (ts.isIdentifier(object)) {
             const local = this.find(object.text);
             if (local?.given && local.type.k === "struct") {
-                throw this.refuse("PTS0002", node, `${object.text} is a copy the match made of ${articled(struct.name)}, so changing it changes nothing where it came ` +
+                throw this.refuse("PTS0002", node, `${object.text} is a copy the match made of ${articled(struct.said)}, so changing it changes nothing where it came ` +
                     `from. Copy it to a variable and change that: const mine = { ...${object.text} }; mine.${name} = ...;`);
             }
         }
@@ -1756,7 +1812,7 @@ export class Code {
         if (!field) {
             if (struct.broken)
                 throw new Refused(); // Said where the struct is declared
-            throw this.refuse("PTS0002", node.name, `${struct.name} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
+            throw this.refuse("PTS0002", node.name, `${struct.said} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
         }
         const within = base.element ? { element: "in" } : {};
         return base.kind === "plain" ? { ...base, code: `${base.code}.${name}`, type: field.type, ...within }
@@ -1853,9 +1909,20 @@ export class Code {
         const local = `purrWorld.Get<Transform>(${entity}).localRotation`;
         return { type: QUAT, code: this.classes.parenting ? this.rotationChain(entity, true) : local };
     }
+    /**
+     * `this.position` / `this.rotation` of an object with a 2D body, which has no Transform, where its Body alone can say
+     * it. `of`: the class of another object it was asked of.
+     */
+    body2dPose(node, does, of) {
+        return this.refuse("PTS0002", node, `${does} this on the 2D body: take \`body: Physics2D.Body\` as a parameter` +
+            `${of ? ` in a @simulate method of ${of.name}` : ""}, and ` +
+            `${does === "Set" ? "set body.position (a Vec2) or body.angle (radians)" : "read body.angle (radians)"}.`);
+    }
     /** Pose target (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
-    selfPoseTarget(name) {
+    selfPoseTarget(name, node) {
         const type = name === "position" ? VEC3 : QUAT;
+        if (this.classes.bodyDimFor(this.owner) === 2)
+            throw this.body2dPose(node, "Set");
         if (this.bodyParamName && this.classes.physics === 3) {
             this.needs.param(this.bodyParamName, 2);
             return { kind: "plain", code: `${this.purrName(this.bodyParamName)}.${name}`, type };
@@ -1868,9 +1935,21 @@ export class Code {
         return { kind: "plain", code: name === "rotation" ? "purrTransform.localRotation"
                 : this.classes.parenting ? "purrTransform.position" : "purrTransform.localPosition", type };
     }
-    /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
-    selfPoseRead(name) {
+    /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when physics-backed, else Transform. */
+    selfPoseRead(name, node) {
         const type = name === "position" ? VEC3 : QUAT;
+        if (this.classes.bodyDimFor(this.owner) === 2) {
+            if (name === "rotation")
+                throw this.body2dPose(node, "Read");
+            let body = "purrBody";
+            if (this.bodyParamName) {
+                this.needs.param(this.bodyParamName, 1);
+                body = this.purrName(this.bodyParamName);
+            }
+            else
+                this.needs.body = Math.max(this.needs.body, 1);
+            return { code: `float3(${body}.position.x, ${body}.position.y, 0.0)`, type };
+        }
         if (this.bodyParamName && this.classes.physics === 3) {
             this.needs.param(this.bodyParamName, 1);
             return { code: `${this.purrName(this.bodyParamName)}.${name}`, type };
@@ -1890,10 +1969,265 @@ export class Code {
         const clean = skipOuter(expr);
         if (ts.isIdentifier(clean)) {
             const local = this.find(clean.text);
+            const pendingSpawn = local && this.pendingSpawns.get(local);
             if (local?.type.k === "defined")
-                return { code: local.purr, ent: local.type.of };
+                return { code: local.purr, ent: local.type.of, ...(pendingSpawn ? { pendingSpawn } : {}) };
         }
         return null;
+    }
+    /** A write to a part of an entity this code has just spawned, which is only there once the code is over. */
+    queuedWrite(node, spawned, slot, field) {
+        return this.refuse("PTS0002", node, `This spawn is queued, so a write to ${node.getText()} here has no effect. Set it in ` +
+            `${spawned}.spawn({ ${slot}: { ${field}: ... } }) instead.`);
+    }
+    // ---------------------------------------------------------------------------------------- colliders that are parts
+    /** The entity of the collider a parameter asks for by its name: kept by this entity's component, or handed to a function. */
+    partOf(local) {
+        this.needs.param(local.componentParam.tsName, 1);
+        return this.form === "entry" ? `${local.purr}.of` : local.purr;
+    }
+    /** `lid.size = ...`, `crate.lid.size = ...`: a field of a second collider of a kind, on its own entity. */
+    partTarget(node, dim, tsName, part) {
+        const spec = physicsComponentSpec(dim, tsName);
+        const field = spec.fields[node.name.text];
+        if (!field)
+            throw this.refuse("PTS0002", node.name, `Physics${dim}D.${tsName} has no field ${node.name.text}`);
+        this.needs.world = 2;
+        return { kind: "edit", component: spec.purr, entity: part, field: field.purr, type: field.type };
+    }
+    /** Whether TypeScript has `node` as a wheel. */
+    isWheel(node) {
+        if (this.classes.physics !== 3)
+            return false;
+        const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+        return ownName(this.checker, type.getSymbol()) === "Physics3D.WheelCollider";
+    }
+    /** A wheel's Wheel, to read. */
+    wheelRead(wheel) {
+        this.needs.world = Math.max(this.needs.world, 1);
+        return `purrWorld.Get<${WHEEL_COMPONENT}>(${wheel.code})`;
+    }
+    wheelMember(name, node) {
+        const member = Object.hasOwn(WHEEL_MEMBERS, name) ? WHEEL_MEMBERS[name] : undefined;
+        if (member)
+            return member;
+        if (Object.hasOwn(WHEEL_REFUSED, name))
+            throw this.refuse("PTS0002", node.name, `Physics3D.WheelCollider.${name} ${WHEEL_REFUSED[name]}`);
+        throw this.refuse("PTS0002", node.name, WHEEL_METHODS.includes(name) ? `${name} is a method. Call it: ${node.getText()}()`
+            : `Physics3D.WheelCollider has no field ${name}. It has ${Object.keys(WHEEL_MEMBERS).join(", ")}.`);
+    }
+    /** The type of a wheel's member: a curve's and a spring's is a struct of the match's, by TypeScript's own type of it. */
+    wheelType(member, node) {
+        if (typeof member.type !== "string")
+            return member.type;
+        return { k: "struct", of: this.classes.structOfType(this.checker.getTypeAtLocation(node)) };
+    }
+    /** `wheel.rpm`, `car.frontLeft.steerAngle`: read of the wheel, as the last step and the code before left it. */
+    wheelProperty(wheel, node) {
+        const member = this.wheelMember(node.name.text, node);
+        if (member.type === "spring")
+            this.support.add("purrWheelSpring");
+        return { code: member.read(this.wheelRead(wheel)), type: this.wheelType(member, node) };
+    }
+    /**
+     * `wheel.motorTorque = 300`, `wheel.steerAngle += turn`, `wheel.sidewaysFriction.stiffness = 2`: set in an Edit of the
+     * wheel, held to what Unity holds it to. False for what is no wheel's.
+     */
+    wheelAssignment(left, operator, right, node, indent) {
+        if (!ts.isPropertyAccessExpression(left))
+            return false;
+        let access = left;
+        let inner = null;
+        if (!this.isWheel(skipOuter(access.expression))) {
+            // A field of its friction curve or its spring, set where it is
+            const outer = skipOuter(access.expression);
+            if (!ts.isPropertyAccessExpression(outer) || !this.isWheel(skipOuter(outer.expression)))
+                return false;
+            inner = access.name.text;
+            access = outer;
+        }
+        const name = access.name.text;
+        const of = this.wheelMember(name, access);
+        const whole = this.wheelType(of, access);
+        let type = whole;
+        let member = of;
+        if (inner !== null) {
+            if (whole.k !== "struct") {
+                throw this.refuse("PTS0002", node, `Can't set a field of ${access.getText()} (${spoken(whole)}). Assign a whole new value.`);
+            }
+            const field = whole.of.fields.find(f => f.name === inner);
+            if (!field) {
+                throw this.refuse("PTS0002", left.name, `${whole.of.said} has no field ${inner}. It has ${whole.of.fields.map(f => f.name).join(", ")}.`);
+            }
+            const place = `${of.field}.${inner}`;
+            type = field.type;
+            member = of.type === "spring" ? SPRING_FIELDS[inner] : { type, field: place, read: w => `${w}.${place}`, hold: v => v };
+        }
+        if (!member.hold && !member.set) {
+            throw this.refuse("PTS0002", access.name, name === "rpm"
+                ? "Physics3D.WheelCollider.rpm is read-only. Set rotationSpeed, in degrees a second: 6 for each turn a minute."
+                : `Physics3D.WheelCollider.${name} is read-only: it's what the last step left.`);
+        }
+        const object = skipOuter(access.expression);
+        const wheel = this.expression(object);
+        if (wheel.pendingSpawn) {
+            throw this.queuedWrite(left, wheel.pendingSpawn, ts.isPropertyAccessExpression(object) ? object.name.text : object.getText(), name);
+        }
+        const value = this.expression(right, type);
+        if (operator === "=")
+            this.notShared(right, value);
+        else if (!isNumber(type)) {
+            throw this.refuse("PTS0002", node, `${operator} only works on numbers. For ${spoken(type)}, assign the result.`);
+        }
+        const n = ++this.temps, edit = `purrEdit${n}`;
+        let given = operator === "=" ? this.coerce(value, type, right) : this.operand(value, type, right);
+        if (!/^-?[\w.]+$/.test(given)) {
+            // Worked out before the Edit, which has the wheel to itself
+            this.out.line(indent, `${purrType(type)} purrValue${n} = ${given};`, node);
+            given = `purrValue${n}`;
+        }
+        if (of.type === "spring" && inner === null)
+            this.support.add("purrSetWheelSpring");
+        const plain = !!member.hold && member.hold("purr") === "purr";
+        const result = operator === "=" ? given : `${member.read(edit)} ${operator.slice(0, -1)} ${given}`;
+        this.needs.world = 2;
+        this.out.line(indent, this.edit(WHEEL_COMPONENT, wheel.code, edit), node);
+        this.out.line(indent, "{", null);
+        this.out.line(indent + 1, member.set ? `${member.set(edit, result)};`
+            : plain ? `${edit}.${member.field} ${operator} ${given};` : `${edit}.${member.field} = ${member.hold(result)};`, node);
+        this.out.line(indent, "}", null);
+        return true;
+    }
+    /** `wheel.groundHit()`, `wheel.worldPose()`, and what changes the wheel, which is a statement of its own. */
+    wheelMethod(wheel, name, node, callee) {
+        if (WHEEL_CHANGES.has(name)) {
+            if (wheel.pendingSpawn) {
+                throw this.refuse("PTS0002", node, `This spawn is queued, so ${node.getText()} here has no effect. Call it once ${wheel.pendingSpawn} is there, ` +
+                    "in @on(Events.Spawned) of a class on it.");
+            }
+            if (this.statementCall !== node) {
+                throw this.refuse("PTS0002", node, `${name} changes the wheel and gives nothing back, so call it on its own line: ${node.getText()};`);
+            }
+            const args = this.args(node, name === "configureVehicleSubsteps" ? 3 : 0).map((a, i) => this.typed(a, i ? INT : FLOAT));
+            const edit = `purrEdit${++this.temps}`;
+            this.needs.world = 2;
+            this.edits.push(this.edit(WHEEL_COMPONENT, wheel.code, edit));
+            return { code: `Box3D.${name === "resetSprungMasses" ? "ShareWeight" : "ConfigureWheels"}(${[edit, ...args].join(", ")})`, type: VOID };
+        }
+        if (name === "groundHit") {
+            this.args(node, 0);
+            this.needs.physics = Math.max(this.needs.physics, 1);
+            this.support.add("purrGroundHit3D");
+            return { code: `purrGroundHit3D(purrPhysics, ${this.wheelRead(wheel)})`, type: { k: "rayHit", dim: 3, wheel: true } };
+        }
+        if (name === "worldPose") {
+            this.args(node, 0);
+            this.support.add("purrWheelPose");
+            return { code: `purrWheelPose(${this.wheelRead(wheel)}, ${this.wheelBody(wheel)})`,
+                type: { k: "struct", of: this.classes.structOfType(this.checker.getTypeAtLocation(node)) } };
+        }
+        throw this.refuse("PTS0002", callee.name, `Physics3D.WheelCollider has no method ${name}. It has ${WHEEL_METHODS.map(m => `${m}()`).join(", ")}.`);
+    }
+    /** The Body a wheel holds up: this entity's own, the one it was reached through, or the one it's a part of. */
+    wheelBody(wheel) {
+        if (wheel.own)
+            return this.ownBody();
+        this.needs.world = Math.max(this.needs.world, 1);
+        return `purrWorld.Get<Body>(${wheel.ownerEntity ?? `purrWorld.Get<Part>(${wheel.code}).of`})`;
+    }
+    /** This entity's Body, to read. */
+    ownBody() {
+        if (this.bodyParamName) {
+            this.needs.param(this.bodyParamName, 1);
+            return this.purrName(this.bodyParamName);
+        }
+        if (!this.method.isStatic && this.classes.bodyDimFor(this.owner) !== null) {
+            this.needs.body = Math.max(this.needs.body, 1);
+            return "purrBody";
+        }
+        this.needs.world = Math.max(this.needs.world, 1);
+        return `purrWorld.Get<Body>(${this.self()})`;
+    }
+    /** A new wheel, `Box3D.Wheel { ... }`: what defineEntity says of it, then what spawn does, a curve's or a spring's field by field. */
+    wheelComponent(ent, slot, over, body) {
+        const fields = new Map();
+        const nested = new Map();
+        const option = (name, expr) => {
+            const member = Object.hasOwn(WHEEL_MEMBERS, name) ? WHEEL_MEMBERS[name] : undefined;
+            if (!member || (!member.hold && !member.set)) {
+                throw this.refuse("PTS0002", expr, Object.hasOwn(WHEEL_REFUSED, name) ? `Physics3D.WheelCollider.${name} ${WHEEL_REFUSED[name]}`
+                    : `Physics3D.WheelCollider has no option ${name}. It has ${Object.keys(WHEEL_MEMBERS)
+                        .filter(k => WHEEL_MEMBERS[k].hold || WHEEL_MEMBERS[k].set).join(", ")}.`);
+            }
+            if (typeof member.type === "string")
+                return this.wheelValue(name, member.type, expr, nested);
+            const code = this.renderPhysicsOption(expr, member.type);
+            if (name === "sprungMass") {
+                for (const field of ["ownSprungMass", "sprungMass"])
+                    fields.set(field, `Math.Max(${code}, 0)`);
+            }
+            else
+                fields.set(member.field, member.hold(code));
+        };
+        for (const [name, expr] of slot.options)
+            if (name !== "mesh")
+                option(name, expr); // The mesh is the page's
+        for (const [name, expr] of over ?? []) {
+            if (name === "mesh") {
+                throw this.refuse("PTS0002", expr, `A spawn can't set ${slot.key}'s mesh: it's what the page shows, the same for every ${ent.name}. Set it in defineEntity.`);
+            }
+            option(name, expr);
+        }
+        // A wheel meets what its car's body does, but where it says otherwise itself: a body with no layer is on the first,
+        // and Box3D's wheel with none on every one
+        for (const [name, into] of [["layer", "category"], ["mask", "mask"]]) {
+            const expr = body.get(name);
+            if (fields.has(into))
+                continue;
+            if (expr)
+                fields.set(into, this.renderPhysicsOption(expr, INT, true));
+            else if (name === "layer")
+                fields.set(into, "1");
+        }
+        for (const [name, given] of nested) {
+            if (name === "suspensionSpring") {
+                for (const [k, v] of given)
+                    fields.set(SPRING_FIELDS[k].field, SPRING_FIELDS[k].hold(v));
+            }
+            else {
+                fields.set(name, `Box3D.WheelFriction { ${Object.entries(FRICTION_DEFAULTS[name]).map(([k, v]) => `${k} = ${given.get(k) ?? v}`).join(", ")} }`);
+            }
+        }
+        return fields.size ? `${WHEEL_COMPONENT} { ${[...fields].map(([k, v]) => `${k} = ${v}`).join(", ")} }` : WHEEL_COMPONENT;
+    }
+    /** `sidewaysFriction: { stiffness: 1.5 }`: the fields it gives, over those given before. */
+    wheelValue(name, kind, expr, into) {
+        const known = kind === "spring" ? Object.keys(SPRING_FIELDS) : Object.keys(FRICTION_DEFAULTS[name]);
+        const given = into.get(name) ?? new Map();
+        into.set(name, given);
+        const literal = this.classes.constantObject(expr);
+        if (!literal) {
+            // A whole one the code has, in a variable or a field: each of its fields
+            const value = this.expression(expr);
+            if (value.type.k !== "struct" || value.type.of.fields.map(f => f.name).join() !== known.join() || !/^[\w.]+$/.test(value.code)) {
+                throw this.refuse("PTS0002", expr, `Give ${name} an object literal, like ${name}: { ${known.at(-1)}: 1 }`);
+            }
+            for (const k of known)
+                given.set(k, `${value.code}.${k}`);
+            return;
+        }
+        for (const p of literal.properties) {
+            if (ts.isSpreadAssignment(p)) {
+                this.wheelValue(name, kind, p.expression, into);
+                continue;
+            }
+            if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) {
+                throw this.refuse("PTS0002", p, `Write each field of ${name} as field: value`);
+            }
+            if (!known.includes(p.name.text))
+                throw this.refuse("PTS0002", p.name, `${name} has no field ${p.name.text}. It has ${known.join(", ")}.`);
+            given.set(p.name.text, this.typed(ts.isPropertyAssignment(p) ? p.initializer : p.name, FLOAT));
+        }
     }
     /** A field of an entity of `cls`, and the class that declares it: its component holds it. */
     instanceField(cls, name, node) {
@@ -1919,6 +2253,8 @@ export class Code {
         }
         if (value.type.k === "rayHit")
             return `${value.code}.entity != default`;
+        if (value.type.k === "wheel")
+            return `${value.code} != default`;
         // if (found), of a Map's struct that may not be there: an object is true where there is one
         if (value.optional && value.type.k === "struct")
             return `${value.code} != null`;
@@ -2182,7 +2518,7 @@ export class Code {
                 if (type.of.k === "quat")
                     throw this.refuse("PTS0002", node, "A list of Quats can't be searched. Loop over it and use a.equals(b).");
                 if (type.of.k === "struct") {
-                    throw this.refuse("PTS0002", node, `A list of ${type.of.of.name} can't be searched: two structs aren't compared whole. ` +
+                    throw this.refuse("PTS0002", node, `A list of ${type.of.of.said} can't be searched: two structs aren't compared whole. ` +
                         "Loop over it and compare the fields that matter.");
                 }
                 const item = this.coerce(this.expression(node.arguments[0], type.of), type.of, node.arguments[0]);
@@ -2550,18 +2886,18 @@ export class Code {
         for (const property of node.properties) {
             if (ts.isSpreadAssignment(property)) {
                 const from = property.expression.getText();
-                throw this.refuse("PTS0002", property, `{ ...${from} } can only copy a whole ${struct.name}. Copy it, then set what differs: ` +
-                    `const copy: ${struct.name} = { ...${from} }; copy.${struct.fields[0]?.name ?? "field"} = ...;`);
+                throw this.refuse("PTS0002", property, `{ ...${from} } can only copy a whole ${struct.said}. Copy it, then set what differs: ` +
+                    `const copy: ${struct.said} = { ...${from} }; copy.${struct.fields[0]?.name ?? "field"} = ...;`);
             }
             const name = (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))
                 && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : null;
             if (name === null)
-                throw this.refuse("PTS0002", property, `Write each field of ${struct.name} as field: value`);
+                throw this.refuse("PTS0002", property, `Write each field of ${struct.said} as field: value`);
             const field = struct.fields.find(f => f.name === name);
             if (!field) {
                 if (struct.broken)
                     throw new Refused(); // Said where the struct is declared
-                throw this.refuse("PTS0002", property.name, `${struct.name} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
+                throw this.refuse("PTS0002", property.name, `${struct.said} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
             }
             let code;
             if (ts.isPropertyAssignment(property)) {
@@ -2585,7 +2921,7 @@ export class Code {
         if (missing.length) {
             if (struct.broken)
                 throw new Refused();
-            throw this.refuse("PTS0002", node, `${struct.name} is made with every field. Add ${missing.join(", ")}: ` +
+            throw this.refuse("PTS0002", node, `${struct.said} is made with every field. Add ${missing.join(", ")}: ` +
                 `{ ${struct.fields.map(f => f.name + ": ...").join(", ")} }`);
         }
         return { code: `${struct.name} { ${struct.fields.map(f => `${f.name} = ${given.get(f.name)}`).join(", ")} }`, type };
@@ -2614,7 +2950,20 @@ export class Code {
                     return { code: `${local.purr}!`, type: local.type };
                 return { code: local.purr, type: local.type, optional: local.optional };
             }
-            const pendingSpawn = local.type.k === "entity" && this.pendingSpawns.get(local);
+            if (local.componentParam?.part) {
+                const part = this.partOf(local);
+                if (local.type.k !== "physicsComp")
+                    return { code: part, type: local.type, own: true };
+                this.needs.world = Math.max(this.needs.world, 1);
+                return { code: `purrWorld.Get<${local.type.purr}>(${part})`, type: local.type, part };
+            }
+            // Another simulated class of this entity's, as a value: the reference is to this entity
+            if (local.componentParam?.kind === "simulated" && local.type.k === "entity" && local.type.of) {
+                return { code: this.entityAs(local.type.of), type: local.type };
+            }
+            if (local.componentParam)
+                this.needs.param(local.componentParam.tsName, 1); // A body handed on, body.position's too
+            const pendingSpawn = this.pendingSpawns.get(local);
             return { code: local.purr, type: local.type, ...(local.row ? { row: local.row } : {}),
                 ...(pendingSpawn ? { pendingSpawn } : {}),
                 ...(local.rounded ? { rounded: true } : {}) };
@@ -2860,7 +3209,7 @@ export class Code {
                         return { code: "true", type: BOOL };
                     throw this.refuse("PTS0002", node.name, `PurrAnimator has no property ${name} in simulated code`);
                 }
-                if (local.componentParam.kind === "physics" && local.type.k === "physicsComp") {
+                if (local.componentParam.kind === "physics" && local.type.k === "physicsComp" && !local.componentParam.part) {
                     if (local.type.name === "CharacterController" && name === "isGrounded") {
                         this.needs.param(local.componentParam.tsName, 1);
                         return { code: `((${local.purr}.collisionFlags & 4) != 0)`, type: BOOL };
@@ -2890,7 +3239,7 @@ export class Code {
                 if (local.componentParam.kind === "simulated" && local.type.k === "entity" && local.type.of) {
                     const cls = local.type.of;
                     if (name === "position" || name === "rotation")
-                        return this.selfPoseRead(name);
+                        return this.selfPoseRead(name, node);
                     if (name === "owner") {
                         this.needs.world = Math.max(this.needs.world, 1);
                         return { code: `purrWorld.Get<Owner>(${this.self()}).player`, type: PLAYER };
@@ -2914,7 +3263,7 @@ export class Code {
                 return { code: field.purr, type: field.type };
             }
             if (name === "position" || name === "rotation") {
-                return this.selfPoseRead(name);
+                return this.selfPoseRead(name, node);
             }
             if (name === "owner") {
                 this.needs.world = Math.max(this.needs.world, 1);
@@ -2971,8 +3320,15 @@ export class Code {
                     return { code: `${value.code}.player`, type: PLAYER };
                 break;
             }
+            case "wheel": return this.wheelProperty(value, node);
             case "rayHit": {
                 const dim = value.type.dim;
+                if (value.type.wheel) {
+                    const field = Object.hasOwn(WHEEL_HIT_FIELDS, name) ? WHEEL_HIT_FIELDS[name] : undefined;
+                    if (field)
+                        return { code: `${value.code}.${field[0]}`, type: field[1] };
+                    break;
+                }
                 if (name === "entity" || name === "part")
                     return { code: `${value.code}.${name}`, type: { k: "entity", of: null } };
                 if (name === "point" || name === "normal")
@@ -3012,6 +3368,14 @@ export class Code {
                         this.needs.world = Math.max(this.needs.world, 1);
                         return { code: `purrWorld.Get<Animator.Animated>(${value.code})`, type: ANIMATOR, ownerEntity: value.code };
                     }
+                    if (slot.part?.kept) {
+                        // An entity of its own, which the car keeps
+                        this.needs.world = Math.max(this.needs.world, 1);
+                        const part = `purrWorld.Get<${slot.part.kept}>(${value.code}).of`;
+                        const pending = value.pendingSpawn ? { pendingSpawn: value.pendingSpawn } : {};
+                        return isWheel(slot) ? { code: part, type: WHEEL, ownerEntity: value.code, ...pending }
+                            : { code: `purrWorld.Get<${slot.purr}>(${part})`, type: { k: "physicsComp", dim: slot.dim, name: slot.tsName, purr: slot.purr }, part };
+                    }
                     if (slot.tsName !== "TilemapCollider") {
                         this.needs.world = Math.max(this.needs.world, 1);
                         return {
@@ -3028,6 +3392,9 @@ export class Code {
                     }
                     if (ent.hasBody && ent.physics === 2 && name === "position") {
                         return { code: `float3(purrWorld.Get<Body>(${value.code}).position.x, purrWorld.Get<Body>(${value.code}).position.y, 0.0)`, type: VEC3 };
+                    }
+                    if (ent.hasBody && ent.physics === 2) {
+                        throw this.refuse("PTS0002", node, `Read this on the 2D body: ${object.getText()}.body.angle (radians).`);
                     }
                     return this.otherPose(value.code, name);
                 }
@@ -3112,7 +3479,7 @@ export class Code {
                     return { code: `${from.code}.${name}`, type: field.type };
                 if (struct.broken)
                     throw new Refused(); // Said where the struct is declared
-                throw this.refuse("PTS0002", node.name, `${struct.name} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
+                throw this.refuse("PTS0002", node.name, `${struct.said} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
             }
             case "geoMesh":
                 this.classes.usesGeometry = true;
@@ -3234,6 +3601,11 @@ export class Code {
                     this.needs.world = Math.max(this.needs.world, 1);
                     if (this.classes.bodyDimFor(cls) === 3) {
                         return { code: `purrWorld.Get<Body>(${value.code}).${name}`, type: name === "position" ? VEC3 : QUAT };
+                    }
+                    if (this.classes.bodyDimFor(cls) === 2) {
+                        if (name === "rotation")
+                            throw this.body2dPose(node, "Read", cls);
+                        return { code: `float3(purrWorld.Get<Body>(${value.code}).position.x, purrWorld.Get<Body>(${value.code}).position.y, 0.0)`, type: VEC3 };
                     }
                     return this.otherPose(value.code, name);
                 }
@@ -3508,6 +3880,8 @@ export class Code {
             const value = this.expression(object);
             if (value.optional && !(value.type.k === "map" || value.type.k === "list" || value.type.k === "set"))
                 throw this.mayBeMissing(value, object);
+            if (value.type.k === "wheel")
+                return this.wheelMethod(value, name, node, callee);
             if (value.type.k === "camera" || value.type.k === "ray")
                 return this.cameraMethod(value, name, node);
             if (isVector(value.type) || value.type.k === "quat")
@@ -4161,12 +4535,19 @@ export class Code {
         const bodySlot = ent.slots.find((s) => s.kind === "physics" && s.tsName === "Body");
         const controllerSlot = ent.slots.find((s) => s.kind === "physics" && s.tsName === "CharacterController");
         const attached = new Set();
+        const bodyOptions = new Map(bodySlot?.options);
         if (bodySlot) {
             const merged = new Map(bodySlot.options);
             const ov = slotOverrides.get(bodySlot.key);
             if (ov)
                 for (const [k, v] of ov)
                     merged.set(k, v);
+            for (const [k, v] of merged)
+                bodyOptions.set(k, v);
+            const type = ov?.get("type");
+            if (type && ent.slots.some(isWheel) && this.classes.constantText(type) === "static") {
+                throw this.refuse("PTS0004", type, `A static body never moves, so ${ent.name}'s wheels would do nothing. Use type: "dynamic".`);
+            }
             const spec = physicsComponentSpec(bodySlot.dim, "Body");
             const bodyFields = [];
             const filterFields = [];
@@ -4252,6 +4633,7 @@ export class Code {
         }
         // 3. Colliders: first of each Purr shape kind goes on Spawn(...); any extras go into purrAttachParts_<Name>
         let hasExtraParts = false;
+        const kept = [];
         for (const slot of ent.slots) {
             if (slot.kind !== "physics" || slot.tsName === "Body" || slot.tsName === "CharacterController")
                 continue;
@@ -4268,21 +4650,24 @@ export class Code {
                 }
                 continue;
             }
-            if (!attached.has(slot.purr)) {
+            const merged = new Map(slot.options);
+            const ov = slotOverrides.get(slot.key);
+            if (ov && !isWheel(slot))
+                for (const [k, v] of ov)
+                    merged.set(k, v);
+            if (!slot.part) {
                 attached.add(slot.purr);
-                const merged = new Map(slot.options);
-                const ov = slotOverrides.get(slot.key);
-                if (ov)
-                    for (const [k, v] of ov)
-                        merged.set(k, v);
                 parts.push(this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, merged));
+                continue;
             }
-            else {
-                if (slotOverrides.has(slot.key)) {
-                    throw this.refuse("PTS0002", node, `${ent.name}.${slot.key} is an extra collider and can't be changed in spawn. Set it in defineEntity.`);
-                }
-                hasExtraParts = true;
-            }
+            hasExtraParts = true;
+            if (!slot.part.kept)
+                continue;
+            // Spawned with the entity, which keeps which it is from its first event on; purrAttachParts_ says whose it is
+            const made = isWheel(slot) ? this.wheelComponent(ent, slot, ov, bodyOptions) : this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, merged);
+            const part = `purrPart${++this.temps}`;
+            kept.push(part);
+            parts.push(`${slot.part.kept} { of = ${this.partMaker(slot)}(${made}, out var ${part}) }`);
         }
         // 3b. PurrAnimator slots
         for (const slot of ent.slots) {
@@ -4327,9 +4712,21 @@ export class Code {
         let spawned = `Spawn(${parts.join(", ")})`;
         if (hasExtraParts) {
             this.needs.attachParts.add(ent);
-            spawned = `purrAttachParts_${ent.name}(${spawned})`;
+            spawned = `purrAttachParts_${ent.name}(${[spawned, ...kept].join(", ")})`;
         }
-        return this.parentSpawn({ code: spawned, type: { k: "defined", of: ent } }, parent, world);
+        return { ...this.parentSpawn({ code: spawned, type: { k: "defined", of: ent } }, parent, world), pendingSpawn: ent.name };
+    }
+    /** The function that spawns a kind of collider as a part, and hands it back twice: to the component that keeps it, and by `out`. */
+    partMaker(slot) {
+        const name = `purrPart_${slot.purr}`, type = isWheel(slot) ? WHEEL_COMPONENT : slot.purr;
+        this.customSupport.set(name, [
+            `Entity<${type}> ${name}(${type} shape, out Entity<${type}> part)`,
+            "{",
+            "    part = Spawn(Part, shape);",
+            "    return part;",
+            "}",
+        ]);
+        return name;
     }
     /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
     renderPhysicsOption(expr, type, asLong) {
@@ -4456,6 +4853,9 @@ export class Code {
     /** Resolves an `EntityTarget` expression (`this`, `crate`, `body`, `floor`, `e.other`) to a Purr `Entity` expression. */
     entityTargetCode(expr) {
         const clean = skipOuter(expr);
+        if (this.isWheel(clean)) {
+            throw this.refuse("PTS0002", expr, "A wheel is a ray down to the ground, with no body and no shape of its own: use its car, like this or the entity.");
+        }
         if (clean.kind === ts.SyntaxKind.ThisKeyword)
             return this.self();
         if (ts.isIdentifier(clean)) {
@@ -4490,23 +4890,15 @@ export class Code {
                 return `purrWorld.Get<Body>(${this.self()})`;
             }
         }
-        if (clean.kind === ts.SyntaxKind.ThisKeyword) {
-            if (this.bodyParamName) {
-                this.needs.param(this.bodyParamName, 1);
-                return this.purrName(this.bodyParamName);
-            }
-            if (this.classes.bodyDimFor(this.owner) !== null) {
-                this.needs.body = Math.max(this.needs.body, 1);
-                return "purrBody";
-            }
-            this.needs.world = Math.max(this.needs.world, 1);
-            return `purrWorld.Get<Body>(${this.self()})`;
-        }
+        if (clean.kind === ts.SyntaxKind.ThisKeyword)
+            return this.ownBody();
         const v = this.expression(expr);
         if (v.code === "default")
             return "default";
         if (v.type.k === "physicsComp" && v.type.name === "Body")
             return v.code;
+        if (v.type.k === "wheel")
+            return this.wheelBody(v);
         if (v.type.k === "entity" || v.type.k === "defined") {
             this.needs.world = Math.max(this.needs.world, 1);
             return `purrWorld.Get<Body>(${v.code})`;
@@ -4739,8 +5131,7 @@ export class Code {
                 filterStr = `, CollisionFilter { ${filterFields.join(", ")} }`;
         }
         const attached = new Set();
-        if (ent.slots.some(s => s.kind === "physics" && s.tsName === "CharacterController"))
-            attached.add("Capsule");
+        const params = [];
         const lines = [];
         for (const slot of ent.slots) {
             if (slot.kind !== "physics" || slot.tsName === "Body" || slot.tsName === "CharacterController")
@@ -4755,15 +5146,22 @@ export class Code {
                 }
                 continue;
             }
-            if (!attached.has(slot.purr)) {
+            if (!slot.part) {
                 attached.add(slot.purr);
+            }
+            else if (slot.part.kept) {
+                const part = purrLocal(slot.key, this.classes.all);
+                params.push(`Entity<${isWheel(slot) ? WHEEL_COMPONENT : slot.purr}> ${part}`);
+                lines.push(`${part}.Add(Part { of = owner });`);
+                if (filterStr && !isWheel(slot))
+                    lines.push(`${part}.Add(${filterStr.slice(2)});`);
             }
             else {
                 const comp = this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, slot.options);
                 lines.push(`Spawn(Part { of = owner }, ${comp}${filterStr});`);
             }
         }
-        return lines;
+        return { params, lines };
     }
     /**
      * A call of a function: a method on this entity (the body the class the code is compiled for runs), through
@@ -4791,8 +5189,25 @@ export class Code {
                 ? `${this.method.name} can't call abstract ${method.name} here. Call it from @simulate or @on(...) in each subclass.`
                 : `Implement ${method.owner.name}.${method.name} in ${this.runsFor.name}.`);
         }
-        const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i].type));
         const needs = this.helperNeeds.get(variant.key) ?? new Needs();
+        const args = this.args(node, method.params.length).map((a, i) => {
+            const p = method.params[i];
+            if (!p.component || p.type.k === "wheel")
+                return this.typed(a, p.type);
+            // super.drive(body): a component of this entity's, which the method above reads and changes as this one's own
+            const id = skipOuter(a);
+            const local = ts.isIdentifier(id) ? this.find(id.text) : undefined;
+            if (!local?.componentParam || !sameType(local.type, p.type) || !local.componentParam.part !== !p.part) {
+                const type = p.node.type?.getText() ?? spoken(p.type);
+                throw this.refuse("PTS0002", a, `super.${method.name}() runs on this entity, so its ${p.name} is this entity's too. ` +
+                    `Ask for it in ${this.method.name}(${p.name}: ${type}) and pass that.`);
+            }
+            // A collider that is a part goes as its own entity
+            if (p.part)
+                return this.expression(a).part ?? local.purr;
+            this.needs.param(local.componentParam.tsName, Math.max(1, needs.paramAccess.get(p.name) ?? 0));
+            return local.purr;
+        });
         if (this.isInput && needs.queries.size) {
             throw this.refuse("PTS0002", node, `${method.name} reads the match's entities. Call it in simulated code, outside the input's sample.`);
         }
@@ -5705,7 +6120,8 @@ export class Code {
                     type: BOOL };
             }
             const isEntLike = (t) => t.k === "entity" || t.k === "defined";
-            const same = (leftValue.type.k === "enum" ? sameType(leftValue.type, rightValue.type) : leftValue.type.k === rightValue.type.k)
+            const wheels = (a, b) => a.type.k === "wheel" && (b.type.k === "wheel" || b.code === "default");
+            const same = wheels(leftValue, rightValue) || wheels(rightValue, leftValue) || (leftValue.type.k === "enum" ? sameType(leftValue.type, rightValue.type) : leftValue.type.k === rightValue.type.k)
                 || (isEntLike(leftValue.type) && (isEntLike(rightValue.type) || rightValue.code === "default"))
                 || (isEntLike(rightValue.type) && (isEntLike(leftValue.type) || leftValue.code === "default"));
             if (!same) {
@@ -5765,6 +6181,8 @@ export class Code {
             const inner = this.expression(node.operand, BOOL);
             if (inner.type.k === "rayHit")
                 return { code: `${inner.code}.entity == default`, type: BOOL };
+            if (inner.type.k === "wheel")
+                return { code: `${inner.code} == default`, type: BOOL };
             // `if (!p) return;`: whether a value that may be missing is (see condition)
             if (inner.optional && inner.type.k !== "bool" && inner.type.k !== "text" && !isNumber(inner.type)) {
                 return { code: `${inner.code} == null`, type: BOOL };
@@ -5803,9 +6221,10 @@ export class Code {
     common(a, b, node) {
         if (isNumber(a.type) && isNumber(b.type))
             return this.arith(a, b);
-        if (a.type.k === "entity" && b.code === "default")
+        const nothing = (of, other) => ["entity", "defined", "rayHit", "wheel"].includes(of.type.k) && other.code === "default";
+        if (nothing(a, b))
             return a.type;
-        if (b.type.k === "entity" && a.code === "default")
+        if (nothing(b, a))
             return b.type;
         if (a.type.k !== b.type.k || ((a.type.k === "enum" || a.type.k === "struct") && !sameType(a.type, b.type))) {
             throw this.refuse("PTS0002", node, `Both sides need the same type. These are ${spoken(a.type)} and ${spoken(b.type)}.`);
@@ -5859,7 +6278,7 @@ export class Code {
         }
         if (type.k === "rayHit" && value.code === "default")
             return "default";
-        if (type.k === "defined" && value.code === "default")
+        if ((type.k === "defined" || type.k === "wheel") && value.code === "default")
             return "default";
         if (type.k === "int") {
             if (value.type.k === "int")
@@ -5895,7 +6314,7 @@ export class Code {
                 return `Entity<${type.of.name}>(${value.code})`;
             throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
         }
-        if ((type.k === "list" || type.k === "map" || type.k === "set" || type.k === "enum" || type.k === "struct") && value.type.k === type.k && !sameType(type, value.type)) {
+        if ((type.k === "list" || type.k === "map" || type.k === "set" || type.k === "enum" || type.k === "struct" || type.k === "rayHit") && value.type.k === type.k && !sameType(type, value.type)) {
             throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
         }
         if (type.k === value.type.k)
@@ -5982,8 +6401,16 @@ export class Code {
         return purr;
     }
     refuse(code, node, message) {
-        this.problems.push(problemAt(code, node, message));
+        if (!this.unknown.size || !this.ofUnknown(node))
+            this.problems.push(problemAt(code, node, message));
         return new Refused(message);
+    }
+    /** Whether the expression `node` is in uses a variable whose own value was refused: that was said, and this follows from it. */
+    ofUnknown(node) {
+        while (ts.isExpression(node.parent) || ts.isPropertyAssignment(node.parent) || ts.isSpreadAssignment(node.parent))
+            node = node.parent;
+        const uses = (n) => (ts.isIdentifier(n) && this.unknown.has(this.checker.getSymbolAtLocation(n))) || !!ts.forEachChild(n, uses);
+        return uses(node);
     }
 }
 /** The statics a method reaches, in one order: its parameters' and its calls' arguments'. */
@@ -6060,6 +6487,7 @@ export function zeroOf(type) {
 }
 /** Functions the lowering's code calls where TypeScript's meaning takes more than one of Purr's: written once. */
 export const SUPPORT = {
+    ...WHEEL_SUPPORT,
     // The page's camera (PurrPageCamera, written by the page each frame) asked about a place on the screen: in clip
     // space z goes from -1 at the near plane to 1 at the far one, as WebGL's and Three.js's
     purrRay: [

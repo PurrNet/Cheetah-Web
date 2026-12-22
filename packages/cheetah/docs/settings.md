@@ -30,7 +30,7 @@ export default defineConfig({
 | `tickRate` | Tick rate. `Match.deltaTime` is one tick | `60` |
 | `maxPlayers` | Max players | `16` |
 | `maxRewind` | Max rewind, in seconds | `0` |
-| `hostMigration` | Host migration. It works in relay rooms | `false` |
+| `hostMigration` | Host migration. It works in Player Hosted rooms | `false` |
 | `authenticator` | Who may join: the module of your `MatchAuthenticator`, like `"./src/auth.ts"`. A dedicated server built with `purr-server` uses the same one | anyone can join |
 | `title` | The game's name | the name in `package.json` |
 

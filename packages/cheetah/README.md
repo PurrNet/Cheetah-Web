@@ -2,7 +2,7 @@
 
 Deterministic, server-authoritative, predicted, and rolled-back multiplayer simulation for web games, written in TypeScript and compiled to WebAssembly by `@purrnet/vite`.
 
-Draws nothing by itself. Pair with [`@purrnet/three`](https://www.npmjs.com/package/@purrnet/three) to render with Three.js, or drive `Simulation` directly from your own renderer.
+Draws nothing by itself. Pair with [`@purrnet/three`](https://www.npmjs.com/package/@purrnet/three) to render with Three.js, [`@purrnet/r3f`](https://www.npmjs.com/package/@purrnet/r3f) with React Three Fiber, [`@purrnet/babylon`](https://www.npmjs.com/package/@purrnet/babylon) with Babylon.js, [`@purrnet/pixi`](https://www.npmjs.com/package/@purrnet/pixi) with PixiJS or [`@purrnet/phaser`](https://www.npmjs.com/package/@purrnet/phaser) with Phaser, or drive `Simulation` directly from your own renderer.
 
 More pages, in `docs/`: [Testing a game](https://purrnet.github.io/Cheetah/testing.html?engine=web) (headless checks, two machines), [What only this machine shows](https://purrnet.github.io/Cheetah/views.html?engine=web), [Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web), [The match clock, pausing and slow motion](https://purrnet.github.io/Cheetah/time-scale.html?engine=web), [Sharing simulation libraries](https://purrnet.github.io/Cheetah/shared-libraries.html?engine=web), [Trying simulation edits together](https://purrnet.github.io/Cheetah/shared-play.html?engine=web), [Playing together with Consensus](https://purrnet.github.io/Cheetah/consensus.html?engine=web). The build's options are in [`@purrnet/vite`](https://www.npmjs.com/package/@purrnet/vite).
 
@@ -355,20 +355,20 @@ Session.onDisconnected(({ reason, message }) => {
 | `room` | The code others join with, or `""` |
 | `onDisconnected(listener)` | Calls `listener({ reason, message })` when this machine leaves, is removed or can't join; returns a function that stops it ([reasons](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)) |
 
-Rooms go through PurrLay, PurrNet's relay. With no `projectKey` the match uses PurrLay's anonymous development relay: nothing to sign up for while you build and test. A released game passes its PurrNet project's key (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
+Rooms go through PurrLay, PurrNet's relay. On the pages of `npm run dev` they work with nothing to sign up for. A built page can't open or join rooms until you pass the public key of a free project from [purrnet.dev](https://purrnet.dev) (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280", hosting: "player-hosted" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
 
 ### Consensus rooms
 
-By default the player who opens a match runs it for everyone. In a Consensus room no player hosts, so the match goes on when any of them leaves. It needs a project from [purrnet.dev](https://purrnet.dev):
+By default rooms are Consensus rooms: no player hosts, so the match goes on when any of them leaves. With `hosting: "player-hosted"` the player who opens a match runs it for everyone, which a game needs that checks who joins or hides state from players.
 
 ```ts
-const sim = await Simulation.load(game, { hosting: "consensus", projectKey: "pk_pub_..." });
+const sim = await Simulation.load(game, { projectKey: "pk_pub_..." });
 Session.open();          // a new match in a new room; Session.room has its code
 Session.join(roomCode);  // join it, or take your seat back after a lost connection
 ```
 
 - What you played alone before `Session.open()` isn't kept. Your match runs until the room lets you in. If it can't open, `Session.onDisconnected` hears `"denied"` with what to do.
-- Up to 32 players, and up to 254 bytes in a player's `Input`.
+- Up to 64 players, and up to 254 bytes in a player's `Input`.
 - `region: "france"` picks where rooms open. By default, the region that answers first is used.
 - A room runs the exact build it was opened with. A change you save waits until the page leaves the room.
 - The project must know your build. `npm run dev` and `npm run build` register it: the first time, the dev server gives a link to sign in to purrnet.dev ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#consensus-rooms)).
@@ -498,8 +498,8 @@ along −Z and on the left when it looks along +Z.
 | `canvas` | The element the game is played on (`renderer.domElement`): the mouse, touches and screen size are measured on it. Default: the window |
 | `camera` | The camera the page draws with, which `devices.camera` asks in an input's `sample` ([Aiming with the pointer](#aiming-with-the-pointer)). `@purrnet/three` needs none |
 | `relay` | Address of another relay to use instead of PurrLay |
-| `projectKey` | The PurrNet project's public key, for rooms on PurrLay. Without it, rooms use the anonymous development relay |
-| `hosting` | `"player-hosted"` (default) or `"consensus"`, a room no player hosts ([Consensus rooms](#consensus-rooms)) |
+| `projectKey` | The PurrNet project's public key, for rooms on PurrLay. Without it, rooms work on the dev server's pages only |
+| `hosting` | `"consensus"` (default), a room no player hosts ([Consensus rooms](#consensus-rooms)), or `"player-hosted"` |
 | `region` | Where a Consensus room opens, like `"france"`. Default: the region that answers first |
 | `desyncCheck` | Runs every tick twice and reports fields that differ as errors in the console, to find nondeterministic code |
 | `timeTravel` | `{ keepSeconds }`: keeps recent ticks for `pause()`, `showTick(...)`, `recording()` |
@@ -601,6 +601,8 @@ export const PlayerEntity = defineEntity({
 ```
 
 - `BoxCollider` `size` is **full width & height** (or full width/height/depth in 3D, not half-extents).
+- **Wheels**: `frontLeft: new Physics3D.WheelCollider({ center, radius, mesh: "WheelFL" })` beside a `Physics3D.Body` is a wheel of the car, with Unity's members in camelCase. A method asks for it by that name: `drive(frontLeft: Physics3D.WheelCollider) { frontLeft.motorTorque = 1500; }`. `wheel.groundHit()` is what it stands on, or `null` in the air. `@purrnet/three` moves the model's object named by `mesh`. See `docs/cars.md`.
+- **A second collider of a kind** is asked for by its name too: with `box` and `top` both a `Physics3D.BoxCollider`, `@simulate step(top: Physics3D.BoxCollider)` is handed the `top`.
 - **Breakable 3D joints**: pass `breakForce` / `breakTorque` to `Physics3D.fixedJoint`, `hingeJoint`, `distanceJoint`, etc. and handle `@on(Physics3D.JointBroke)` on the connected simulated class.
 - **Host migration & dedicated servers**: pass `hostMigration: true` to `purr({ tickRate: 60, hostMigration: true })` (and `buildDedicatedServer`) for PurrLay room handover when the host leaves (mutually exclusive with `Visibility` / `Chunks` state hiding. Use a dedicated server for matches that hide state); `@purrnet/vite` automatically sets `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers on `vite dev` and `vite preview` for threaded WASM. To join a dedicated server from multiple web clients, client 1 calls `Session.join(`${serverCode}/0`)` to allocate a match, reads `sim.status.room` (`"${serverCode}/${matchId}"`), and client 2 calls `Session.join(matchRoom)`.
 - Raycast signatures: both `Physics2D.raycast(from, to, opts?)` and `Physics3D.raycast(from, to, opts?)` cast from start point `from` to end point `to`.

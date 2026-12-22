@@ -39,7 +39,7 @@ export const sim = await Simulation.load(game, {
     canvas: renderer.domElement,
     desyncCheck: params.has("desync"),
     timeTravel: { keepSeconds: 10 },   // the last ten seconds kept for time travel, from the first tick
-    ...(relay ? { relay } : {}),
+    ...(relay ? { relay, hosting: "player-hosted" } : {}),
 });
 // Simulation.load handles ?host and ?join=CODE. Only a custom invite needs a manual join.
 const invite = params.get("invite");
@@ -160,9 +160,9 @@ try {
 - **One browser per machine.** Launch the browser once per machine, as above. Two tabs of one browser are two
   machines only while both are in front: a tab in the background stops `requestAnimationFrame`, so its `sim.frame()`,
   its ticks and its input stop with it.
-- **The relay.** Rooms go through PurrLay, PurrNet's relay. Without a `projectKey` in `Simulation.load`, a room uses
-  PurrLay's anonymous development relay: nothing to set up, but the test needs the internet. A test with no internet
-  runs a relay of its own: start `npx purr-relay` (it comes with `@purrnet/vite`, and prints its address first, like
+- **The relay.** Rooms go through PurrLay, PurrNet's relay. Without a `projectKey` in `Simulation.load`, rooms
+  work on the dev server's pages only, and the test needs the internet. A test with no internet, or of a built page with
+  no project, runs a relay of its own, where matches are Player Hosted: start `npx purr-relay` (it comes with `@purrnet/vite`, and prints its address first, like
   `ws://192.168.1.20:5280`), and give both pages that address, `?host&relay=ws://...` and `?join=CODE&relay=ws://...`
   with the hooks above. With `PURR_HIDDEN=1` it listens on this machine alone and prints `ws://127.0.0.1:5280`;
   `PORT=0` gives it any free port.

@@ -6,6 +6,9 @@ Out of the box anyone who has your game can join a match. To let in only people 
 password), write one class with two halves. The **joining machine** makes a proof, and the **machine that hosts** checks
 it and returns the player's account, or why they can't join.
 
+That takes a machine that hosts, and rooms have none by default. Load the page with
+`Simulation.load(game, { hosting: "player-hosted" })`, or run a [dedicated server](network.md#dedicated-servers).
+
 ```ts
 import { AuthenticationResult, MatchAuthenticator } from "@purrnet/cheetah";
 

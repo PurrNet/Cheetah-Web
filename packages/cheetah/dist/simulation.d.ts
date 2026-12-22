@@ -49,12 +49,12 @@ export interface TravelInfo {
 export interface LoadOptions {
     /** Address of another relay to use instead of PurrLay. */
     readonly relay?: string;
-    /** The PurrNet project's public key, for rooms on PurrLay. */
+    /** The PurrNet project's public key, for rooms on PurrLay. A released page needs one: without it, rooms work on the dev server's pages alone. */
     readonly projectKey?: string;
     /**
      * How others join a match opened with `Session.open()`. "consensus": no player hosts, so the match goes on when any of
-     * them leaves. It needs a `projectKey`. "player-hosted": the player who opens the match runs it for everyone.
-     * Default: "player-hosted".
+     * them leaves. A released page needs a `projectKey` for it. "player-hosted": the player who opens the match runs it
+     * for everyone. Default: "consensus".
      */
     readonly hosting?: "consensus" | "player-hosted";
     /** Where a Consensus room opens, like "france". Default: the region that answers first. */
@@ -554,6 +554,8 @@ export declare class Simulation implements SimulatedHost {
     valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
     /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
+    /** @internal SimulatedHost's: one of an entity's built-in components, with the members TypeScript has of it. */
+    componentOf(entity: object, componentName: string, part?: string | null): object | undefined;
     /** @internal SimulatedHost's: live Simulated object for an entity. */
     simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T;
     /** @internal SimulatedHost's. */

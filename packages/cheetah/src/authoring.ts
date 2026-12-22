@@ -696,7 +696,7 @@ export interface SimulatedInfo {
     readonly commands: Readonly<Record<string, { readonly command: Command; readonly values: Readonly<Record<string, string>> }>>;
     readonly views: readonly string[];
     /** `waits`: an `async` one, which isn't called again for an entity while its last call there waits. */
-    readonly staticViews?: readonly { readonly method: string; readonly components: readonly string[]; readonly waits?: boolean }[];
+    readonly staticViews?: readonly { readonly method: string; readonly components: readonly AskedComponent[]; readonly waits?: boolean }[];
     /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
     readonly waits?: readonly string[];
     /**
@@ -717,7 +717,7 @@ export interface SimulatedInfo {
 
 /** @internal One method of the page's that hears an event of the game's. */
 export interface HeardInfo {
-    readonly components?: readonly string[];
+    readonly components?: readonly AskedComponent[];
     readonly eventParam?: boolean;
     readonly event: string;
     readonly method: string;
@@ -771,6 +771,8 @@ export interface SimulatedHost {
     workPriority(work: object, priority: number): void;
     /** A value as the page reads it. Entities become objects of their simulated class. */
     pageValue(value: unknown): unknown;
+    /** One of an entity's built-in components as the page reads it: `part` names the component that keeps one that is an entity of its own. */
+    componentOf(entity: object, componentName: string, part?: string | null): object | undefined;
     /** The page's object for an entity and class. */
     simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T;
 }
@@ -854,8 +856,12 @@ export interface DefinedEntitySlotInfo {
     readonly kind: "simulated" | "component";
     readonly simulated?: abstract new () => Simulated;
     readonly componentName?: string;
-    readonly body?: "3d" | "2d";
+    /** For a collider that is an entity of its own (a wheel, a second one of a kind): the component that keeps it, null where the game keeps none. */
+    readonly part?: string | null;
 }
+
+/** @internal A component a page's method asks for: its name in the game, or for a collider that is an entity of its own, both. */
+export type AskedComponent = string | { readonly part: string; readonly of: string };
 
 /** @internal What `@purrnet/vite`'s build binds to a `defineEntity` bundle. */
 export interface DefinedEntityInfo {
@@ -1063,21 +1069,6 @@ export function entityInfo(value: unknown, asking: string): DefinedEntityInfo | 
     return info;
 }
 
-/** @internal Live page view of a physics Body component, normalizing `BodyType` and reading `CollisionFilter` if present. */
-export function bodyView(host: SimulatedHost, entity: object, componentName: string, dim: "3d" | "2d"): Record<string, unknown> {
-    const raw = host.valuesByName(entity, componentName);
-    const out: Record<string, unknown> = raw ? { ...raw } : {};
-    if (typeof out.type === "string") out.type = out.type.toLowerCase();
-    const filterName = dim === "3d" ? "Box3D.CollisionFilter" : "Box2D.CollisionFilter";
-    const filter = host.valuesByName(entity, filterName);
-    if (filter) {
-        out.layer = Number(filter.category ?? 1);
-        out.mask = Number(filter.mask ?? -1);
-        out.group = Number(filter.group ?? 0);
-    }
-    return Object.freeze(out);
-}
-
 /** @internal The live object of a `defineEntity` bundle that stands for `entity` on `host`'s page. */
 export function definedEntityObject<D extends EntityDefinition>(
     info: DefinedEntityInfo, entity: object, host: SimulatedHost,
@@ -1110,13 +1101,13 @@ export function definedEntityObject<D extends EntityDefinition>(
                 get: () => host.simulatedFor(cls, entity),
             });
         } else if (slot.kind === "component" && slot.componentName) {
-            const compName = slot.componentName;
-            const body = slot.body;
-            Object.defineProperty(object, slot.key, {
-                enumerable: true,
-                get: () => body ? bodyView(host, entity, compName, body)
-                    : host.valuesByName(entity, compName),
-            });
+            const { componentName, part, key } = slot;
+            Object.defineProperty(object, key, part === null ? {
+                get(): never {
+                    throw new PurrError("PWB0016", `${info.name}.${key} is a collider of its own that no TypeScript of the game names, so the match ` +
+                        "doesn't keep which it is. Add the file that reads it to tsconfig.json.");
+                },
+            } : { enumerable: true, get: () => host.componentOf(entity, componentName, part) });
         }
     }
     return object as unknown as EntityInstance<D>;

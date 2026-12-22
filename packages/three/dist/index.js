@@ -1,68 +1,22 @@
-// @purrnet/three: a PurrNet Cheetah game shown with Three.js (notes/three/README.md). Each entity of a component
-// the page gives a model for gets one, made once when it's first seen, placed where the match has it every frame (its
-// Transform, blended between ticks), under its parent's object where it has a parent, and taken away when it's gone.
+// @purrnet/three: a PurrNet Cheetah game shown with Three.js (notes/three/README.md). Which entity has which model, its
+// parents and its place each frame are @purrnet/cheetah/binding's ModelSimulation, the same for every renderer
+// (notes/three/renderers.md). What's here is Three.js's own: its scene, its objects and the camera it draws with.
 //
 //   const sim = await Simulation.load(game, { scene });
 //   sim.models(Runner, () => runnerModel.clone());
 //   renderer.setAnimationLoop(() => { sim.frame(); renderer.render(scene, camera); });
 import { Camera, Group, Matrix4, Object3D, Scene, SkinnedMesh, Vector3 } from "three";
-import { Simulation as Core, } from "@purrnet/cheetah";
-import { described, entityInfo, PurrError, simulatedInfo, } from "@purrnet/cheetah/binding";
+import { Simulation as Core } from "@purrnet/cheetah";
+import { described, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
+import { ModelWheels, visitModel } from "./wheels.js";
 /** Runs the game and shows its entities with Three.js models. */
-export class Simulation extends Core {
+export class Simulation extends ModelSimulation {
     /** Where the game's models go. */
     scene;
-    factories = [];
-    shown = new Map();
-    transformType = -1;
-    body3dType = -1;
-    body3dPosOffset = -1;
-    body3dRotOffset = -1;
-    body2dType = -1;
-    body2dPosOffset = -1;
-    body2dAngleOffset = -1;
-    animatedType = -1;
-    animatedLocalType = -1;
-    animPoseOffset = -1;
-    animPoseElem = 0;
-    animBonesOffset = -1;
-    animBonesElem = 0;
-    textDecoder = new TextDecoder();
-    with = [];
-    // Most component rows keep their order. A hint from the preceding pass avoids
-    // probing the model map again, but the packet identity must still match.
-    previous = [];
-    frames = 0;
     /** @internal Made by load(). */
     constructor(game, page, schema, options) {
         super(game, page, schema, options);
         this.scene = options.scene;
-        this.cachePoseOffsets(schema);
-        this.listen(packet => this.show(packet));
-    }
-    onLayoutReload(schema) {
-        this.cachePoseOffsets(schema);
-    }
-    cachePoseOffsets(schema) {
-        this.transformType = schema.types.findIndex(type => type.name === "Transform");
-        this.body3dType = schema.types.findIndex(type => type.name === "Box3D.Body");
-        const b3 = this.body3dType >= 0 ? schema.types[this.body3dType] : undefined;
-        this.body3dPosOffset = b3?.fields.find(f => f.name === "position")?.offset ?? -1;
-        this.body3dRotOffset = b3?.fields.find(f => f.name === "rotation")?.offset ?? -1;
-        this.body2dType = schema.types.findIndex(type => type.name === "Box2D.Body");
-        const b2 = this.body2dType >= 0 ? schema.types[this.body2dType] : undefined;
-        this.body2dPosOffset = b2?.fields.find(f => f.name === "position")?.offset ?? -1;
-        this.body2dAngleOffset = b2?.fields.find(f => f.name === "angle")?.offset ?? -1;
-        this.animatedType = schema.types.findIndex(type => type.name === "Animator.Animated");
-        const animType = this.animatedType >= 0 ? schema.types[this.animatedType] : undefined;
-        this.animatedLocalType = typeof animType?.local === "number" ? animType.local : -1;
-        const animLocal = this.animatedLocalType >= 0 ? schema.types[this.animatedLocalType] : undefined;
-        const poseField = animLocal?.fields.find(f => f.name === "pose");
-        const bonesField = animLocal?.fields.find(f => f.name === "boneNames");
-        this.animPoseOffset = poseField?.offset ?? -1;
-        this.animPoseElem = poseField?.element ?? 0;
-        this.animBonesOffset = bonesField?.offset ?? -1;
-        this.animBonesElem = bonesField?.element ?? 0;
     }
     /** @internal */
     static optionNames = [...Core.optionNames, "scene"];
@@ -79,42 +33,37 @@ export class Simulation extends Core {
     static create(game, page, schema, options) {
         return new Simulation(game, page, schema, options);
     }
-    models(given, create) {
-        const def = entityInfo(given, "models");
-        const info = def ? null : simulatedInfo(given, "models");
-        const component = def ? def.component : info ? info.component : given;
-        const type = this.typeNumber(component, "models");
-        if (component.kind !== "component") {
-            throw new PurrError("PWB0011", `models needs a component, and ${component.name} is a ${component.kind}. ` +
-                (component.kind === "singleton" ? "A singleton has no entities to show." : "Send a command with sim.send."));
-        }
-        if (typeof create !== "function") {
-            throw new PurrError("PWB0011", `models(${component.name}, ...) needs a function that makes a model, ` +
-                `like \`() => model.clone()\`, not ${described(create)}`);
-        }
-        if (this.factories.some(f => f.type === type)) {
-            throw new PurrError("PWB0011", `models was called twice for ${component.name}. Use one function and pick the model by its entity.`);
-        }
-        this.factories.push({
-            type, name: component.name, create: create,
-            simulated: info ? given : null,
-            defined: def,
-        });
-        this.wantType(type);
-        if (this.body3dType >= 0)
-            this.wantType(this.body3dType);
-        if (this.body2dType >= 0)
-            this.wantType(this.body2dType);
-        if (this.animatedType >= 0)
-            this.wantType(this.animatedType);
-        if (this.animatedLocalType >= 0)
-            this.wantType(this.animatedLocalType);
+    modelKind = "a Three.js Object3D, like a Mesh, a Group or model.clone()";
+    get root() { return this.scene; }
+    isModel(value) { return value instanceof Object3D; }
+    makeGroup() { return new Group(); }
+    modelParent(model) { return model.parent; }
+    attach(parent, model) { parent.add(model); }
+    detach(model) { model.removeFromParent(); }
+    move(model, x, y, z, qx, qy, qz, qw) {
+        model.position.set(x, y, z);
+        model.quaternion.set(qx, qy, qz, qw);
     }
-    /** The model showing `entity`, or undefined. */
-    modelOf(entity) {
-        const shown = this.shown.get(this.entity(entity, "modelOf"));
-        return shown?.model ? shown.object : undefined;
+    resize(model, x, y, z) {
+        model.scale.set(x, y, z);
     }
+    bonesOf(model) {
+        const bones = new Map();
+        const add = (child) => {
+            if (child.name && !bones.has(child.name))
+                bones.set(child.name, child);
+            if (child instanceof SkinnedMesh && child.skeleton) {
+                for (const bone of child.skeleton.bones) {
+                    if (bone.name)
+                        bones.set(bone.name, bone);
+                }
+            }
+        };
+        add(model);
+        visitModel(model, object => this.standsForEntity(object), add);
+        return bones;
+    }
+    makeParts(host) { return new ModelWheels(host); }
     /** The scene the camera is taken from as it's drawn (Three.js calls a Scene's onBeforeRender with it), and what it had. */
     drawn = null;
     toWorld = new Matrix4();
@@ -161,200 +110,7 @@ export class Simulation extends Core {
     }
     close() {
         this.stopFollowing();
-        for (const shown of this.shown.values())
-            shown.object.removeFromParent();
-        this.shown.clear();
-        this.previous.length = 0;
         super.close();
-    }
-    show(packet) {
-        const frame = ++this.frames;
-        this.collectModels(packet, frame);
-        this.attachParents(frame);
-        if (!this.placeModels(packet, frame))
-            return;
-        // The @view methods, once every model is where the match has it
-        for (const shown of this.shown.values()) {
-            for (const view of shown.views) {
-                const of = view.of;
-                for (const name of view.names)
-                    of[name].call(of, shown.object);
-            }
-        }
-    }
-    collectModels(packet, frame) {
-        let next = 0;
-        // The models: made for entities seen for the first time
-        for (const factory of this.factories) {
-            const entities = packet.entitiesWith(factory.type, this.with);
-            for (let i = 0; i < entities.length; i++) {
-                const entity = entities[i];
-                const prior = this.previous[next];
-                let shown = prior?.entity === entity ? prior : this.shown.get(entity);
-                if (!shown) {
-                    const defObj = factory.defined ? this.definedObjectOf(factory.defined, entity) : null;
-                    const of = factory.simulated ? this.objectOf(factory.simulated, entity) : null;
-                    const object = factory.create(defObj ?? of ?? entity);
-                    if (!(object instanceof Object3D)) {
-                        throw new PurrError("PWB0011", `models(${factory.name}, ...) must return a Three.js Object3D, like a Mesh, a Group or model.clone(), not ${described(object)}`);
-                    }
-                    // The object's own class's views (its own and those above it): a Harvester's under models(Unit),
-                    // or every Simulated component's views under models(Crate)
-                    const views = [];
-                    if (of) {
-                        const names = simulatedInfo(of.constructor, "models")?.views ?? [];
-                        if (names.length)
-                            views.push({ of, names });
-                    }
-                    else if (factory.defined) {
-                        for (const v of factory.defined.views) {
-                            if (v.names.length)
-                                views.push({ of: this.objectOf(v.simulated, entity), names: v.names });
-                        }
-                    }
-                    shown = { entity, object, model: true, seen: frame, views };
-                    this.shown.set(entity, shown);
-                }
-                shown.seen = frame;
-                this.previous[next++] = shown;
-            }
-        }
-        this.previous.length = next;
-    }
-    attachParents(frame) {
-        // Each model's parents, which carry it as they move: the page's own model, or a group for one with none
-        for (const shown of this.shown.values()) {
-            if (shown.seen !== frame || !shown.model)
-                continue;
-            let child = shown;
-            for (let parent = child.entity.parent; parent; parent = parent.parent) {
-                let up = this.shown.get(parent);
-                if (!up) {
-                    up = { entity: parent, object: new Group(), model: false, seen: frame, views: [] };
-                    this.shown.set(parent, up);
-                }
-                up.seen = frame;
-                if (child.object.parent !== up.object) {
-                    // A hierarchy reversal can put the new parent below us in the previous frame.
-                    for (let at = up.object.parent; at; at = at.parent) {
-                        if (at === child.object) {
-                            up.object.removeFromParent();
-                            break;
-                        }
-                    }
-                    up.object.add(child.object);
-                }
-                child = up;
-            }
-            if (child.object.parent !== this.scene)
-                this.scene.add(child.object);
-        }
-    }
-    placeModels(packet, frame) {
-        // What's gone (destroyed, or no longer shown), and where the rest are
-        let hasViews = false;
-        for (const shown of this.shown.values()) {
-            if (shown.seen !== frame) {
-                shown.object.removeFromParent();
-                this.shown.delete(shown.entity);
-                continue;
-            }
-            this.place(packet, shown);
-            if (shown.views.length)
-                hasViews = true;
-        }
-        return hasViews;
-    }
-    /** Its Transform, Box3D.Body or Box2D.Body this frame, blended between ticks, zero allocations. */
-    place(packet, shown) {
-        if (!packet.view)
-            return;
-        const v = packet.view;
-        const o = shown.object;
-        const at = this.transformType >= 0 ? packet.valueOf(this.transformType, shown.entity) : -1;
-        if (at >= 0) {
-            // Packet Transform stores local TRS, even on the frame the parent changes.
-            o.position.set(v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true));
-            o.quaternion.set(v.getFloat32(at + 12, true), v.getFloat32(at + 16, true), v.getFloat32(at + 20, true), v.getFloat32(at + 24, true));
-            o.scale.set(v.getFloat32(at + 28, true), v.getFloat32(at + 32, true), v.getFloat32(at + 36, true));
-            this.applyBones(packet, shown);
-            return;
-        }
-        const b3 = this.body3dType >= 0 && this.body3dPosOffset >= 0 && this.body3dRotOffset >= 0
-            ? packet.valueOf(this.body3dType, shown.entity) : -1;
-        if (b3 >= 0) {
-            const p = b3 + this.body3dPosOffset;
-            const r = b3 + this.body3dRotOffset;
-            o.position.set(v.getFloat32(p, true), v.getFloat32(p + 4, true), v.getFloat32(p + 8, true));
-            o.quaternion.set(v.getFloat32(r, true), v.getFloat32(r + 4, true), v.getFloat32(r + 8, true), v.getFloat32(r + 12, true));
-            this.applyBones(packet, shown);
-            return;
-        }
-        const b2 = this.body2dType >= 0 && this.body2dPosOffset >= 0 && this.body2dAngleOffset >= 0
-            ? packet.valueOf(this.body2dType, shown.entity) : -1;
-        if (b2 >= 0) {
-            const p = b2 + this.body2dPosOffset;
-            const angle = v.getFloat32(b2 + this.body2dAngleOffset, true);
-            o.position.set(v.getFloat32(p, true), v.getFloat32(p + 4, true), 0);
-            const half = angle * 0.5;
-            o.quaternion.set(0, 0, Math.sin(half), Math.cos(half));
-        }
-        this.applyBones(packet, shown);
-    }
-    /** Applies deterministic `Animator.Animated` bone poses (`view Shown`) onto matching Three.js bones/nodes. */
-    applyBones(packet, shown) {
-        if (this.animatedLocalType < 0 || this.animPoseOffset < 0 || this.animPoseElem !== 40 || !packet.view)
-            return;
-        const v = packet.view;
-        const localAt = packet.valueOf(this.animatedLocalType, shown.entity, true);
-        if (localAt < 0)
-            return;
-        const poseEntry = packet.entry(v.getUint32(localAt + this.animPoseOffset, true));
-        if (!poseEntry || poseEntry.length < 40)
-            return;
-        const bcount = Math.floor(poseEntry.length / 40);
-        if (!shown.bones || shown.boneCount !== bcount) {
-            if (!shown.boneLookup) {
-                const lookup = new Map();
-                shown.object.traverse(child => {
-                    if (child.name && !lookup.has(child.name))
-                        lookup.set(child.name, child);
-                    if (child instanceof SkinnedMesh && child.skeleton) {
-                        for (const bone of child.skeleton.bones) {
-                            if (bone.name)
-                                lookup.set(bone.name, bone);
-                        }
-                    }
-                });
-                shown.boneLookup = lookup;
-            }
-            const resolved = new Array(bcount).fill(null);
-            if (this.animBonesOffset >= 0 && this.animBonesElem > 0) {
-                const namesEntry = packet.entry(v.getUint32(localAt + this.animBonesOffset, true));
-                if (namesEntry) {
-                    const ncount = Math.min(bcount, Math.floor(namesEntry.length / this.animBonesElem));
-                    for (let i = 0; i < ncount; i++) {
-                        const strEntry = packet.entry(v.getUint32(namesEntry.at + i * this.animBonesElem, true));
-                        if (!strEntry)
-                            continue;
-                        const name = this.textDecoder.decode(new Uint8Array(v.buffer, v.byteOffset + strEntry.at, strEntry.length).slice());
-                        resolved[i] = shown.boneLookup.get(name) ?? null;
-                    }
-                }
-            }
-            shown.bones = resolved;
-            shown.boneCount = bcount;
-        }
-        const bones = shown.bones;
-        for (let i = 0; i < bcount; i++) {
-            const bone = bones[i];
-            if (!bone)
-                continue;
-            const o = poseEntry.at + i * 40;
-            bone.position.set(v.getFloat32(o, true), v.getFloat32(o + 4, true), v.getFloat32(o + 8, true));
-            bone.quaternion.set(v.getFloat32(o + 12, true), v.getFloat32(o + 16, true), v.getFloat32(o + 20, true), v.getFloat32(o + 24, true));
-            bone.scale.set(v.getFloat32(o + 28, true), v.getFloat32(o + 32, true), v.getFloat32(o + 36, true));
-        }
     }
 }
 export { PurrError, Session } from "@purrnet/cheetah";

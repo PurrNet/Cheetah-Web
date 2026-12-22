@@ -16,6 +16,7 @@ export declare const EVENTS: readonly ["Started", "EarlySpawned", "Spawned", "De
 export declare class Classes {
     private readonly checker;
     readonly shared: Shared;
+    private readonly sources;
     readonly all: SimClass[];
     /** Only enums referenced by the match, including imports from files with no simulated class. */
     readonly enums: Set<ts.EnumDeclaration>;
@@ -66,12 +67,15 @@ export declare class Classes {
     private scanLocalCommands;
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above;
-    constructor(checker: ts.TypeChecker, files: readonly ts.SourceFile[], shared: Shared);
+    /** `files`: those with simulated code. `sources`: every file of the project's own, which may name a collider. */
+    constructor(checker: ts.TypeChecker, files: readonly ts.SourceFile[], shared: Shared, sources?: readonly ts.SourceFile[]);
     /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */
     usePhysics(dim: PhysicsDim, at: ts.Node): void;
     private enumOf;
     /** The declaration of a type of the game's own that may be a struct: an alias or an interface, not @purrnet/cheetah's. */
     private structNode;
+    /** One of Physics3D's values that is a struct of the match's (a wheel's curve, spring or pose), by its declaration. */
+    private ownStruct;
     /**
      * The struct a type's name declares (notes/three/structs.md): `type Cell = { x: i32; y: i32 }`, or an interface of
      * that shape. undefined for a name that is no such type; null after saying, at `at`, why a type of the game's
@@ -83,6 +87,8 @@ export declare class Classes {
      * would have no end: asked once every struct a type's reading named is whole.
      */
     private structLoops;
+    /** Whether TypeScript has `node` as an entity (a class's, a handle, a wheel): what is written through it changes no variable that names it. */
+    isReference(node: ts.Expression): boolean;
     /** The struct TypeScript's type `type` is, where the game's code already named it as one. */
     structOfType(type: ts.Type): SimStruct | undefined;
     /**
@@ -106,6 +112,26 @@ export declare class Classes {
     /** Keep the direct local pose fast path when no simulated method can parent an entity. */
     private scanMatchFeatures;
     private findEntity;
+    /**
+     * A physics component's options, as `new Physics3D.BoxCollider({ size, friction: 1 })` writes them, or with a constant
+     * of them put in (`{ ...WHEEL, center }`): each by its name, a later one in an earlier one's place.
+     */
+    private optionsOf;
+    /** The object literal `node` is, or that the const it names was given: undefined for anything else. */
+    constantObject(node: ts.Expression): ts.ObjectLiteralExpression | undefined;
+    /** Marks the colliders of an entity that are parts of it, and refuses wheels where they could hold nothing up. */
+    private parted;
+    /** The text `node` is, or that the const it names was given. */
+    constantText(node: ts.Expression): string | undefined;
+    /** Whether the project's code reaches a collider by its name (`crate.lid`, a parameter, a spawn's option), past `definition`. */
+    private namesPart;
+    /**
+     * The component that keeps the collider a parameter asks for by its name, where that's a second one of its kind on
+     * its entity; undefined for the one on the entity itself, which is asked for by its type. null after saying why not.
+     */
+    private extraPart;
+    /** Refuses a method's wheels that no entity it runs for has, with those there are. */
+    private wheelsAsked;
     private findNestedEntity;
     /**
      * `@after(...)` and `@before(...)`: each a method of the match (`Wolf.prototype.move`), a class's @simulate methods

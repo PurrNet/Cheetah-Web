@@ -59,7 +59,8 @@ from the body after each step.
 (`BoxCollider`, `SphereCollider`, `CapsuleCollider`, `HullCollider`, and for a static body `MeshCollider`), and the
 state classes that hear and move it. A second collider is one more part of the body, at its `offset`. `spawn` takes
 the entity's place and any field to override (`crate: { hp: 50 }`, `body: { velocity: ... }`). Call `defineEntity`
-once, as a top-level `const` (PTS0002), and spawn in simulated code.
+once, as a top-level `const` (PTS0002), and spawn in simulated code. A car's wheels are parts too:
+[Cars and wheels](cars.md).
 
 | On the body | Meaning |
 |---|---|
@@ -78,7 +79,8 @@ A collider has its `size` (whole width, height and depth, not half), `radius` or
 (PTS0004).
 
 A state class's method takes the entity's other parts as parameters (`jump(body: Physics3D.Body)`), and a `static`
-method with parts as parameters runs for every entity that has them all:
+method with parts as parameters runs for every entity that has them all. A second collider of a kind is asked for by the
+name `defineEntity` gives it (`open(lid: Physics3D.BoxCollider)`):
 
 ```ts
 import { after, Physics3D, simulate, Simulated, Stages, type f32 } from "@purrnet/cheetah";

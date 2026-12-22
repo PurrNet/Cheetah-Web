@@ -6,31 +6,39 @@ import ts from "@typescript/typescript6";
 /** What an option is: its text, a variable of Vite's env, or something only the running page knows. */
 export type LoadOption = { readonly text: string } | { readonly env: string } | { readonly either: readonly LoadOption[] } | null;
 
-/** A `Simulation.load(game, { hosting: ... })` call. */
+/** A `Simulation.load(game, { hosting: ... })` call. With no `hosting` it is Consensus. */
 export interface Load {
     readonly file: string;
     readonly line: number;
     readonly column: number;
-    readonly hosting: LoadOption;
+    /** Undefined where the call has none. */
+    readonly hosting?: LoadOption;
     /** Undefined where the call has none. */
     readonly projectKey?: LoadOption;
+}
+
+/** Whether the page's code opens or joins rooms: `Session.open()` or `Session.join(code)`, said anywhere in it. */
+export function opensRooms(program: ts.Program): boolean {
+    const visit = (node: ts.Node): boolean => (ts.isPropertyAccessExpression(node) && (node.name.text === "open" || node.name.text === "join")
+        && ts.isIdentifier(node.expression) && node.expression.text === "Session") || (ts.forEachChild(node, visit) ?? false);
+    return program.getSourceFiles().some(file => !file.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(file.fileName)
+        && /\bSession\b/.test(file.text) && visit(file));
 }
 
 export function loadsOf(program: ts.Program): Load[] {
     const checker = program.getTypeChecker();
     const loads: Load[] = [];
     for (const file of program.getSourceFiles()) {
-        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\bhosting\b/.test(file.text) || !/\.load\b/.test(file.text)) continue;
+        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\.load\b/.test(file.text)) continue;
         const visit = (node: ts.Node): void => {
             if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "load"
-                && node.arguments[1] && isSimulation(checker, node.expression.expression)) {
+                && node.arguments[0] && isSimulation(checker, node.expression.expression)) {
                 const options = node.arguments[1];
-                const hosting = option(checker, options, "hosting");
-                if (hosting !== undefined) {
-                    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
-                    const projectKey = option(checker, options, "projectKey");
-                    loads.push({ file: file.fileName, line: line + 1, column: character + 1, hosting, ...(projectKey !== undefined ? { projectKey } : {}) });
-                }
+                const hosting = options && option(checker, options, "hosting");
+                const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+                const projectKey = options && option(checker, options, "projectKey");
+                loads.push({ file: file.fileName, line: line + 1, column: character + 1, ...(hosting !== undefined ? { hosting } : {}),
+                    ...(projectKey !== undefined ? { projectKey } : {}) });
             }
             ts.forEachChild(node, visit);
         };

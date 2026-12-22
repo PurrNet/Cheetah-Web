@@ -65,7 +65,7 @@ the compiled executable directly, set the `PURR_RELAY` environment variable to t
 
 ## Consensus rooms
 
-A page loaded with `hosting: "consensus"` opens rooms no player hosts ([`@purrnet/cheetah`'s README](https://www.npmjs.com/package/@purrnet/cheetah#consensus-rooms)). Your PurrNet project must know the build that opens one:
+Unless a page is loaded with `hosting: "player-hosted"`, it opens rooms no player hosts ([`@purrnet/cheetah`'s README](https://www.npmjs.com/package/@purrnet/cheetah#consensus-rooms)). With no `projectKey`, rooms work on the dev server's pages and `npm run build` warns that they won't in what it built. With one, your PurrNet project must know the build that opens a room:
 
 - **`npm run dev`** registers the build when the page opens a room. The first time, `Session.open()` is refused with a link. Open it, sign in to purrnet.dev as a member of the project, then open the room again.
 - **`npm run build`** registers what it built, with the same sign-in. It reads `projectKey` from your `Simulation.load` call, as text or as a variable like `import.meta.env.VITE_PURRNET_PROJECT`, and warns if it can't register.
@@ -81,13 +81,13 @@ with no internet at all, run Purr's own relay on one machine of the network:
 ```bash
 npx purr-relay
 # ws://192.168.1.20:5280
-# Load the game with { relay: "ws://192.168.1.20:5280" } on each machine on this network; Ctrl+C stops the relay.
+# Load the game with { relay: "ws://192.168.1.20:5280", hosting: "player-hosted" } on each machine on this network; Ctrl+C stops the relay.
 ```
 
 and give every machine's page that address:
 
 ```ts
-const sim = await Simulation.load(game, { scene, canvas, relay: "ws://192.168.1.20:5280" });
+const sim = await Simulation.load(game, { scene, canvas, relay: "ws://192.168.1.20:5280", hosting: "player-hosted" });
 Session.open();            // the host; the others Session.join(code) with the host's sim.status.room
 ```
 

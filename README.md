@@ -18,12 +18,22 @@ import purr from "@purrnet/vite";
 export default defineConfig({ plugins: [purr()] });
 ```
 
-For Three.js, run `npm install three @purrnet/three`. See the [Three.js guide](packages/three/README.md),
-[simulation API](packages/cheetah/README.md) and [Vite options](packages/vite/README.md).
+Then add the package for what draws your game:
+
+| Drawn with | Package |
+|---|---|
+| Three.js | [`@purrnet/three`](packages/three/README.md) |
+| React Three Fiber | [`@purrnet/r3f`](packages/r3f/README.md) |
+| Babylon.js | [`@purrnet/babylon`](packages/babylon/README.md) |
+| PixiJS | [`@purrnet/pixi`](packages/pixi/README.md) |
+| Phaser | [`@purrnet/phaser`](packages/phaser/README.md) |
+
+See also the [simulation API](packages/cheetah/README.md) and [Vite options](packages/vite/README.md).
 
 ## Start a new project
 
-The [starter](packages/create-purr/README.md) includes a playable Three.js example.
+The [starter](packages/create-purr/README.md) is a small 3D game drawn with Three.js. For another, add
+`-- --renderer` and `r3f`, `babylon`, `pixi` or `phaser` to the first line (the last two are 2D).
 
 ```sh
 npm create purr my-game

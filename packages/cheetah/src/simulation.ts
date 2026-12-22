@@ -2,7 +2,6 @@
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
 
 import {
-    bodyView,
     boundClasses,
     boundEntities,
     boundEvents,
@@ -18,6 +17,7 @@ import {
     simulatedInfo,
     simulatedObject,
     ViewWaits,
+    type AskedComponent,
     type DefinedEntity,
     type DefinedEntityInfo,
     type EntityDefinition,
@@ -29,6 +29,7 @@ import {
     type WorkerHost,
     type SimulatedInfo,
 } from "./authoring.js";
+import { componentsRead, componentView, partView } from "./components.js";
 import { Authentication, keepAuthenticator, namedAuthenticator } from "./authentication.js";
 import { described, PurrError } from "./errors.js";
 import { described as failure, Output, reportFailure, type RunningProgram } from "./failure.js";
@@ -88,12 +89,12 @@ export interface TravelInfo {
 export interface LoadOptions {
     /** Address of another relay to use instead of PurrLay. */
     readonly relay?: string;
-    /** The PurrNet project's public key, for rooms on PurrLay. */
+    /** The PurrNet project's public key, for rooms on PurrLay. A released page needs one: without it, rooms work on the dev server's pages alone. */
     readonly projectKey?: string;
     /**
      * How others join a match opened with `Session.open()`. "consensus": no player hosts, so the match goes on when any of
-     * them leaves. It needs a `projectKey`. "player-hosted": the player who opens the match runs it for everyone.
-     * Default: "player-hosted".
+     * them leaves. A released page needs a `projectKey` for it. "player-hosted": the player who opens the match runs it
+     * for everyone. Default: "consensus".
      */
     readonly hosting?: "consensus" | "player-hosted";
     /** Where a Consensus room opens, like "france". Default: the region that answers first. */
@@ -1446,17 +1447,14 @@ export class Simulation implements SimulatedHost {
         for (const { type, info, component } of this.classes) {
             const methods = type as unknown as Record<string, (...args: unknown[]) => void>;
             // Resolve once per layout. Static handlers need no instance of the declaring class.
-            const bindRows = (method: string, names: readonly string[], waits: ViewWaits | null = null) => {
-                const slots = names.map(name => {
-                    const index = this.typeOf.get(name) ?? -1;
-                    if (index >= 0) this.markWanted(index);
+            const bindRows = (method: string, asked: readonly AskedComponent[], waits: ViewWaits | null = null) => {
+                const slots = asked.map(component => {
+                    // A part's row is its own entity's, found by the component that keeps it: `index` is that one's
+                    const [name, part] = typeof component === "string" ? [component, undefined] : [component.of, component.part];
+                    const index = this.typeOf.get(part ?? name) ?? -1;
+                    for (const wanted of [...part ? [part] : [], ...componentsRead(name)]) this.markWanted(this.typeOf.get(wanted) ?? -1);
                     const script = this.classes.find(c => c.component === index);
-                    const dim = name === "Box3D.Body" ? "3d" : name === "Box2D.Body" ? "2d" : undefined;
-                    if (dim) {
-                        const filter = this.typeOf.get(name.replace(".Body", ".CollisionFilter"));
-                        if (filter !== undefined) this.markWanted(filter);
-                    }
-                    return { index, script, name, dim } as const;
+                    return { index, script, name, part } as const;
                 });
                 const rows: PacketEntity[] = [];
                 const args: unknown[] = [];
@@ -1468,8 +1466,11 @@ export class Simulation implements SimulatedHost {
                     }
                     args.length = 0;
                     for (const value of values) args.push(value);
-                    for (const slot of slots) args.push(slot.script ? this.objectOf(slot.script.type, entity)
-                        : slot.dim ? bodyView(this, entity, slot.name, slot.dim) : this.cached(entity, slot.index));
+                    for (const slot of slots) {
+                        const value = slot.script ? this.objectOf(slot.script.type, entity) : this.componentOf(entity, slot.name, slot.part);
+                        if (!value) return;
+                        args.push(value);
+                    }
                     if (!waits) {
                         methods[method]!.apply(type, args);
                         return;
@@ -1867,6 +1868,11 @@ export class Simulation implements SimulatedHost {
         const type = this.typeOf.get(componentName);
         if (type === undefined) return undefined;
         return this.cached(entity as PacketEntity, type);
+    }
+
+    /** @internal SimulatedHost's: one of an entity's built-in components, with the members TypeScript has of it. */
+    componentOf(entity: object, componentName: string, part?: string | null): object | undefined {
+        return part ? partView(this, entity, part, componentName) : componentView(this, entity, componentName);
     }
 
     /** @internal SimulatedHost's: live Simulated object for an entity. */
@@ -2270,8 +2276,8 @@ function checkOptions(options: LoadOptions, known: readonly string[]): void {
     if (options.hosting !== undefined && options.hosting !== "consensus" && options.hosting !== "player-hosted") {
         throw new PurrError("PWB0010", `Simulation.load's \`hosting\` must be "consensus" or "player-hosted", not ${described(options.hosting)}`);
     }
-    if (options.region && options.hosting !== "consensus") {
-        throw new PurrError("PWB0010", "Simulation.load's `region` is where a Consensus room opens. Add `hosting: \"consensus\"`, or remove `region`.");
+    if (options.region && options.hosting === "player-hosted") {
+        throw new PurrError("PWB0010", "Simulation.load's `region` is where a Consensus room opens. Remove `region`, or `hosting: \"player-hosted\"`.");
     }
     if (options.checkpoint !== undefined && !(options.checkpoint instanceof Uint8Array)) {
         throw new PurrError("PWB0010", `Simulation.load's \`checkpoint\` must be a Uint8Array from sim.saveCheckpoint(), not ${described(options.checkpoint)}`);
@@ -2567,7 +2573,7 @@ async function boot(game: Game, options: LoadOptions,
     // purr.js still handles ?host, latency and the other page arguments, and skips its own join for --join.
     const initialJoin = resumes || typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("join") ?? "").replace(/[^0-9a-z/]/gi, "");
     const words = initialJoin ? ["--join", initialJoin] : [];
-    if (options.hosting === "consensus") words.push("--hosting", "consensus");
+    if (options.hosting !== "player-hosted") words.push("--hosting", "consensus");
     if (options.region) words.push("--region", options.region);
     let refuse: (error: PurrError) => void = () => {};
     const failed = new Promise<never>((_, no) => { refuse = no; });

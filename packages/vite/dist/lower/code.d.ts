@@ -111,6 +111,8 @@ export declare class Code {
     private readonly classes;
     private readonly tree;
     private readonly helperNeeds;
+    /** The entities whose starting value was refused (`const car = Car.spawn({ wrong })`), of which nothing is known. */
+    private readonly unknown;
     private readonly shownIndex;
     private readonly support;
     private readonly customSupport;
@@ -206,12 +208,47 @@ export declare class Code {
     private checkLocalWrites;
     private rotationChain;
     private otherPose;
+    /**
+     * `this.position` / `this.rotation` of an object with a 2D body, which has no Transform, where its Body alone can say
+     * it. `of`: the class of another object it was asked of.
+     */
+    private body2dPose;
     /** Pose target (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
     private selfPoseTarget;
-    /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
+    /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when physics-backed, else Transform. */
     private selfPoseRead;
     /** Checks whether `expr` evaluates to a `defined` entity handle without throwing on non-defined targets. */
     private tryDefinedExpr;
+    /** A write to a part of an entity this code has just spawned, which is only there once the code is over. */
+    private queuedWrite;
+    /** The entity of the collider a parameter asks for by its name: kept by this entity's component, or handed to a function. */
+    private partOf;
+    /** `lid.size = ...`, `crate.lid.size = ...`: a field of a second collider of a kind, on its own entity. */
+    private partTarget;
+    /** Whether TypeScript has `node` as a wheel. */
+    private isWheel;
+    /** A wheel's Wheel, to read. */
+    private wheelRead;
+    private wheelMember;
+    /** The type of a wheel's member: a curve's and a spring's is a struct of the match's, by TypeScript's own type of it. */
+    private wheelType;
+    /** `wheel.rpm`, `car.frontLeft.steerAngle`: read of the wheel, as the last step and the code before left it. */
+    private wheelProperty;
+    /**
+     * `wheel.motorTorque = 300`, `wheel.steerAngle += turn`, `wheel.sidewaysFriction.stiffness = 2`: set in an Edit of the
+     * wheel, held to what Unity holds it to. False for what is no wheel's.
+     */
+    private wheelAssignment;
+    /** `wheel.groundHit()`, `wheel.worldPose()`, and what changes the wheel, which is a statement of its own. */
+    private wheelMethod;
+    /** The Body a wheel holds up: this entity's own, the one it was reached through, or the one it's a part of. */
+    private wheelBody;
+    /** This entity's Body, to read. */
+    private ownBody;
+    /** A new wheel, `Box3D.Wheel { ... }`: what defineEntity says of it, then what spawn does, a curve's or a spring's field by field. */
+    private wheelComponent;
+    /** `sidewaysFriction: { stiffness: 1.5 }`: the fields it gives, over those given before. */
+    private wheelValue;
     /** A field of an entity of `cls`, and the class that declares it: its component holds it. */
     private instanceField;
     private condition;
@@ -304,6 +341,8 @@ export declare class Code {
     /** A worker, or what one calls, spawning an entity: the match's alone to do. */
     private workerSpawn;
     private spawnEntity;
+    /** The function that spawns a kind of collider as a part, and hands it back twice: to the component that keeps it, and by `out`. */
+    private partMaker;
     /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
     private renderPhysicsOption;
     private renderPhysicsComponent;
@@ -327,7 +366,10 @@ export declare class Code {
     /** `Physics3D.distanceJoint(a, b, opts?)` -> `Spawn(Joint { a = ..., b = ..., ... }, DistanceJoint { ... })`. */
     private physicsJoint;
     /** Compiles the extra compound / tilemap `Part` spawns for a `defineEntity`, used by `Writer.attachPartsFunction`. */
-    compileEntityParts(ent: SimEntity): string[];
+    compileEntityParts(ent: SimEntity): {
+        params: string[];
+        lines: string[];
+    };
     /**
      * A call of a function: a method on this entity (the body the class the code is compiled for runs), through
      * `super`, or a static one. Handed what it reaches, as this code names it.
@@ -406,6 +448,8 @@ export declare class Code {
     private checkName;
     private declare;
     private refuse;
+    /** Whether the expression `node` is in uses a variable whose own value was refused: that was said, and this follows from it. */
+    private ofUnknown;
 }
 /** The statics a method reaches, in one order: its parameters' and its calls' arguments'. */
 export declare function sortedStatics(needs: Needs): SimClass[];

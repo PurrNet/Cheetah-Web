@@ -326,11 +326,14 @@ export default function purr(options: PurrOptions = {}): Plugin {
         const unregistered = (why: string) => logger.warn(prefixed(`this build isn't registered for Consensus, so Session.open() will be refused in it. ${why}`),
             { timestamp: true });
         for (const load of lowered?.loads ?? []) {
-            const hosting = optionText(load.hosting, config.env);
-            if (hosting !== null && hosting !== "consensus") continue;
+            if (load.hosting !== undefined && optionText(load.hosting, config.env) === "player-hosted") continue;
             const project = load.projectKey === undefined ? "" : optionText(load.projectKey, config.env);
-            // With no project, Session.open() says so in the dev server's page as in the built one
             if (project) projects.add(project);
+            if (project === "" && lowered?.opensRooms) {
+                logger.warn(prefixed(`${shown(load.file, config.root)}:${load.line}:${load.column}: this build has no PurrNet project, so Session.open() ` +
+                    "and Session.join() will be refused in it: rooms without one work on the dev server only. Create a free project on purrnet.dev and " +
+                    "give Simulation.load its public key as projectKey, or use hosting: \"player-hosted\"."), { timestamp: true });
+            }
             if (project === null) unregistered(`${shown(load.file, config.root)}:${load.line}:${load.column}: Simulation.load's projectKey is only known ` +
                 "once the page runs. Write it as text, or as a variable like import.meta.env.VITE_PURRNET_PROJECT.");
         }
@@ -488,7 +491,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
                 const slots = (c.slots ?? []).map(s => s.kind === "simulated"
                     ? `{ key: ${JSON.stringify(s.key)}, kind: "simulated", simulated: ${c.name}.components[${JSON.stringify(s.key)}] }`
                     : `{ key: ${JSON.stringify(s.key)}, kind: "component", componentName: ${JSON.stringify(s.componentName)}` +
-                      `${s.body ? `, body: ${JSON.stringify(s.body)}` : ""} }`);
+                      `${s.part !== undefined ? `, part: ${JSON.stringify(s.part)}` : ""} }`);
                 const views = (c.entityViews ?? []).map(v => {
                     const slot = (c.slots ?? []).find(s => s.kind === "simulated" && s.simulated === v.simulated);
                     return `{ simulated: ${c.name}.components[${JSON.stringify(slot?.key ?? "")}], names: ${JSON.stringify(v.names)} }`;
@@ -537,9 +540,9 @@ export default function purr(options: PurrOptions = {}): Plugin {
                 // The package with it: of a linked one (a workspace's) Vite bundles only what is named here, and the page would
                 // have the classes bound in one copy and read in another.
                 optimizeDeps: { include: ["@purrnet/cheetah", "@purrnet/cheetah/binding"] },
-                // Three.js's module alone is ~610 kB minified, so Vite's 500 kB warned on every game's page
-                // (notes/three/vite.md, Rules): a page past Three.js and ~400 kB of its own is still warned of
-                ...(user.build?.chunkSizeWarningLimit === undefined ? { build: { chunkSizeWarningLimit: 1024 } } : {}),
+                // Three.js alone is ~610 kB minified and Phaser ~1500 kB, so Vite's 500 kB warned on every game's page
+                // (notes/three/vite.md): one with ~500 kB beside Phaser is still warned of
+                ...(user.build?.chunkSizeWarningLimit === undefined ? { build: { chunkSizeWarningLimit: 2048 } } : {}),
             };
         },
 
@@ -607,7 +610,11 @@ export default function purr(options: PurrOptions = {}): Plugin {
             }
             const { ok, rebuilt } = await build();
             if (!ok || rebuilt) return [];
-            return ctx.modules;
+            if (assetSources.has(key)) return ctx.modules;
+            // Only what this machine shows changed (a @view). A framework's fast refresh (React's) would take the module
+            // into the running page, with its classes a second time beside those the match has its objects of
+            if (ctx.modules.length) ctx.server.ws.send({ type: "full-reload", path: "*" });
+            return [];
         },
 
         configureServer(dev) {

@@ -27,6 +27,7 @@ export const ANIMATOR = { k: "animator" };
 export const ANIM_STATE_INFO = { k: "animStateInfo" };
 export const ANIM_TRANSITION_INFO = { k: "animTransitionInfo" };
 export const PLAYER_CAMERA = { k: "playerCamera" };
+export const WHEEL = { k: "wheel" };
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export function purrKeyType(type) {
     return type.k === "entity" || type.k === "defined" ? "Entity" : purrType(type);
@@ -73,8 +74,9 @@ export function purrType(type) {
         case "input": return type.of.name;
         case "event": return type.name;
         case "bodyType": return "BodyType";
-        case "rayHit": return "RayHit";
+        case "rayHit": return type.wheel ? "Box3D.WheelGround" : "RayHit";
         case "physicsComp": return type.purr;
+        case "wheel": return "Entity<Box3D.Wheel>";
         case "defined": return `Entity<${type.of.name}>`;
     }
 }
@@ -92,7 +94,7 @@ export function spoken(type) {
         case "enum": return `a ${type.of.name.text} value`;
         case "void": return "nothing";
         case "shared": return type.name;
-        case "struct": return articled(type.of.name);
+        case "struct": return articled(type.of.said);
         case "geoMesh": return "a Geometry.Mesh";
         case "geoBounds": return "a Geometry.Bounds";
         case "navMesh": return "a Navigation.NavMesh";
@@ -120,8 +122,9 @@ export function spoken(type) {
         case "input": return `a ${type.of.name}`;
         case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
         case "bodyType": return "a BodyType";
-        case "rayHit": return `a Physics${type.dim}D.RayHit`;
+        case "rayHit": return `a Physics${type.dim}D.${type.wheel ? "WheelHit" : "RayHit"}`;
         case "physicsComp": return `a Physics${type.dim}D.${type.name}`;
+        case "wheel": return "a Physics3D.WheelCollider";
         case "defined": return `a ${type.of.name}`;
     }
 }
@@ -151,12 +154,22 @@ export function sameType(a, b) {
     if (a.k === "set" && b.k === "set")
         return sameType(a.of, b.of);
     if (a.k === "rayHit" && b.k === "rayHit")
-        return a.dim === b.dim;
+        return a.dim === b.dim && a.wheel === b.wheel;
     if (a.k === "physicsComp" && b.k === "physicsComp")
         return a.dim === b.dim && a.name === b.name;
     if (a.k === "defined" && b.k === "defined")
         return a.of === b.of;
     return true;
+}
+/** Whether a wheel is anywhere in `type`: what the match can't keep, since a wheel is asked for by its name. */
+export function holdsWheel(type) {
+    switch (type.k) {
+        case "wheel": return true;
+        case "list":
+        case "set": return holdsWheel(type.of);
+        case "map": return holdsWheel(type.key) || holdsWheel(type.value);
+        default: return false;
+    }
 }
 /**
  * Whether a value of `type` holds text or a container, itself or in a struct's field: what purr changes whole in a

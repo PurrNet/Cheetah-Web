@@ -149,6 +149,8 @@ export const PHYSICS3D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>> = {
             bounce: self("bounce", FLOAT),
         },
     },
+    // Its members are wheels.ts's: several aren't a field of the package's Wheel as it is
+    WheelCollider: { dim: 3, tsName: "WheelCollider", purr: "Wheel", schemaName: "Box3D.Wheel", isCollider: false, fields: {} },
     CharacterController: {
         dim: 3, tsName: "CharacterController", purr: "CharacterController", schemaName: "Box3D.CharacterController", isCollider: false,
         fields: {

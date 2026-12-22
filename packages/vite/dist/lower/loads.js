@@ -1,22 +1,28 @@
 // What the page's Simulation.load calls say of their matches' hosting: `vite build` registers the build its Consensus
 // rooms will open with (consensus.ts), so it reads the project's key where the page is given it.
 import ts from "@typescript/typescript6";
+/** Whether the page's code opens or joins rooms: `Session.open()` or `Session.join(code)`, said anywhere in it. */
+export function opensRooms(program) {
+    const visit = (node) => (ts.isPropertyAccessExpression(node) && (node.name.text === "open" || node.name.text === "join")
+        && ts.isIdentifier(node.expression) && node.expression.text === "Session") || (ts.forEachChild(node, visit) ?? false);
+    return program.getSourceFiles().some(file => !file.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(file.fileName)
+        && /\bSession\b/.test(file.text) && visit(file));
+}
 export function loadsOf(program) {
     const checker = program.getTypeChecker();
     const loads = [];
     for (const file of program.getSourceFiles()) {
-        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\bhosting\b/.test(file.text) || !/\.load\b/.test(file.text))
+        if (file.isDeclarationFile || /[\\/]node_modules[\\/]/.test(file.fileName) || !/\.load\b/.test(file.text))
             continue;
         const visit = (node) => {
             if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "load"
-                && node.arguments[1] && isSimulation(checker, node.expression.expression)) {
+                && node.arguments[0] && isSimulation(checker, node.expression.expression)) {
                 const options = node.arguments[1];
-                const hosting = option(checker, options, "hosting");
-                if (hosting !== undefined) {
-                    const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
-                    const projectKey = option(checker, options, "projectKey");
-                    loads.push({ file: file.fileName, line: line + 1, column: character + 1, hosting, ...(projectKey !== undefined ? { projectKey } : {}) });
-                }
+                const hosting = options && option(checker, options, "hosting");
+                const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
+                const projectKey = options && option(checker, options, "projectKey");
+                loads.push({ file: file.fileName, line: line + 1, column: character + 1, ...(hosting !== undefined ? { hosting } : {}),
+                    ...(projectKey !== undefined ? { projectKey } : {}) });
             }
             ts.forEachChild(node, visit);
         };

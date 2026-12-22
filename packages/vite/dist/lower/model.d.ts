@@ -111,10 +111,11 @@ export type PType = {
  | {
     readonly k: "bodyType";
 }
-/** Physics RayHit struct (3D or 2D). */
+/** Physics RayHit struct (3D or 2D), or what a wheel stands on (`wheel`: Physics3D.WheelHit). Null where it has no entity. */
  | {
     readonly k: "rayHit";
     readonly dim: 2 | 3;
+    readonly wheel?: true;
 }
 /** A built-in physics component parameter (e.g. `body: Physics3D.Body`, `box: Physics2D.BoxCollider`). */
  | {
@@ -122,6 +123,10 @@ export type PType = {
     readonly dim: 2 | 3;
     readonly name: string;
     readonly purr: string;
+}
+/** A Physics3D.WheelCollider: a part of its car, an entity of its own, so a value of it is a reference (wheels.ts). */
+ | {
+    readonly k: "wheel";
 }
 /** A handle to an entity of a `defineEntity` bundle. */
  | {
@@ -154,6 +159,7 @@ export declare const ANIMATOR: PType;
 export declare const ANIM_STATE_INFO: PType;
 export declare const ANIM_TRANSITION_INFO: PType;
 export declare const PLAYER_CAMERA: PType;
+export declare const WHEEL: PType;
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export declare function purrKeyType(type: PType): string;
 /** The type as Purr writes it. */
@@ -169,6 +175,10 @@ export declare function sameType(a: PType, b: PType): boolean;
  */
 export interface SimStruct {
     readonly name: string;
+    /** Its name in a message: `name`, or for one of @purrnet/cheetah's own the name it exports it as. */
+    readonly said: string;
+    /** One of @purrnet/cheetah's own (Physics3D.WheelFrictionCurve), and whether the game declares it or a package has it. */
+    readonly own?: "game" | "package";
     readonly node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
     /** In the order they're written. Filled as it is read, so a struct may hold a list of itself. */
     readonly fields: SimStructField[];
@@ -179,9 +189,11 @@ export interface SimStruct {
 export interface SimStructField {
     readonly name: string;
     readonly type: PType;
-    readonly node: ts.PropertySignature;
+    readonly node: ts.Node;
     readonly doc: string;
 }
+/** Whether a wheel is anywhere in `type`: what the match can't keep, since a wheel is asked for by its name. */
+export declare function holdsWheel(type: PType): boolean;
 /**
  * Whether a value of `type` holds text or a container, itself or in a struct's field: what purr changes whole in a
  * list's element, and what an input can't hold. `shared`: a shared library's structs' fields (Shared.fields).
@@ -223,6 +235,11 @@ export interface SimParam {
     readonly type: PType;
     /** Sibling / ECS component parameter injected on a @simulate, @on or @command method. */
     readonly component?: "simulated" | "physics" | "animator";
+    /**
+     * For a collider that is a part of the entity (a wheel, a second collider of a kind): the entity's component that
+     * keeps the part, `PurrWheel_frontLeft`, asked for by the name defineEntity gives it.
+     */
+    readonly part?: string;
 }
 export interface SimMethod {
     readonly name: string;
@@ -290,6 +307,14 @@ export type SimEntitySlot = {
     /** Parsed static option expressions from `new Physics3D.Body({ ... })`, by TS option name. */
     readonly options: ReadonlyMap<string, ts.Expression>;
     readonly node: ts.Node;
+    /**
+     * A collider that is an entity of its own, a part of this one: a wheel, or a second collider of a kind, since an
+     * entity has one component of each. `kept`: the component that keeps which, `PurrWheel_frontLeft`; null where
+     * nothing in the game names the collider.
+     */
+    readonly part?: {
+        readonly kept: string | null;
+    };
 } | {
     readonly key: string;
     readonly kind: "animator";

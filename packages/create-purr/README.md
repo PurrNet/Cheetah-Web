@@ -1,6 +1,6 @@
 # `create-purr`
 
-Scaffolds a ready-to-run Vite + TypeScript + Three.js multiplayer game project using `@purrnet/cheetah`, `@purrnet/three`, and `@purrnet/vite`. Needs Node 24.22.1 or a newer 24.x.
+Makes a ready-to-run multiplayer game project with Vite and TypeScript, 3D or 2D, drawn with the library you pick. Needs Node 24.22.1 or a newer 24.x.
 
 ## From the npm registry
 
@@ -12,6 +12,20 @@ cd my-game
 npm install
 npm run dev
 ```
+
+That one is 3D, with Three.js. For another, add `-- --renderer` and its name:
+
+```bash
+npm create purr my-game -- --renderer phaser
+```
+
+| `--renderer` | Game | Drawn with |
+|---|---|---|
+| `three` | 3D | Three.js |
+| `r3f` | 3D | React Three Fiber |
+| `babylon` | 3D | Babylon.js |
+| `pixi` | 2D | PixiJS |
+| `phaser` | 2D | Phaser |
 
 ## From a checkout
 
@@ -42,7 +56,7 @@ install -D playwright`): linked in place, they'd look for their own dependencies
 - `npm run build`: builds the simulation + production bundle (`vite build`) and type-checks with `tsc`.
 - `npm run preview`: serves the build, as a test does.
 
-`src/runner.ts` defines the runner, `src/controls.ts` defines its input and `src/main.ts` draws it.
+`src/runner.ts` defines the runner, `src/controls.ts` defines its input and `src/main.ts` draws it (`src/App.tsx` with React).
 When replacing the game, remove both starter simulation files or edit them in place. The build
 discovers classes in files included by `tsconfig.json` even if the page never imports them. See `node_modules/@purrnet/cheetah/README.md`
 for the TypeScript simulation guide and API, and its `docs/testing.md` for headless tests.

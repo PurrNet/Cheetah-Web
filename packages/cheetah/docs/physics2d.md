@@ -10,7 +10,7 @@ capsules, polygons and edges. This page says what 2D has of its own.
 You put a `Physics2D.Body` and its colliders on an entity with `defineEntity`, as in 3D; a game has `Physics2D` or
 `Physics3D`, not both. Distances are meters, y up,
 and gravity is `Physics2D.gravity` (`(0, -10)` by default). `@purrnet/three` shows a 2D body at `(x, y, 0)`, turned
-about z.
+about z, and `@purrnet/pixi` and `@purrnet/phaser` show it in pixels.
 
 ## Bodies and colliders
 

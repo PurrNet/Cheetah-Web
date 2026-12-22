@@ -17,6 +17,11 @@ export interface Settings {
     /** Hand the match over to another peer when the host leaves. */
     readonly hostMigration?: boolean;
 }
+/** A component a method of the page's asks for: its name, or for a collider that is a part of the entity the one that keeps it too. */
+export type Asked = string | {
+    readonly part: string;
+    readonly of: string;
+};
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
@@ -53,7 +58,7 @@ export interface Binding {
     /** `waits`: an `async` one, not called again for an entity while its last call there waits. */
     readonly staticViews: readonly {
         readonly method: string;
-        readonly components: readonly string[];
+        readonly components: readonly Asked[];
         readonly waits?: true;
     }[];
     /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
@@ -81,7 +86,7 @@ export interface Binding {
         readonly event: string;
         readonly method: string;
         readonly isStatic: boolean;
-        readonly components?: readonly string[];
+        readonly components?: readonly Asked[];
         readonly eventParam?: boolean;
         readonly verified: boolean;
         readonly changedParams?: 0 | 1 | 2;
@@ -121,7 +126,8 @@ export interface Binding {
         readonly kind: "simulated" | "component";
         readonly simulated?: string;
         readonly componentName?: string;
-        readonly body?: "3d" | "2d";
+        /** For a collider that is an entity of its own (a wheel, a second one of a kind): the component that keeps it, null where none does. */
+        readonly part?: string | null;
     }[];
     readonly entityViews?: readonly {
         readonly simulated: string;
@@ -145,8 +151,10 @@ export interface Lowered {
     readonly texts: ReadonlyMap<string, string>;
     /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
-    /** The page's `Simulation.load` calls that say how their matches are hosted. */
+    /** The page's `Simulation.load` calls. */
     readonly loads: readonly Load[];
+    /** The page's code opens or joins rooms. */
+    readonly opensRooms: boolean;
 }
 /** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
 export declare class Frontend {

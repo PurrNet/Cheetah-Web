@@ -74,7 +74,7 @@ relay.listen(port, hidden ? "127.0.0.1" : undefined, () => {
     }
     const urls = addresses.map(address => `ws://${address}:${listening}`);
     console.log(urls[0]);
-    console.log(`Load the game with { relay: "${urls[0]}" } on each machine on this network; Ctrl+C stops the relay.` +
+    console.log(`Load the game with { relay: "${urls[0]}", hosting: "player-hosted" } on each machine on this network; Ctrl+C stops the relay.` +
         (urls.length > 1 ? ` This machine is on other networks too: ${urls.slice(1).join(", ")}` : ""));
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(0));

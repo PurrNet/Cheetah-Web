@@ -517,7 +517,7 @@ export interface SimulatedInfo {
     /** `waits`: an `async` one, which isn't called again for an entity while its last call there waits. */
     readonly staticViews?: readonly {
         readonly method: string;
-        readonly components: readonly string[];
+        readonly components: readonly AskedComponent[];
         readonly waits?: boolean;
     }[];
     /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
@@ -539,7 +539,7 @@ export interface SimulatedInfo {
 }
 /** @internal One method of the page's that hears an event of the game's. */
 export interface HeardInfo {
-    readonly components?: readonly string[];
+    readonly components?: readonly AskedComponent[];
     readonly eventParam?: boolean;
     readonly event: string;
     readonly method: string;
@@ -597,6 +597,8 @@ export interface SimulatedHost {
     workPriority(work: object, priority: number): void;
     /** A value as the page reads it. Entities become objects of their simulated class. */
     pageValue(value: unknown): unknown;
+    /** One of an entity's built-in components as the page reads it: `part` names the component that keeps one that is an entity of its own. */
+    componentOf(entity: object, componentName: string, part?: string | null): object | undefined;
     /** The page's object for an entity and class. */
     simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T;
 }
@@ -665,8 +667,14 @@ export interface DefinedEntitySlotInfo {
     readonly kind: "simulated" | "component";
     readonly simulated?: abstract new () => Simulated;
     readonly componentName?: string;
-    readonly body?: "3d" | "2d";
+    /** For a collider that is an entity of its own (a wheel, a second one of a kind): the component that keeps it, null where the game keeps none. */
+    readonly part?: string | null;
 }
+/** @internal A component a page's method asks for: its name in the game, or for a collider that is an entity of its own, both. */
+export type AskedComponent = string | {
+    readonly part: string;
+    readonly of: string;
+};
 /** @internal What `@purrnet/vite`'s build binds to a `defineEntity` bundle. */
 export interface DefinedEntityInfo {
     readonly name: string;
@@ -758,8 +766,6 @@ export declare const boundEntities: {
 export declare function bindEntity(def: DefinedEntity, info: DefinedEntityInfo): void;
 /** @internal The defined entity's info, or a refusal if it wasn't bound by `@purrnet/vite`. */
 export declare function entityInfo(value: unknown, asking: string): DefinedEntityInfo | null;
-/** @internal Live page view of a physics Body component, normalizing `BodyType` and reading `CollisionFilter` if present. */
-export declare function bodyView(host: SimulatedHost, entity: object, componentName: string, dim: "3d" | "2d"): Record<string, unknown>;
 /** @internal The live object of a `defineEntity` bundle that stands for `entity` on `host`'s page. */
 export declare function definedEntityObject<D extends EntityDefinition>(info: DefinedEntityInfo, entity: object, host: SimulatedHost): EntityInstance<D>;
 /** @internal The classes bound so far, which the page's simulation hears events for. */

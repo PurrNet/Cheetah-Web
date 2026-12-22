@@ -10,13 +10,14 @@ import {
 import {
     ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID,
     articled, CARRIED, docOf, problemAt, purrType, purrWord, sameType, spoken,
-    holdsText,
+    holdsText, holdsWheel, WHEEL,
     type MethodKind, type PType, type Problem, type SimBehaviorTree, type SimClass, type SimEntity, type SimEntitySlot, type SimStruct,
     type SimField, type SimMethod, type SimParam, type SimState,
 } from "./model.js";
 import {
     PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, type PhysicsDim,
 } from "./physics.js";
+import { isWheel, WHEEL_STRUCTS, wheelsOf, wheelStruct, type PhysicsSlot } from "./wheels.js";
 
 // The page binds these types by their original names. Unlike field names they cannot be escaped.
 const reservedTypes = new Set([
@@ -190,7 +191,9 @@ export class Classes {
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above = new Map<SimClass, ts.ClassDeclaration>();
 
-    constructor(private readonly checker: ts.TypeChecker, files: readonly ts.SourceFile[], readonly shared: Shared) {
+    /** `files`: those with simulated code. `sources`: every file of the project's own, which may name a collider. */
+    constructor(private readonly checker: ts.TypeChecker, files: readonly ts.SourceFile[], readonly shared: Shared,
+                private readonly sources: readonly ts.SourceFile[] = files) {
         for (const file of files) this.scanLocalCommands(file);
         // The classes first, so a field or defineEntity may name one declared after it
         for (const file of files) ts.forEachChild(file, node => this.find(file, node));
@@ -261,9 +264,20 @@ export class Classes {
         // The object type an alias names has no name of its own: it is the alias's
         if (decl && ts.isTypeLiteralNode(decl) && ts.isTypeAliasDeclaration(decl.parent)) decl = decl.parent;
         if (!decl || (!ts.isTypeAliasDeclaration(decl) && !ts.isInterfaceDeclaration(decl))) return undefined;
+        if (this.ownStruct(decl)) return decl;
         const file = decl.getSourceFile();
         if (file.isDeclarationFile || OWN_FILE.test(file.fileName) || /[\\/]node_modules[\\/]/.test(file.fileName)) return undefined;
         return decl;
+    }
+
+    /** One of Physics3D's values that is a struct of the match's (a wheel's curve, spring or pose), by its declaration. */
+    private ownStruct(node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration): SimStruct | undefined {
+        if (!Object.hasOwn(WHEEL_STRUCTS, node.name.text) || ownName(this.checker, this.checker.getSymbolAtLocation(node.name)) !== `Physics3D.${node.name.text}`) {
+            return undefined;
+        }
+        const known = this.structs.get(node) ?? wheelStruct(node.name.text, node);
+        this.structs.set(node, known);
+        return known;
     }
 
     /**
@@ -302,7 +316,7 @@ export class Classes {
                 `for each, without <${node.typeParameters.map(p => p.name.text).join(", ")}>.`));
             return null;
         }
-        const struct: SimStruct = { name, node, fields: [], broken: false, doc: docOf(node) };
+        const struct: SimStruct = { name, said: name, node, fields: [], broken: false, doc: docOf(node) };
         this.structs.set(node, struct); // Before its fields: one of them may be a list of it
         this.structsOpen++;
         const refuse = (code: string, where: ts.Node, message: string) => {
@@ -366,7 +380,7 @@ export class Classes {
                 if (this.problems.length === before) this.problems.push(problemAt("PTS0001", member.name, `${name}.${field}'s type isn't one the match can hold`));
                 continue;
             }
-            if (!STRUCT_HOLDS.includes(type.k) || (type.k === "shared" && this.shared.components.has(type.name))) {
+            if (!STRUCT_HOLDS.includes(type.k) || holdsWheel(type) || (type.k === "shared" && this.shared.components.has(type.name))) {
                 refuse("PTS0001", member.name, `A struct can't hold ${spoken(type)}. ${name}.${field} can be a number, boolean, string, vector, Quat, ` +
                     "PlayerID, enum, entity reference, list, Map, Set or another struct.");
                 continue;
@@ -391,10 +405,18 @@ export class Classes {
             const itself = struct.fields.find(f => f.type.k === "struct" && (f.type.of === struct || reaches(f.type.of, [f.type.of])));
             if (!itself || itself.type.k !== "struct") continue;
             struct.broken = true;
-            this.problems.push(problemAt("PTS0001", itself.node.name, `${struct.name} can't hold ${articled(struct.name)}` +
+            this.problems.push(problemAt("PTS0001", ts.isPropertySignature(itself.node) ? itself.node.name : itself.node, `${struct.name} can't hold ${articled(struct.name)}` +
                 `${itself.type.of !== struct ? ` (through ${itself.type.of.name})` : ""}: it would have no end. ` +
                 `Hold a list of them, ${struct.name}[], or the place of one in a list.`));
         }
+    }
+
+    /** Whether TypeScript has `node` as an entity (a class's, a handle, a wheel): what is written through it changes no variable that names it. */
+    isReference(node: ts.Expression): boolean {
+        const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+        if (["Simulated", "EntityHandle", "EntityInstance", "Physics3D.WheelCollider"].includes(ownName(this.checker, type.aliasSymbol ?? type.getSymbol()) ?? "")) return true;
+        const cls = this.classOf(type.getSymbol());
+        return !!cls && typeOfClass(cls).k === "entity";
     }
 
     /** The struct TypeScript's type `type` is, where the game's code already named it as one. */
@@ -658,23 +680,7 @@ export class Classes {
                                 `new Physics${spec.dim}D.${spec.tsName}(...) takes at most one options object`));
                             continue;
                         }
-                        if (args.length === 1) {
-                            let arg = args[0]!;
-                            while (ts.isParenthesizedExpression(arg)) arg = arg.expression;
-                            if (!ts.isObjectLiteralExpression(arg)) {
-                                this.problems.push(problemAt("PTS0002", arg,
-                                    `new Physics${spec.dim}D.${spec.tsName}({ ... }) takes an object literal of options`));
-                                continue;
-                            }
-                            for (const p of arg.properties) {
-                                if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) {
-                                    this.problems.push(problemAt("PTS0002", p,
-                                        `options of Physics${spec.dim}D.${spec.tsName} must be plain named properties`));
-                                    continue;
-                                }
-                                options.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
-                            }
-                        }
+                        if (args.length === 1 && !this.optionsOf(args[0]!, `Physics${spec.dim}D.${spec.tsName}`, options)) continue;
                         slots.push({
                             key, kind: "physics", dim: spec.dim, tsName: spec.tsName,
                             purr: spec.purr, schemaName: spec.schemaName, options, node: prop,
@@ -685,12 +691,164 @@ export class Classes {
                 this.problems.push(problemAt("PTS0004", val,
                     `${name}.${key} must be a Simulated class or a physics component, like new Physics3D.Body(...)`));
             }
+            this.parted(name, obj, slots);
             const entity: SimEntity = {
                 name, node: decl, statement: node, file, doc: docOf(node),
                 slots, physics: entityDim, hasBody,
             };
             this.entities.push(entity);
             this.byEntityNode.set(decl, entity);
+        }
+    }
+
+    /**
+     * A physics component's options, as `new Physics3D.BoxCollider({ size, friction: 1 })` writes them, or with a constant
+     * of them put in (`{ ...WHEEL, center }`): each by its name, a later one in an earlier one's place.
+     */
+    private optionsOf(given: ts.Expression, what: string, into: Map<string, ts.Expression>): boolean {
+        while (ts.isParenthesizedExpression(given) || ts.isAsExpression(given) || ts.isSatisfiesExpression(given)) given = given.expression;
+        if (!ts.isObjectLiteralExpression(given)) {
+            this.problems.push(problemAt("PTS0002", given, `new ${what}({ ... }) takes an object literal of options`));
+            return false;
+        }
+        for (const p of given.properties) {
+            if (ts.isSpreadAssignment(p)) {
+                const from = this.constantObject(p.expression);
+                if (!from) {
+                    this.problems.push(problemAt("PTS0002", p, `Options of ${what} can only be spread from a constant object, like ` +
+                        "const WHEEL = { radius: 0.4 }; at the top of a file. Write them here instead."));
+                    continue;
+                }
+                this.optionsOf(from, what, into);
+                continue;
+            }
+            if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) {
+                this.problems.push(problemAt("PTS0002", p, `options of ${what} must be plain named properties`));
+                continue;
+            }
+            into.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
+        }
+        return true;
+    }
+
+    /** The object literal `node` is, or that the const it names was given: undefined for anything else. */
+    constantObject(node: ts.Expression): ts.ObjectLiteralExpression | undefined {
+        while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
+        if (ts.isObjectLiteralExpression(node)) return node;
+        if (!ts.isIdentifier(node)) return undefined;
+        let symbol = this.checker.getSymbolAtLocation(node);
+        if (symbol && ts.isShorthandPropertyAssignment(node.parent)) symbol = this.checker.getShorthandAssignmentValueSymbol(node.parent);
+        if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+        const declared = symbol?.valueDeclaration;
+        return declared && ts.isVariableDeclaration(declared) && declared.initializer
+            && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0 ? this.constantObject(declared.initializer) : undefined;
+    }
+
+    /** Marks the colliders of an entity that are parts of it, and refuses wheels where they could hold nothing up. */
+    private parted(name: string, obj: ts.ObjectLiteralExpression, slots: SimEntitySlot[]): void {
+        // An entity has one component of a kind: the first collider of each is on it, and the others are its parts
+        const here = new Set(slots.some(s => s.kind === "physics" && s.tsName === "CharacterController") ? ["Capsule"] : []);
+        slots.forEach((slot, i) => {
+            if (slot.kind !== "physics" || slot.tsName === "Body" || slot.tsName === "CharacterController") return;
+            const kind = slot.tsName === "TilemapCollider" ? "Box" : slot.purr; // Boxes, the first of them on the entity
+            if (!isWheel(slot) && !here.has(kind)) {
+                here.add(kind);
+                return;
+            }
+            if (slot.tsName === "TilemapCollider") return;
+            const kept = `Purr${slot.purr}_${slot.key}`;
+            slots[i] = { ...slot, part: { kept: isWheel(slot) || this.namesPart(slot.key, obj) ? kept : null } };
+            if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(slot.key)) {
+                this.problems.push(problemAt("PTS0006", slot.node, `Rename ${slot.key} using ASCII letters, digits and underscores, like frontLeft`));
+            }
+        });
+        const wheels = slots.filter(isWheel);
+        if (!wheels.length) return;
+        const body = slots.find((s): s is PhysicsSlot => s.kind === "physics" && s.tsName === "Body");
+        const controller = slots.find(s => s.kind === "physics" && s.tsName === "CharacterController");
+        if (!body) {
+            this.problems.push(problemAt("PTS0004", wheels[0]!.node, controller
+                ? `A wheel holds up a Body, and ${name}.${controller.key} is a CharacterController, which moves by itself. Use body: new Physics3D.Body({ mass: 1500 }) ` +
+                    `in its place, or remove ${wheels.map(w => w.key).join(", ")}.`
+                : `A wheel holds up a Body, and ${name} has none. Add body: new Physics3D.Body({ mass: 1500 }) to ${name}.`));
+            return;
+        }
+        const type = body.options.get("type");
+        if (type && this.constantText(type) === "static") {
+            this.problems.push(problemAt("PTS0004", type, `A static body never moves, so ${name}'s wheels (${wheels.map(w => w.key).join(", ")}) would do nothing. ` +
+                'Use type: "dynamic", or remove the wheels.'));
+        }
+    }
+
+    /** The text `node` is, or that the const it names was given. */
+    constantText(node: ts.Expression): string | undefined {
+        while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
+        if (ts.isStringLiteralLike(node)) return node.text;
+        const type = this.checker.getTypeAtLocation(node);
+        return type.isStringLiteral() ? type.value : undefined;
+    }
+
+    /** Whether the project's code reaches a collider by its name (`crate.lid`, a parameter, a spawn's option), past `definition`. */
+    private namesPart(key: string, definition: ts.Node): boolean {
+        const word = new RegExp(`(?<![\\w$])${key.replace(/\$/g, "\\$&")}(?![\\w$])`);
+        const visit = (node: ts.Node): boolean => {
+            if (node === definition) return false;
+            if (ts.isPropertyAccessExpression(node) && node.name.text === key) return true;
+            if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === key) return true;
+            if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && node.name.getText() === key
+                && ts.isCallExpression(node.parent.parent)) return true;
+            if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText() === key) return true;
+            if (ts.isParameter(node) && node.name.getText() === key) return true;
+            return ts.forEachChild(node, visit) ?? false;
+        };
+        return this.sources.some(file => word.test(file.text) && visit(file));
+    }
+
+    /**
+     * The component that keeps the collider a parameter asks for by its name, where that's a second one of its kind on
+     * its entity; undefined for the one on the entity itself, which is asked for by its type. null after saying why not.
+     */
+    private extraPart(p: ts.ParameterDeclaration, tsName: string): string | null | undefined {
+        const name = p.name.getText();
+        const named = this.entities.flatMap(ent => ent.slots.filter((s): s is PhysicsSlot => s.kind === "physics" && s.key === name && s.tsName === tsName)
+            .map(slot => ({ ent, slot })));
+        const extra = named.find(n => n.slot.part), own = named.find(n => !n.slot.part);
+        if (!extra) return undefined;
+        if (own) {
+            this.problems.push(problemAt("PTS0004", p, `${name} is ${extra.ent.name}'s second ${tsName} and ${own.ent.name}'s first, and a method is handed one or the ` +
+                `other. Rename it in one of them.`));
+            return null;
+        }
+        return extra.slot.part!.kept ?? undefined;
+    }
+
+    /** Refuses a method's wheels that no entity it runs for has, with those there are. */
+    private wheelsAsked(cls: SimClass, isStatic: boolean, name: string, params: readonly SimParam[]): void {
+        const asked = params.filter(p => p.type.k === "wheel" && p.component);
+        if (!asked.length) return;
+        const under = (c: SimClass, of: SimClass): boolean => c === of || (c.base ? under(c.base, of) : false);
+        const classes = [...isStatic ? [] : [cls], ...params.flatMap(p => p.component === "simulated" && p.type.k === "entity" && p.type.of ? [p.type.of] : [])];
+        const entities = this.entities.filter(ent => classes.every(c => ent.slots.some(s => s.kind === "simulated" && under(s.cls, c))));
+        for (const p of asked) {
+            if (entities.some(ent => ent.slots.some(s => isWheel(s) && s.key === p.name))) continue;
+            const like = `${p.name}: new Physics3D.WheelCollider({ center: new Vec3(...), radius: 0.4 })`;
+            if (!entities.length) {
+                this.problems.push(problemAt("PTS0004", p.node, classes.length
+                    ? `${name} asks for the wheel ${p.name}, and no defineEntity has ${classes.map(c => c.name).join(" and ")}. Put it in one with its wheels: ` +
+                        `defineEntity({ ${classes.map(c => `${c.name[0]!.toLowerCase()}${c.name.slice(1)}: ${c.name}`).join(", ")}, body: new Physics3D.Body(), ${like} })`
+                    : `${name} asks for the wheel ${p.name}, and no defineEntity has one. Add ${like} to an entity with a Body.`));
+                continue;
+            }
+            const has = entities.filter(ent => wheelsOf(ent).length)
+                .map(ent => `${ent.name}'s wheels are ${wheelsOf(ent).map(w => w.key).join(", ")}`).join("; ");
+            const names = entities.map(e => e.name).join(" and ");
+            const other = entities.flatMap(ent => ent.slots.filter(s => s.key === p.name).map(s => ({ ent, s })))[0];
+            const wrong = other
+                ? `${other.ent.name}.${p.name} is ${other.s.kind === "simulated" ? `the class ${other.s.cls.name}` : other.s.kind === "animator" ? "a PurrAnimator"
+                    : `a Physics${other.s.dim}D.${other.s.tsName}`}, not a wheel.`
+                : `${names} ${entities.length > 1 ? "have" : "has"} no wheel named ${p.name}.`;
+            this.problems.push(problemAt("PTS0004", p.node, has ? `${wrong} ${has}. Name the parameter as one of them.`
+                : `${wrong} ${names} ${entities.length > 1 ? "have" : "has"} no wheels. Add ${other ? like.replace(p.name, "frontLeft") : like} to defineEntity.`));
         }
     }
 
@@ -1101,6 +1259,16 @@ export class Classes {
             this.problems.push(problemAt("PTS0001", node.name, `${spoken(type)} can't be a field. Handle events with @on and take inputs as a @simulate parameter.`));
             return;
         }
+        if (holdsWheel(type)) {
+            this.problems.push(problemAt("PTS0001", node.name, `${name} can't keep a wheel: it's a part of its car. Ask for it by its name where you use it, ` +
+                "like drive(frontLeft: Physics3D.WheelCollider), or keep the car and use car.frontLeft."));
+            return;
+        }
+        if (type.k === "rayHit") {
+            this.problems.push(problemAt("PTS0001", node.name, `${name} can't keep ${spoken(type)}: it's what this tick found. Keep what you need of it, ` +
+                `like ${type.wheel ? "slip: f32 = 0" : "distance: f32 = 0"} or ${name}Point = ${type.dim === 3 ? "Vec3" : "Vec2"}.zero.`));
+            return;
+        }
         if (cls.kind === "input" && (type.k === "text" || type.k === "list" || type.k === "map" || type.k === "set")) {
             this.problems.push(problemAt("PTS0001", node.name, `An input can't hold ${spoken(type)}. Use numbers, booleans or Vec2, or send it with a @command.`));
             return;
@@ -1188,7 +1356,7 @@ export class Classes {
                 && t.kind !== ts.SyntaxKind.UndefinedKeyword);
             if (rest.length === 1) {
                 const one = this.typeOfNode(rest[0]!, at);
-                if (one && (one.k === "entity" || one.k === "rayHit" || one.k === "defined")) return one;
+                if (one && (one.k === "entity" || one.k === "rayHit" || one.k === "defined" || one.k === "wheel")) return one;
                 if (one) {
                     this.problems.push(problemAt("PTS0001", node, `${spoken(one)} can't be null. Only references to simulated entities can, like Runner | null.`));
                 }
@@ -1228,6 +1396,8 @@ export class Classes {
             case "Simulated": case "Entity": case "EntityHandle": case "EntityTarget": return { k: "entity", of: null };
             case "Physics3D.RayHit": this.usePhysics(3, node); return { k: "rayHit", dim: 3 };
             case "Physics2D.RayHit": this.usePhysics(2, node); return { k: "rayHit", dim: 2 };
+            case "Physics3D.WheelHit": this.usePhysics(3, node); return { k: "rayHit", dim: 3, wheel: true };
+            case "Physics3D.WheelCollider": this.usePhysics(3, node); return WHEEL;
             }
             if (own?.startsWith("Events.")) return { k: "event", name: own.slice("Events.".length), of: null };
             if (own?.startsWith("Physics3D.")) {
@@ -1688,6 +1858,13 @@ export class Classes {
         }
         if (kind === "view" && !isStatic) {
             // A view is the page's code: what it's given is the binding's (a model), never lowered
+            const part = node.parameters.find(p => p.type && ts.isTypeReferenceNode(p.type)
+                && physicsComponentFromOwn(ownName(this.checker, this.checker.getSymbolAtLocation(p.type.typeName))));
+            if (part) {
+                this.problems.push(problemAt("PTS0004", part, `${name} is handed the object's model, not a part of its entity. Make it static to ask for one: ` +
+                    `@view static ${name}(${cls.name[0]!.toLowerCase()}${cls.name.slice(1)}: ${cls.name}, ${part.getText()})`));
+                return;
+            }
             cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, withOwnership: false, isAsync,
                                params: [], sender: null,
                                returns: VOID, doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [],
@@ -1821,7 +1998,7 @@ export class Classes {
                         `or an enum's member. Pass ${p.name.text} at the call instead.`));
                     return;
                 }
-                if (!CARRIED.includes(type.k)) {
+                if (!CARRIED.includes(type.k) || holdsWheel(type)) {
                     this.problems.push(problemAt("PTS0001", p.name, `A @viewCall can't take ${p.name.text}: ${spoken(type)}. It takes numbers, booleans, strings, vectors, enums, ` +
                         `entities, players, structs and lists of them. Pass those, and read the rest inside ${name}.`));
                     return;
@@ -1839,6 +2016,10 @@ export class Classes {
                 this.problems.push(problemAt("PTS0002", p, `Remove the ${p.initializer ? "default" : "?"} from ${p.name.text}. ${name} requires this parameter.`));
                 return;
             }
+            if (type.k === "wheel" && takesComponents) {
+                params.push({ name: p.name.text, node: p, type, component: "physics", part: `PurrWheel_${p.name.text}` });
+                return;
+            }
             if (type.k === "animator" && takesComponents) {
                 if (seenComps.has("Animator.Animated")) {
                     this.problems.push(problemAt("PTS0008", p, `${name} takes PurrAnimator twice. Remove one.`));
@@ -1850,12 +2031,14 @@ export class Classes {
                 return;
             }
             if (type.k === "physicsComp" && takesComponents) {
-                if (seenComps.has(type.purr)) {
+                const part = this.extraPart(p, type.name);
+                if (part === null) return;
+                if (seenComps.has(part ?? type.purr)) {
                     this.problems.push(problemAt("PTS0008", p, `${name} takes ${spoken(type)} twice`));
                     return;
                 }
-                seenComps.add(type.purr);
-                params.push({ name: p.name.text, node: p, type, component: "physics" });
+                seenComps.add(part ?? type.purr);
+                params.push({ name: p.name.text, node: p, type, component: "physics", ...(part ? { part } : {}) });
                 return;
             }
             if (p.questionToken || p.initializer) {
@@ -1954,8 +2137,13 @@ export class Classes {
                     return;
                 }
             }
+            if (kind !== "helper" && holdsWheel(type)) {
+                this.problems.push(problemAt("PTS0004", p, `${name} can't take ${spoken(type)}. Ask for each wheel by its name, like frontLeft: Physics3D.WheelCollider.`));
+                return;
+            }
             params.push({ name: p.name.text, node: p, type });
         });
+        this.wheelsAsked(cls, isStatic, name, params);
         if (this.problems.length !== beforeParams) return;
         const hasCompParams = params.some(p => p.component !== undefined);
         if (kind === "simulate" && isStatic && params.some(p => p.type.k === "input") && !hasCompParams) {
@@ -2411,7 +2599,7 @@ function notCommandValue(type: PType, inList: boolean, asked = new Set<SimStruct
         asked.add(type.of);
         for (const field of type.of.fields) {
             const why = notCommandValue(field.type, inList, asked);
-            if (why) return `${why} (${type.of.name}.${field.name})`;
+            if (why) return `${why} (${type.of.said}.${field.name})`;
         }
         asked.delete(type.of);
         return null;

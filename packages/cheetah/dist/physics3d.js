@@ -232,6 +232,93 @@ export var Physics3D;
         }
     }
     Physics3D.CharacterController = CharacterController;
+    /**
+     * A wheel of a car (Unity's WheelCollider): a suspension and a tire, on the Body of the entity it is part of. Name each
+     * one in `defineEntity`, and ask for it by that name: `@simulate drive(frontLeft: Physics3D.WheelCollider)`.
+     */
+    class WheelCollider {
+        [PHYSICS_COMPONENT] = "Box3D.Wheel";
+        center;
+        rotation;
+        radius;
+        /** The child of the model it moves. The page's: simulated code can't use it. */
+        mesh;
+        mass;
+        wheelDampingRate;
+        suspensionDistance;
+        suspensionSpring;
+        forceAppPointDistance;
+        forwardFriction;
+        sidewaysFriction;
+        suspensionExpansionLimited;
+        /** Torque that drives the wheel, in newton meters. Stays until it's set again. */
+        motorTorque;
+        /** Torque that brakes the wheel, in newton meters. Stays until it's set again. */
+        brakeTorque;
+        /** Steering in degrees about the wheel's up. Positive turns it to +x, the left of a car that faces +z. */
+        steerAngle;
+        enabled;
+        layer;
+        mask;
+        /** Mass the suspension holds up, in kilograms: the wheel's share of the Body's, or what it was set to. */
+        sprungMass;
+        /** How fast it spins, in degrees/second. */
+        rotationSpeed;
+        /** Turns a minute, as the last step left them. Set `rotationSpeed` to change it. */
+        rpm;
+        /** Whether it stood on something in the last step. */
+        isGrounded;
+        constructor(options = {}) {
+            this.center = options.center ?? Vec3.zero;
+            this.rotation = options.rotation ?? Quat.identity;
+            this.radius = options.radius ?? 0.5;
+            this.mesh = options.mesh;
+            this.mass = options.mass ?? 20;
+            this.wheelDampingRate = options.wheelDampingRate ?? 0.25;
+            this.suspensionDistance = options.suspensionDistance ?? 0.3;
+            this.suspensionSpring = { spring: 35000, damper: 4500, targetPosition: 0.5, ...options.suspensionSpring };
+            this.forceAppPointDistance = options.forceAppPointDistance ?? 0;
+            this.forwardFriction = {
+                extremumSlip: 0.4, extremumValue: 1, asymptoteSlip: 0.8, asymptoteValue: 0.5, stiffness: 1, ...options.forwardFriction,
+            };
+            this.sidewaysFriction = {
+                extremumSlip: 0.2, extremumValue: 1, asymptoteSlip: 0.5, asymptoteValue: 0.75, stiffness: 1, ...options.sidewaysFriction,
+            };
+            this.suspensionExpansionLimited = options.suspensionExpansionLimited ?? false;
+            this.motorTorque = options.motorTorque ?? 0;
+            this.brakeTorque = options.brakeTorque ?? 0;
+            this.steerAngle = options.steerAngle ?? 0;
+            this.enabled = options.enabled ?? true;
+            this.layer = options.layer ?? 1;
+            this.mask = options.mask ?? -1;
+            this.sprungMass = options.sprungMass ?? 0;
+            this.rotationSpeed = options.rotationSpeed ?? 0;
+            this.rpm = this.rotationSpeed / 6;
+            this.isGrounded = false;
+        }
+        /** What the wheel stands on, as the last step left it: null in the air. */
+        groundHit() {
+            throw this.unbound("groundHit()");
+        }
+        /** Where the wheel is now, steered and spun, for something placed by hand. `mesh` needs no code. */
+        worldPose() {
+            throw this.unbound("worldPose()");
+        }
+        /** Steps the car's wheels `below` times a tick under `speed` meters/second, and `above` times over it. Only in simulated code. */
+        configureVehicleSubsteps(_speed, _below, _above) {
+            throw simulatedOnly("Physics3D.WheelCollider.configureVehicleSubsteps(...)");
+        }
+        /** Gives the wheel its share of the Body's mass again, after `sprungMass` was set. Only in simulated code. */
+        resetSprungMasses() {
+            throw simulatedOnly("Physics3D.WheelCollider.resetSprungMasses()");
+        }
+        /** On the page, only a car's wheel (`car.frontLeft`, a view's parameter) is somewhere: this one is a definition. */
+        unbound(what) {
+            return new PurrError("PWB0015", `This wheel is defineEntity's description of one, which is nowhere, so ${what} has no answer. ` +
+                "Ask a car's own: car.frontLeft." + what);
+        }
+    }
+    Physics3D.WheelCollider = WheelCollider;
     /** Two 3D bodies started touching (or entered a trigger). Heard with `@on(Physics3D.Touched)`. */
     class Touched {
     }

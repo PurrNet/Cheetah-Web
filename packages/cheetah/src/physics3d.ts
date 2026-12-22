@@ -361,6 +361,199 @@ export namespace Physics3D {
         }
     }
 
+    /**
+     * How a tire grips along one direction, by how fast it slides (Unity's WheelFrictionCurve): from zero up to
+     * `extremumValue` at `extremumSlip`, then down to `asymptoteValue` at `asymptoteSlip` and beyond.
+     */
+    export interface WheelFrictionCurve {
+        /** Slide at the curve's top, in meters/second for a wheel that slides. */
+        extremumSlip: f32;
+        /** Grip at the curve's top. */
+        extremumValue: f32;
+        /** Slide from which on the grip stays the same. */
+        asymptoteSlip: f32;
+        /** Grip of a wheel that slides that much or more. */
+        asymptoteValue: f32;
+        /** How much of the curve's grip the tire has: `0` slides freely (ice), `2` holds twice as hard. */
+        stiffness: f32;
+    }
+
+    /** A wheel's suspension spring (Unity's JointSpring). */
+    export interface WheelSpring {
+        /** Force per meter of compression, in newtons/meter. */
+        spring: f32;
+        /** Force per meter/second of compression, in newton seconds/meter. */
+        damper: f32;
+        /** Where the wheel rests along `suspensionDistance`: `0` at its bottom, `1` at its top. */
+        targetPosition: f32;
+    }
+
+    /** Where a wheel is in the world, for something placed by hand: `wheel.worldPose()`. */
+    export interface WheelPose {
+        position: Vec3;
+        rotation: Quat;
+    }
+
+    /** What a wheel stands on, as the last step left it: `wheel.groundHit()`. */
+    export interface WheelHit {
+        /** The object it stands on. */
+        readonly entity: Simulated | null;
+        /** Where the object has several colliders, the one it stands on. */
+        readonly part: Simulated | null;
+        readonly point: Vec3;
+        readonly normal: Vec3;
+        /** The way the wheel rolls, along the ground. */
+        readonly forwardDir: Vec3;
+        /** The way out of the wheel's side, along the ground. */
+        readonly sidewaysDir: Vec3;
+        /** How hard the wheel is pressed on the ground, in newtons. */
+        readonly force: f32;
+        /** How it slides along `forwardDir`: a wheel that spins or locks. */
+        readonly forwardSlip: f32;
+        /** How it slides along `sidewaysDir`: a car that drifts. */
+        readonly sidewaysSlip: f32;
+    }
+
+    export interface WheelColliderOptions {
+        /** Top of the suspension from the entity's position, where the wheel is at its highest (default `Vec3.zero`). */
+        readonly center?: Vec3;
+        /** Turns the wheel and its suspension on the car (default `Quat.identity`): forward is +Z, up is +Y. */
+        readonly rotation?: Quat;
+        /** Radius in meters (default `0.5`). */
+        readonly radius?: f32;
+        /**
+         * The child of the entity's model that this wheel moves, by its name: it rides the suspension, steers and spins
+         * on this machine, blended between ticks. Needs `models()` of `@purrnet/three`.
+         */
+        readonly mesh?: string;
+        /** Mass in kilograms (default `20`): how hard the wheel is to spin. The car weighs what its Body weighs. */
+        readonly mass?: f32;
+        /** How fast a wheel left alone stops spinning (default `0.25`). */
+        readonly wheelDampingRate?: f32;
+        /** How far the wheel travels down from `center`, in meters (default `0.3`). */
+        readonly suspensionDistance?: f32;
+        /** The suspension's spring (default `{ spring: 35000, damper: 4500, targetPosition: 0.5 }`); what's left out keeps its default. */
+        readonly suspensionSpring?: Partial<WheelSpring>;
+        /** Height over the wheel's bottom at which the tire's forces push the car, in meters (default `0`). */
+        readonly forceAppPointDistance?: f32;
+        /** Grip along the wheel's roll (default `{ extremumSlip: 0.4, extremumValue: 1, asymptoteSlip: 0.8, asymptoteValue: 0.5, stiffness: 1 }`). */
+        readonly forwardFriction?: Partial<WheelFrictionCurve>;
+        /** Grip to the wheel's side (default `{ extremumSlip: 0.2, extremumValue: 1, asymptoteSlip: 0.5, asymptoteValue: 0.75, stiffness: 1 }`). */
+        readonly sidewaysFriction?: Partial<WheelFrictionCurve>;
+        /** The suspension never pushes the wheel down faster than its spring can (default `false`). */
+        readonly suspensionExpansionLimited?: boolean;
+        /** Torque that drives the wheel, in newton meters (default `0`). */
+        readonly motorTorque?: f32;
+        /** Torque that brakes the wheel, in newton meters (default `0`). */
+        readonly brakeTorque?: f32;
+        /** Steering in degrees about the wheel's up (default `0`). Positive turns it to +x, the left of a car that faces +z. */
+        readonly steerAngle?: f32;
+        /** When off, the wheel holds nothing up and pushes nothing (default `true`). */
+        readonly enabled?: boolean;
+        /** The wheel's layer bits (default: the Body's `layer`). */
+        readonly layer?: i32;
+        /** Layer bits the wheel stands on (default: the Body's `mask`). */
+        readonly mask?: i32;
+        /** Mass the suspension holds up, in kilograms (default: the wheel's share of the Body's). */
+        readonly sprungMass?: f32;
+        /** How fast it spins, in degrees/second (default `0`). */
+        readonly rotationSpeed?: f32;
+    }
+
+    /**
+     * A wheel of a car (Unity's WheelCollider): a suspension and a tire, on the Body of the entity it is part of. Name each
+     * one in `defineEntity`, and ask for it by that name: `@simulate drive(frontLeft: Physics3D.WheelCollider)`.
+     */
+    export class WheelCollider implements PhysicsComponent<Omit<WheelColliderOptions, "mesh">> {
+        readonly [PHYSICS_COMPONENT] = "Box3D.Wheel";
+        declare readonly __override?: Omit<WheelColliderOptions, "mesh">;
+        center: Vec3;
+        rotation: Quat;
+        radius: f32;
+        /** The child of the model it moves. The page's: simulated code can't use it. */
+        readonly mesh: string | undefined;
+        mass: f32;
+        wheelDampingRate: f32;
+        suspensionDistance: f32;
+        suspensionSpring: WheelSpring;
+        forceAppPointDistance: f32;
+        forwardFriction: WheelFrictionCurve;
+        sidewaysFriction: WheelFrictionCurve;
+        suspensionExpansionLimited: boolean;
+        /** Torque that drives the wheel, in newton meters. Stays until it's set again. */
+        motorTorque: f32;
+        /** Torque that brakes the wheel, in newton meters. Stays until it's set again. */
+        brakeTorque: f32;
+        /** Steering in degrees about the wheel's up. Positive turns it to +x, the left of a car that faces +z. */
+        steerAngle: f32;
+        enabled: boolean;
+        layer: i32;
+        mask: i32;
+        /** Mass the suspension holds up, in kilograms: the wheel's share of the Body's, or what it was set to. */
+        sprungMass: f32;
+        /** How fast it spins, in degrees/second. */
+        rotationSpeed: f32;
+        /** Turns a minute, as the last step left them. Set `rotationSpeed` to change it. */
+        readonly rpm: f32;
+        /** Whether it stood on something in the last step. */
+        readonly isGrounded: boolean;
+
+        constructor(options: WheelColliderOptions = {}) {
+            this.center = options.center ?? Vec3.zero;
+            this.rotation = options.rotation ?? Quat.identity;
+            this.radius = options.radius ?? 0.5;
+            this.mesh = options.mesh;
+            this.mass = options.mass ?? 20;
+            this.wheelDampingRate = options.wheelDampingRate ?? 0.25;
+            this.suspensionDistance = options.suspensionDistance ?? 0.3;
+            this.suspensionSpring = { spring: 35000, damper: 4500, targetPosition: 0.5, ...options.suspensionSpring };
+            this.forceAppPointDistance = options.forceAppPointDistance ?? 0;
+            this.forwardFriction = {
+                extremumSlip: 0.4, extremumValue: 1, asymptoteSlip: 0.8, asymptoteValue: 0.5, stiffness: 1, ...options.forwardFriction,
+            };
+            this.sidewaysFriction = {
+                extremumSlip: 0.2, extremumValue: 1, asymptoteSlip: 0.5, asymptoteValue: 0.75, stiffness: 1, ...options.sidewaysFriction,
+            };
+            this.suspensionExpansionLimited = options.suspensionExpansionLimited ?? false;
+            this.motorTorque = options.motorTorque ?? 0;
+            this.brakeTorque = options.brakeTorque ?? 0;
+            this.steerAngle = options.steerAngle ?? 0;
+            this.enabled = options.enabled ?? true;
+            this.layer = options.layer ?? 1;
+            this.mask = options.mask ?? -1;
+            this.sprungMass = options.sprungMass ?? 0;
+            this.rotationSpeed = options.rotationSpeed ?? 0;
+            this.rpm = this.rotationSpeed / 6;
+            this.isGrounded = false;
+        }
+
+        /** What the wheel stands on, as the last step left it: null in the air. */
+        groundHit(): WheelHit | null {
+            throw this.unbound("groundHit()");
+        }
+
+        /** Where the wheel is now, steered and spun, for something placed by hand. `mesh` needs no code. */
+        worldPose(): WheelPose {
+            throw this.unbound("worldPose()");
+        }
+
+        /** Steps the car's wheels `below` times a tick under `speed` meters/second, and `above` times over it. Only in simulated code. */
+        configureVehicleSubsteps(_speed: f32, _below: i32, _above: i32): void {
+            throw simulatedOnly("Physics3D.WheelCollider.configureVehicleSubsteps(...)");
+        }
+
+        /** Gives the wheel its share of the Body's mass again, after `sprungMass` was set. Only in simulated code. */
+        resetSprungMasses(): void {
+            throw simulatedOnly("Physics3D.WheelCollider.resetSprungMasses()");
+        }
+
+        /** On the page, only a car's wheel (`car.frontLeft`, a view's parameter) is somewhere: this one is a definition. */
+        private unbound(what: string): PurrError {
+            return new PurrError("PWB0015", `This wheel is defineEntity's description of one, which is nowhere, so ${what} has no answer. ` +
+                "Ask a car's own: car.frontLeft." + what);
+        }
+    }
+
     /** Shapes supported by 3D `cast`, `castAll` and `overlap` queries. */
     export type CastShape = BoxCollider | SphereCollider | CapsuleCollider;
 

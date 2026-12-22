@@ -7,15 +7,18 @@ export type LoadOption = {
 } | {
     readonly either: readonly LoadOption[];
 } | null;
-/** A `Simulation.load(game, { hosting: ... })` call. */
+/** A `Simulation.load(game, { hosting: ... })` call. With no `hosting` it is Consensus. */
 export interface Load {
     readonly file: string;
     readonly line: number;
     readonly column: number;
-    readonly hosting: LoadOption;
+    /** Undefined where the call has none. */
+    readonly hosting?: LoadOption;
     /** Undefined where the call has none. */
     readonly projectKey?: LoadOption;
 }
+/** Whether the page's code opens or joins rooms: `Session.open()` or `Session.join(code)`, said anywhere in it. */
+export declare function opensRooms(program: ts.Program): boolean;
 export declare function loadsOf(program: ts.Program): Load[];
 /** The text an option comes to with this env: null for one only the running page knows. */
 export declare function optionText(value: LoadOption, env: Readonly<Record<string, unknown>>): string | null;

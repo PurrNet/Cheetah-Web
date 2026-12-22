@@ -528,21 +528,6 @@ export function entityInfo(value, asking) {
     }
     return info;
 }
-/** @internal Live page view of a physics Body component, normalizing `BodyType` and reading `CollisionFilter` if present. */
-export function bodyView(host, entity, componentName, dim) {
-    const raw = host.valuesByName(entity, componentName);
-    const out = raw ? { ...raw } : {};
-    if (typeof out.type === "string")
-        out.type = out.type.toLowerCase();
-    const filterName = dim === "3d" ? "Box3D.CollisionFilter" : "Box2D.CollisionFilter";
-    const filter = host.valuesByName(entity, filterName);
-    if (filter) {
-        out.layer = Number(filter.category ?? 1);
-        out.mask = Number(filter.mask ?? -1);
-        out.group = Number(filter.group ?? 0);
-    }
-    return Object.freeze(out);
-}
 /** @internal The live object of a `defineEntity` bundle that stands for `entity` on `host`'s page. */
 export function definedEntityObject(info, entity, host) {
     const object = {
@@ -574,13 +559,13 @@ export function definedEntityObject(info, entity, host) {
             });
         }
         else if (slot.kind === "component" && slot.componentName) {
-            const compName = slot.componentName;
-            const body = slot.body;
-            Object.defineProperty(object, slot.key, {
-                enumerable: true,
-                get: () => body ? bodyView(host, entity, compName, body)
-                    : host.valuesByName(entity, compName),
-            });
+            const { componentName, part, key } = slot;
+            Object.defineProperty(object, key, part === null ? {
+                get() {
+                    throw new PurrError("PWB0016", `${info.name}.${key} is a collider of its own that no TypeScript of the game names, so the match ` +
+                        "doesn't keep which it is. Add the file that reads it to tsconfig.json.");
+                },
+            } : { enumerable: true, get: () => host.componentOf(entity, componentName, part) });
         }
     }
     return object;

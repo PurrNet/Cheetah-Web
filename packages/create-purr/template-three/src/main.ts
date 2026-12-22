@@ -22,18 +22,16 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshSta
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. For a room that goes on
-// when any player leaves, add hosting: "consensus" and projectKey: your project's public key (pk_pub_...) from purrnet.dev.
+// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Before you publish the
+// page, add projectKey: your free project's public key (pk_pub_...) from purrnet.dev. Rooms without one work in dev only.
 const sim = await Simulation.load(game, { scene, canvas });
 
 // Makes a model for each runner, with yours in another color. The game moves the model each frame, and Runner's @view
-// animates its child.
+// bobs it.
 const body = new THREE.CapsuleGeometry(0.4, 0.6, 4, 12);
 sim.models(Runner, (runner) => {
     const color = runner.isOwner ? "#f2a33a" : "#6aa7e8";
-    const model = new THREE.Group();
-    model.add(new THREE.Mesh(body, new THREE.MeshStandardMaterial({ color })));
-    return model;
+    return new THREE.Mesh(body, new THREE.MeshStandardMaterial({ color }));
 });
 
 // Click the ground to send your runner there
