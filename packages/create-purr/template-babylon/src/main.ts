@@ -37,8 +37,9 @@ function paint(name: string, color: string): StandardMaterial {
 const ground = CreateGround("ground", { width: 40, height: 40 }, scene);
 ground.material = paint("ground", "#2a3440");
 
-// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Before you publish the
-// page, add projectKey: your free project's public key (pk_pub_...) from purrnet.dev. Rooms without one work in dev only.
+// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Rooms work in dev
+// and on a temporary link (node publish-game.mjs dist). Before you publish the page anywhere else, add projectKey: your
+// free project's public key (pk_pub_...) from purrnet.dev.
 const sim = await Simulation.load(game, { scene });
 
 // Makes a mesh for each runner, with yours in another color. The game moves the mesh each frame, and Runner's @view

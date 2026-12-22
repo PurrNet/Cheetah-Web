@@ -10,8 +10,8 @@ the agreed inputs differ. The person who created the room can leave and everyone
 
 It's on already: Consensus is the default. On the pages of `npm run dev`, rooms work with nothing set up.
 
-**Before you publish the page**, give it the public key of a free project from [purrnet.dev](https://purrnet.dev).
-Without one, a built page can't open or join rooms:
+**Before you release the page**, give it the public key of a free project from [purrnet.dev](https://purrnet.dev).
+Without one, a built page has rooms only while it is published to a [temporary link](share-link.md):
 
 ```ts
 const sim = await Simulation.load(game, { projectKey: "pk_pub_..." });

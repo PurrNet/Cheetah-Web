@@ -14,8 +14,9 @@ await app.init({ background: "#101418", resizeTo: window, antialias: true, autoD
 document.body.append(app.canvas);
 const scene = app.stage.addChild(new Container());
 
-// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Before you publish the
-// page, add projectKey: your free project's public key (pk_pub_...) from purrnet.dev. Rooms without one work in dev only.
+// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Rooms work in dev
+// and on a temporary link (node publish-game.mjs dist). Before you publish the page anywhere else, add projectKey: your
+// free project's public key (pk_pub_...) from purrnet.dev.
 const sim = await Simulation.load(game, { scene, canvas: app.canvas, pixelsPerUnit: UNIT });
 
 // Makes a model for each entity, drawn around its middle. A Sprite works too: set its anchor to 0.5. The game moves the

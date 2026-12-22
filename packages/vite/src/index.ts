@@ -331,7 +331,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
             if (project) projects.add(project);
             if (project === "" && lowered?.opensRooms) {
                 logger.warn(prefixed(`${shown(load.file, config.root)}:${load.line}:${load.column}: this build has no PurrNet project, so Session.open() ` +
-                    "and Session.join() will be refused in it: rooms without one work on the dev server only. Create a free project on purrnet.dev and " +
+                    "and Session.join() will be refused in it: rooms without one work only on the dev server and on a temporary link (https://purrnet.dev/publish-game.mjs). For any other site, create a free project on purrnet.dev and " +
                     "give Simulation.load its public key as projectKey, or use hosting: \"player-hosted\"."), { timestamp: true });
             }
             if (project === null) unregistered(`${shown(load.file, config.root)}:${load.line}:${load.column}: Simulation.load's projectKey is only known ` +

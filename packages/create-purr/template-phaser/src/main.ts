@@ -17,9 +17,9 @@ class Level extends Phaser.Scene {
 
     async create() {
         this.sim = null;
-        // Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Before you publish
-        // the page, add projectKey: your free project's public key (pk_pub_...) from purrnet.dev. Rooms without one work in
-        // dev only.
+        // Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Rooms work in
+        // dev and on a temporary link (node publish-game.mjs dist). Before you publish the page anywhere else, add
+        // projectKey: your free project's public key (pk_pub_...) from purrnet.dev.
         const sim = await Simulation.load(game, { scene: this, pixelsPerUnit: UNIT });
 
         // Makes a game object for each entity: a Sprite, a Container, anything with a place. The match has the physics, so

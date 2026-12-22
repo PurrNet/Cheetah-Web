@@ -49,7 +49,7 @@ export interface TravelInfo {
 export interface LoadOptions {
     /** Address of another relay to use instead of PurrLay. */
     readonly relay?: string;
-    /** The PurrNet project's public key, for rooms on PurrLay. A released page needs one: without it, rooms work on the dev server's pages alone. */
+    /** The PurrNet project's public key, for rooms on PurrLay. A released page needs one: without it, rooms work only on the dev server and on a temporary purrgames.dev link. */
     readonly projectKey?: string;
     /**
      * How others join a match opened with `Session.open()`. "consensus": no player hosts, so the match goes on when any of

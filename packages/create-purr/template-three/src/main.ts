@@ -22,8 +22,9 @@ const ground = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshSta
 ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
-// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Before you publish the
-// page, add projectKey: your free project's public key (pk_pub_...) from purrnet.dev. Rooms without one work in dev only.
+// Starts a match on this page only. Call Session.open() or Session.join(code) to play with others. Rooms work in dev
+// and on a temporary link (node publish-game.mjs dist). Before you publish the page anywhere else, add projectKey: your
+// free project's public key (pk_pub_...) from purrnet.dev.
 const sim = await Simulation.load(game, { scene, canvas });
 
 // Makes a model for each runner, with yours in another color. The game moves the model each frame, and Runner's @view
