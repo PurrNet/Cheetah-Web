@@ -12,7 +12,7 @@ Simulated code runs identically on every machine and inside rollback. Visuals, a
 
 - **Simulated state**: fields on a class extending `Simulated` (`f32` / `number`, `i32`, `bool`, `string`, `Vec2`, `Vec3`, `Quat`, `PlayerID`, entity refs, arrays, `Map`, `Set`, structs) and `static` fields on it.
 - **Structs**: a type of fields, `type Cell = { x: i32; y: i32 }`, is a struct of the game's wherever simulated code names it. Simulated code makes one with every field (`{ x: 1, y: 2 }`) and copies one with `{ ...cell }`; the page reads and passes plain objects.
-- **Simulated methods**: `@simulate` (runs every tick), `@on(Event)` (runs when an event is sent), `@command` (sent from the page or UI; add `@withOwnership` so only the owner can invoke it).
+- **Simulated methods**: `@simulate` (runs every tick), `@on(Event)` (runs when an event is sent), `@command` (sent from the page or UI; add `@withOwnership` so only the owner can invoke it, and `@secret` so no other player gets what it was called with).
 - **Input**: a class extending `Input`. Its `sample(devices)` is simulated code too: it runs in the match's WebAssembly on the player's own machine, once a tick, and reads only `devices`, the camera the page draws with among them ([Aiming with the pointer](#aiming-with-the-pointer)). It can't read the page's own variables (a slider); send such a value with a `@command` instead.
 - **View / local-only code** (never simulated, runs in the browser):
   - `@local` fields: per-machine state (animation timers, flash counters).
@@ -451,7 +451,7 @@ A class that extends `Simulated` is a kind of entity. In simulated code:
 
 On the page, `sim.entities(Foo)` gives the live objects: their fields, `position`, `rotation`, `owner`, `isOwner` (this machine's player owns it), `alive`, and their `@command` methods to call. A class's `static` fields are match state too, read on the page as `Foo.field`.
 
-Marks: `@simulate`, `@on(Event)`, `@command`, `@withOwnership`, `@view`, `@local`, `@verified`, `@onChanged("field")`, `@before(...)`, `@after(...)`, `@position`, `@rotation` (smooth prediction corrections of a field in views).
+Marks: `@simulate`, `@on(Event)`, `@command`, `@withOwnership`, `@secret`, `@view`, `@local`, `@verified`, `@onChanged("field")`, `@before(...)`, `@after(...)`, `@position`, `@rotation` (smooth prediction corrections of a field in views).
 
 ### `Events`
 

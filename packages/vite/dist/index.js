@@ -57,6 +57,10 @@ if (import.meta.hot) {
 `;
 // ...and shares the host's edits with every page of its match (edits.ts, edits-page.js)
 const EDITS = "/@purrnet/vite/edits.js";
+/** What publish-game.mjs leaves beside `dist`: it holds the token that manages the game's link, and `vite --host` serves the folder. */
+const PUBLISHED_GAME = ".purrnet-web-game-*.json";
+/** Vite's own `server.fs.deny`, which a list of a plugin's replaces. */
+const VITE_DENIES = [".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**"];
 /** A file's path as TypeScript and Vite name it: forward slashes, no query; the drive's letter in one case. */
 function pathKey(path) {
     const plain = path.split("?")[0].replace(/\\/g, "/");
@@ -516,11 +520,12 @@ export default function purr(options = {}) {
         api: { options }, // purr-server reads the same simulation settings and authenticator.
         config(user, env) {
             const output = resolve(user.root ?? process.cwd(), options.out ?? "src/game");
+            const deny = [...(user.server?.fs?.deny ? [] : VITE_DENIES), PUBLISHED_GAME]; // Vite adds these to the project's own
             return {
                 define: { __PURR_CONSOLE__: modeFor(env.command) === "debug" },
                 // What purr writes is the plugin's to tell the page of, once (notifyReload). Vite watching it would put the
                 // same build in a second time, and load the page again for the last build's program, gone from the folder.
-                ...(user.server?.watch === null ? {} : { server: { watch: { ignored: [(path) => inside(resolve(path), output)] } } }),
+                server: { fs: { deny }, ...(user.server?.watch === null ? {} : { watch: { ignored: [(path) => inside(resolve(path), output)] } }) },
                 // The import is injected after Vite's initial scan. Discovering it later reloads the page mid-fetch.
                 // The package with it: of a linked one (a workspace's) Vite bundles only what is named here, and the page would
                 // have the classes bound in one copy and read in another.

@@ -301,6 +301,12 @@ export function dev(_method: Function, _context: ClassMethodDecoratorContext): v
 /** With `@command`: only the entity's owner may send it. */
 export function withOwnership(_method: Function, _context: ClassMethodDecoratorContext): void {}
 
+/**
+ * With `@command`: keeps it on the server. No other player gets what it was called with, even one who sees its entity.
+ * They get its results, of what they can see. In a game that hides nothing it changes nothing.
+ */
+export function secret(_method: Function, _context: ClassMethodDecoratorContext): void {}
+
 /** Runs every frame on this machine. Instance methods get the entity's model. Static methods get matching components. */
 export function view(_method: Function, _context: ClassMethodDecoratorContext): void {}
 

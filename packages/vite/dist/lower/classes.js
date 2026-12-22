@@ -1203,7 +1203,7 @@ export class Classes {
             const callee = call ? call.expression : d.expression;
             const name = ownName(this.checker, this.checker.getSymbolAtLocation(callee));
             if (!name) {
-                this.problems.push(problemAt("PTS0004", d, "Unknown decorator. A simulated class can use @simulate, @on, @onChanged, @command, @withOwnership, @view, " +
+                this.problems.push(problemAt("PTS0004", d, "Unknown decorator. A simulated class can use @simulate, @on, @onChanged, @command, @withOwnership, @secret, @view, " +
                     "@viewCall, @local, @position, @rotation, @verified, @after, @before and @worker; an input's fields @absolute and @dontPredict."));
                 continue;
             }
@@ -1727,7 +1727,12 @@ export class Classes {
             this.problems.push(problemAt("PTS0004", dev.node, "Use @dev on a @command method."));
             return;
         }
-        const marks = written.filter(m => !orders.includes(m) && m !== dev);
+        const secret = written.find(m => m.name === "secret");
+        if (secret && !written.some(m => m.name === "command")) {
+            this.problems.push(problemAt("PTS0004", secret.node, `@secret only works on a @command: @command @secret ${name}(...). To keep a component from players, use Visibility.setComponent.`));
+            return;
+        }
+        const marks = written.filter(m => !orders.includes(m) && m !== dev && m !== secret);
         let kind = "helper";
         let event = null;
         if (cls.kind === "input") {
@@ -2365,7 +2370,7 @@ export class Classes {
             name, node, owner: cls, kind, isStatic, event, eventOf, ...(eventPhysics ? { eventPhysics } : {}),
             ...(eventChunk ? { eventChunk: true } : {}),
             ...(changedField ? { changedField } : {}),
-            verified, withOwnership, dev: !!dev, isAsync, params, sender, returns, doc: docOf(node),
+            verified, withOwnership, dev: !!dev, secret: !!secret, isAsync, params, sender, returns, doc: docOf(node),
             purr: `${cls.name}_${name}`, after: [], before: [], isAbstract,
             ...(priority !== "normal" ? { priority } : {}),
         };

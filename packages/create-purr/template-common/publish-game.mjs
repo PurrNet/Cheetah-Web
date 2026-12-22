@@ -21,6 +21,11 @@ const MB = 1024 * 1024;
 /** Left behind by systems and engines, never part of a game. */
 const SKIPPED = /^(\.|__MACOSX$|Thumbs\.db$|desktop\.ini$)|_(DoNotShip|ButDontShipItWithYourGame)$/;
 
+/** Keys and certificates with their key: the site refuses the same. */
+const PRIVATE_KEY = /\.(pem|key|pfx|p12|jks|keystore)$/i;
+/** What a project's own folder holds, and a web build never does. */
+const PROJECT_FILE = /^(package\.json|node_modules|ProjectSettings|project\.(?!json$)\w+)$/;
+
 class Problem extends Error {}
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -61,10 +66,19 @@ async function buildFolder(given) {
   const info = await stat(root).catch(() => null);
   if (!info?.isDirectory()) throw new Problem(`${root} is not a folder. Build the game for the web first, then give the folder that holds its index.html.`);
   const has = (folder) => stat(join(folder, "index.html")).then((s) => s.isFile(), () => false);
+  // Everybody can download what is published: a project's source and settings are not to be
+  const notProject = async (folder) => {
+    const project = (await readdir(folder)).find((name) => PROJECT_FILE.test(name));
+    if (!project) return folder;
+    const builds = [];
+    for (const name of ["dist", "build", "builds/web", "Builds/Web", "export"]) if (await has(join(folder, name))) builds.push(name);
+    throw new Problem(`${folder} holds ${project}, so it is the project and not its web build. Build the game for the web, then give the folder it was built into${builds.length ? `, which looks to be ${join(folder, builds[0])}` : ""}.`);
+  };
+  await notProject(root);
   if (await has(root)) return root;
   const inside = [];
   for (const entry of await readdir(root, { withFileTypes: true })) if (entry.isDirectory() && (await has(join(root, entry.name)))) inside.push(join(root, entry.name));
-  if (inside.length === 1) return inside[0];
+  if (inside.length === 1) return notProject(inside[0]);
   throw new Problem(`There is no index.html in ${root}. Give the folder the engine exported to. If the engine lets you name the exported page, name it index.html.`);
 }
 
@@ -77,7 +91,7 @@ async function call(path, { method = "POST", token, body, json } = {}) {
     const answer = response.failed ? null : await response.json().catch(() => null);
     if (response.ok && answer) return answer;
     const wait = Number(response.headers?.get("retry-after")) || 2 ** attempt;
-    const again = response.failed || response.ok || response.status >= 500 || response.status === 429;
+    const again = response.failed || response.ok || response.status >= 500 || (response.status === 429 && answer?.code !== "too_many_temporary_games");
     if (!again || attempt >= ATTEMPTS || wait > 60) {
       const problem = new Problem(answer?.error || (response.failed || response.ok ? `${SITE} could not be reached. Check the internet connection and try again.` : `${SITE} answered ${response.status}. Try again in a few minutes.`));
       problem.code = answer?.code;
@@ -113,6 +127,9 @@ async function main() {
   const root = await buildFolder(options.folder);
   const files = await filesOf(root);
   const total = files.reduce((sum, file) => sum + file.size, 0);
+  const secret = files.find((file) => PRIVATE_KEY.test(file.path));
+  if (secret) throw new Problem(`${secret.path} looks like a private key, and everybody can download what is published. Take it out of ${root}, or rename it if it is part of the game.`);
+  if (files.some((file) => file.path.endsWith(".map"))) console.warn("This build has source maps (.map), so anyone can read the game's source. Turn them off in the build if you mind.");
   const key = process.env.PURRNET_PUBLISH_KEY || null;
   // A file per build folder: several published at the same time never write over each other's.
   const notePath = join(dirname(root), `.purrnet-web-game-${basename(root)}.json`);

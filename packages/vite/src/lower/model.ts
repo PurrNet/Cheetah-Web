@@ -351,6 +351,8 @@ export interface SimMethod {
     /** `@command @withOwnership`: only the entity's owner may send it (`with ownership` in Purr). */
     readonly withOwnership: boolean;
     readonly dev?: boolean;
+    /** `@command @secret`: the server alone runs it in a match that hides something (`[Secret]` in Purr). */
+    readonly secret?: boolean;
     /** `async` simulated method or `@on(...)` handler (may `await Match.wait(...)` / `await Match.nextTick()`). */
     readonly isAsync: boolean;
     readonly params: readonly SimParam[];

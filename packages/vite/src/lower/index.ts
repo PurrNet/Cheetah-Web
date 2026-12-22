@@ -1514,6 +1514,7 @@ class Writer {
             out.line(0, "}", null);
             return;
         }
+        if (method.secret) order.push("Secret");
         if (order.length) out.line(0, `[${order.join(", ")}]`, method.node.name);
         if (method.kind === "simulate") {
             out.line(0, `system ${purr}(${params.join(", ")})`, method.node.name);
