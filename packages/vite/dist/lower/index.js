@@ -12,6 +12,7 @@ import { problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEve
 import { loadsOf, opensRooms } from "./loads.js";
 import { Out } from "./out.js";
 import { Tree } from "./tree.js";
+import { unmarkedMethods } from "./unmarked.js";
 import { isWheel, WHEEL_CHANGES, WHEEL_COMPONENT } from "./wheels.js";
 // These Match getters throw as soon as the page reads them, even without a call.
 const MATCH_CLOCKS = new Set(["tick", "time", "deltaTime", "fixedTime", "fixedDeltaTime",
@@ -220,13 +221,14 @@ export class Frontend {
             packages.push("animator");
         const assets = collectAnimatorAssets(classes.animatorControllers);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
-        return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, files: bindings, texts,
+        const warnings = problems.length ? [] : unmarkedMethods(checker, classes.all, writer.tree, sources);
+        return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, warnings, files: bindings, texts,
             empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program),
             opensRooms: opensRooms(program) };
     }
 }
 function failed(file, code, message, line = 1, column = 1) {
-    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], files: new Map(),
+    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], warnings: [], files: new Map(),
         texts: new Map(), empty: true, loads: [], opensRooms: false };
 }
 /** Both the page and the native server need every clip referenced by the lowered program. */

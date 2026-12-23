@@ -19,6 +19,7 @@ import {
 import { loadsOf, opensRooms, type Load } from "./loads.js";
 import { Out, type Origin } from "./out.js";
 import { Tree, type Dispatch, type Region, type Variant } from "./tree.js";
+import { unmarkedMethods } from "./unmarked.js";
 import { isWheel, WHEEL_CHANGES, WHEEL_COMPONENT } from "./wheels.js";
 
 // These Match getters throw as soon as the page reads them, even without a call.
@@ -132,6 +133,8 @@ export interface Lowered {
     /** Where each of its lines came from: `origins[line - 1]`. */
     readonly origins: readonly (Origin | null)[];
     readonly problems: readonly Problem[];
+    /** What builds and is likely a mistake. */
+    readonly warnings: readonly Problem[];
     /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
     readonly files: ReadonlyMap<string, readonly Binding[]>;
     /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */
@@ -325,14 +328,15 @@ export class Frontend {
         if (classes.usesAnimator) packages.push("animator");
         const assets = collectAnimatorAssets(classes.animatorControllers);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
-        return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, files: bindings, texts,
+        const warnings = problems.length ? [] : unmarkedMethods(checker, classes.all, writer.tree, sources);
+        return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, warnings, files: bindings, texts,
                  empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program),
                  opensRooms: opensRooms(program) };
     }
 }
 
 function failed(file: string, code: string, message: string, line = 1, column = 1): Lowered {
-    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], files: new Map(),
+    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], warnings: [], files: new Map(),
              texts: new Map(), empty: true, loads: [], opensRooms: false };
 }
 

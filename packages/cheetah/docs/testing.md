@@ -25,18 +25,18 @@ import { Simulation } from "@purrnet/three";
 import { game } from "./game/game.js";
 import { Runner } from "./runner.js";
 
+const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
+const renderer = new THREE.WebGLRenderer({ canvas });
+renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
-const renderer = new THREE.WebGLRenderer();
-renderer.setSize(innerWidth, innerHeight);
-document.body.append(renderer.domElement);
+const camera = new THREE.PerspectiveCamera(50, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
 
 // Test hooks: ?desync checks every tick, ?host opens a room, ?join=CODE joins one, ?relay=ws://... meets on that relay
 const params = new URLSearchParams(location.search);
 const relay = params.get("relay");
 export const sim = await Simulation.load(game, {
     scene,
-    canvas: renderer.domElement,
+    canvas,
     desyncCheck: params.has("desync"),
     timeTravel: { keepSeconds: 10 },   // the last ten seconds kept for time travel, from the first tick
     ...(relay ? { relay, hosting: "player-hosted" } : {}),

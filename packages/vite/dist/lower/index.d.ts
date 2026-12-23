@@ -145,6 +145,8 @@ export interface Lowered {
     /** Where each of its lines came from: `origins[line - 1]`. */
     readonly origins: readonly (Origin | null)[];
     readonly problems: readonly Problem[];
+    /** What builds and is likely a mistake. */
+    readonly warnings: readonly Problem[];
     /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
     readonly files: ReadonlyMap<string, readonly Binding[]>;
     /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */

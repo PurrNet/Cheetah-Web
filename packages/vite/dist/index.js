@@ -96,6 +96,8 @@ export default function purr(options = {}) {
     const maySimulate = (code) => /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b|@command\b/.test(code) || !!extendsKnown?.test(code);
     /** The Purr purr web last built without an error: the same Purr isn't built again. */
     let builtPurr = null;
+    /** The last lowering's warnings, as they were said. */
+    let warned = "";
     let assetSources = new Set();
     let started = false;
     let reloadRevision = 0;
@@ -188,6 +190,12 @@ export default function purr(options = {}) {
                         "in a file that tsconfig.json includes." }]);
             return { ok: false, rebuilt: false };
         }
+        // The lowering's warnings, not again at each save that leaves them as they are
+        const warnings = lowered.warnings.map(p => `${shown(p.file, config.root)}:${p.line}:${p.column}: warning ${p.code}: ${p.message}`);
+        if (warnings.join("\n") !== warned)
+            for (const text of warnings)
+                logger.warn(prefixed(text), { timestamp: true });
+        warned = warnings.join("\n");
         const purrFile = join(generated, "game.purr");
         const packagesFile = join(generated, "purr.packages");
         const packagesText = lowered.packages.length ? lowered.packages.join("\n") + "\n" : "";

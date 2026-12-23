@@ -5,7 +5,7 @@
 A cube for each player, moved with the arrow keys, played by two people. It takes two scripts and about ten minutes.
 Every page is listed in [index.md](index.md).
 
-You need [Node.js](https://nodejs.org) 24.
+You need [Node.js](https://nodejs.org) 24.22.1 or newer.
 
 ## 1. Install
 

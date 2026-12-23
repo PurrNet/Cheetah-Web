@@ -6,6 +6,10 @@ Players who move with WASD, shoot with Space, take 3 hits and come back at their
 HUD and a burst of particles where a shot lands. Four scripts and a scene. Each part says which rule of simulated
 code it shows. [Testing it](testing.md) plays it in a test.
 
+Start from a new project (`npm create purr arena`, then `cd arena` and `npm install`) and delete `src/runner.ts` and
+`src/controls.ts`, the starter's own game. Save the scripts below in `src` as `player.ts`, `shot.ts`, `effects.ts`,
+`spawner.ts`, `hud.ts` and `main.ts`, in that order: each imports the others by those names.
+
 ## The player
 
 ```ts
@@ -132,6 +136,36 @@ export const Shot = defineEntity({
 - **The match's physics** says what the shot touches: the players' capsules here, where the match has them. See
   [Physics](physics.md).
 
+The particles are the page's own, made with Three.js. `main.ts` adds `effects` to its scene:
+
+```ts
+import * as THREE from "three";
+import type { Vec3 } from "@purrnet/cheetah";
+
+export const effects = new THREE.Group();
+
+const shape = new THREE.SphereGeometry(0.08);
+const paint = new THREE.MeshBasicMaterial({ color: "#ffd75e" });
+
+// Sparks that fly out from a point and are gone in 0.4 seconds
+export function burst(at: Vec3): void {
+    const ways = Array.from({ length: 12 }, () => new THREE.Vector3().randomDirection());
+    const sparks = ways.map(() => new THREE.Mesh(shape, paint));
+    const group = new THREE.Group().add(...sparks);
+    group.position.set(at.x, at.y, at.z);
+    effects.add(group);
+
+    const began = performance.now();
+    const fly = () => {
+        const age = (performance.now() - began) / 1000;
+        if (age > 0.4) return void group.removeFromParent();
+        sparks.forEach((spark, i) => spark.position.copy(ways[i]!).multiplyScalar(age * 4));
+        requestAnimationFrame(fly);
+    };
+    fly();
+}
+```
+
 ## Making a player for each person
 
 ```ts
@@ -181,32 +215,39 @@ true for the player this machine steers.
 
 ## The scene
 
-The page loads the game and draws it with Three.js:
+The HUD needs two elements to write in. In `index.html`, replace the starter's `<div id="hud"></div>` with:
+
+```html
+<div id="hud"><div id="health"></div><pre id="scores"></pre></div>
+```
+
+The page loads the game and draws it with Three.js, on the canvas `index.html` has:
 
 ```ts
 import * as THREE from "three";
 import { Simulation } from "@purrnet/three";
-import { game } from "./game/game.js";
+import { game } from "./game/game.js";   // written by the build
 import { Player } from "./player.js";
 import { Shot } from "./shot.js";
+import { effects } from "./effects.js";
 import { showHud } from "./hud.js";
 
+const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
+const renderer = new THREE.WebGLRenderer({ canvas });
+renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(55, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
 camera.position.set(0, 14, 14);
 camera.lookAt(0, 0, 0);
-scene.add(new THREE.HemisphereLight("#ffffff", "#444444", 2));
+scene.add(new THREE.HemisphereLight("#ffffff", "#444444", 2), effects);
 const floor = new THREE.Mesh(new THREE.BoxGeometry(20, 0.1, 20), new THREE.MeshStandardMaterial());
 floor.position.y = -0.05;
 scene.add(floor);
 
-const renderer = new THREE.WebGLRenderer();
-renderer.setSize(innerWidth, innerHeight);
-document.body.append(renderer.domElement);
 const scores = document.querySelector<HTMLElement>("#scores")!;
 const health = document.querySelector<HTMLElement>("#health")!;
 
-const sim = await Simulation.load(game, { scene, canvas: renderer.domElement });
+const sim = await Simulation.load(game, { scene, canvas });
 sim.models(Player, () => new THREE.Mesh(new THREE.CapsuleGeometry(0.5, 1), new THREE.MeshStandardMaterial()));
 sim.models(Shot, () => new THREE.Mesh(new THREE.SphereGeometry(0.2), new THREE.MeshStandardMaterial()));
 

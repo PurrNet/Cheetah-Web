@@ -211,9 +211,12 @@ export class Classes {
         this.scanMatchFeatures();
         this.order();
         for (const type of [...this.all, ...this.entities]) {
-            if (reservedTypes.has(type.name) || type.name.startsWith("purr_") || !/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(type.name))
-                this.problems.push(problemAt("PTS0006", type.node.name ?? type.node,
-                    `Rename ${type.name} using ASCII letters, digits and underscores, like GameActor`));
+            const refuse = (message: string) => this.problems.push(problemAt("PTS0006", type.node.name ?? type.node, message));
+            if (reservedTypes.has(type.name))
+                refuse(`${type.name} is reserved for the simulation's own use. Rename the class, like Game${type.name[0]!.toUpperCase()}${type.name.slice(1)}.`);
+            else if (type.name.startsWith("purr_")) refuse(`A name that starts with purr_ is reserved. Rename ${type.name}, like GameActor.`);
+            else if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(type.name))
+                refuse(`Rename ${type.name} using ASCII letters, digits and underscores, like GameActor`);
         }
         const names = new Map<string, { file: string; kind: string }>();
         for (const cls of this.all) {

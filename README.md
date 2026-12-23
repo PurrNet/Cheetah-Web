@@ -1,6 +1,6 @@
 # PurrNet Cheetah for the Web
 
-Add multiplayer prediction and rollback to a TypeScript game. Use Node.js 24.22.1 or a newer 24.x.
+Add multiplayer prediction and rollback to a TypeScript game. Use Node.js 24.22.1 or newer.
 
 ## Install in an existing Vite project
 

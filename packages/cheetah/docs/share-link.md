@@ -11,8 +11,8 @@ A project from `npm create purr` does it all with `npm run share`: it builds the
 In any other project:
 
 1. Run `npm run build`. The page is in `dist`.
-2. Save [publish-game.mjs](https://purrnet.dev/publish-game.mjs) beside your project. It needs
-   [Node.js](https://nodejs.org) 18 or newer and nothing else.
+2. Save [publish-game.mjs](https://purrnet.dev/publish-game.mjs) beside your project. The script
+   runs on [Node.js](https://nodejs.org) 18 or newer and needs nothing else.
 3. Publish the folder that has `index.html` in it:
 
    `node publish-game.mjs "<build folder>" --title "My game"`

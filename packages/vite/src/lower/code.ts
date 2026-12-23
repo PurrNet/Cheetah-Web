@@ -3811,6 +3811,12 @@ export class Code {
                     ? `${cls.name} has no simulated method ${name}`
                     : `${object.getText()} can be any class. Give it a type, like Ball | null, to call ${name}.`);
             }
+            if (value.type.k === "physicsComp") {
+                throw this.refuse("PTS0002", callee.name, `Physics${value.type.dim}D.${value.type.name} has no method ${name}. ` +
+                    fieldsInstead(value.type.dim, value.type.name, object.getText(), name));
+            }
+            if (!this.worker && !this.checker.getSymbolAtLocation(callee.name))
+                throw this.refuse("PTS0002", callee.name, `${object.getText()} is ${spoken(value.type)}, which has no method ${name}`);
         }
         if (ts.isIdentifier(callee) && callee.text === "String" && !this.find("String")) {
             this.args(node, 1);
@@ -3821,7 +3827,20 @@ export class Code {
             throw this.workerCant(node, `call ${callee.getText()}, which is ${where}`,
                 "Call it in the @view or the page code that awaits the worker, with what the worker made.", "is written as simulated code");
         }
+        if (where === "page code" && this.isPageFunction(callee)) {
+            throw this.refuse("PTS0003", node, `${callee.getText()} is a plain function, which simulated code can't call. Make it a method or a ` +
+                "static method of a Simulated class. If it only shows something, call it in View(() => ...) or @view.");
+        }
         throw this.refuse("PTS0003", node, `${callee.getText()} is ${where}. Simulated code can't call it. Move it to View(() => ...) or @view.`);
+    }
+
+    /** A function of the project's own: `function clamp(...) {}` or `const clamp = (...) => ...`, here or imported. */
+    private isPageFunction(callee: ts.Expression): boolean {
+        const symbol = this.checker.getSymbolAtLocation(callee);
+        const declared = (symbol && symbol.flags & ts.SymbolFlags.Alias ? this.checker.getAliasedSymbol(symbol) : symbol)?.declarations?.[0];
+        if (!declared || declared.getSourceFile().isDeclarationFile || /[\\/]node_modules[\\/]/.test(declared.getSourceFile().fileName)) return false;
+        const body = ts.isVariableDeclaration(declared) && declared.initializer ? skipOuter(declared.initializer) : declared;
+        return ts.isFunctionDeclaration(body) || ts.isArrowFunction(body) || ts.isFunctionExpression(body);
     }
 
     /**
@@ -6498,6 +6517,17 @@ function animatorHash(name: string): number {
 
 export function intText(h: number): string {
     return h === -2147483648 ? "(-2147483647 - 1)" : String(h);
+}
+
+/** What does the work of a physics component's method that isn't there: other engines' names (`addForce`) are fields here. */
+function fieldsInstead(dim: PhysicsDim, component: string, object: string, method: string): string {
+    const fields = Object.keys(physicsComponentSpec(dim, component)?.fields ?? {});
+    const word = method.toLowerCase();
+    const near = /torque|angularimpulse/.test(word) ? ["torque", "angularImpulse", "turn"]
+        : /force|impulse/.test(word) ? ["force", "impulse"]
+        : fields.filter(f => word.includes(f.toLowerCase()));
+    const found = near.filter(f => fields.includes(f));
+    return found.length ? `Set ${found.map(f => `${object}.${f}`).join(" or ")}.` : `It has ${fields.join(", ")}.`;
 }
 
 function skipOuter(node: ts.Expression): ts.Expression {

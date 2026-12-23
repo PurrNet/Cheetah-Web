@@ -1,6 +1,6 @@
 # `create-purr`
 
-Makes a ready-to-run multiplayer game project with Vite and TypeScript, 3D or 2D, drawn with the library you pick. Needs Node 24.22.1 or a newer 24.x.
+Makes a ready-to-run multiplayer game project with Vite and TypeScript, 3D or 2D, drawn with the library you pick. Needs Node.js 24.22.1 or newer.
 
 ## Make a game
 

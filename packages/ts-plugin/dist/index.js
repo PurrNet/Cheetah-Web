@@ -81,14 +81,14 @@ function computeSpan(sourceFile, line, column) {
     const length = Math.max(1, Math.min(rawLength, text.length - start));
     return { start, length };
 }
-function toDiagnostic(tsModule, sourceFile, problem) {
+function toDiagnostic(sourceFile, problem, category) {
     const { start, length } = computeSpan(sourceFile, problem.line, problem.column);
     return {
         file: sourceFile,
         start,
         length,
         messageText: `[${problem.code}] ${problem.message}`,
-        category: tsModule.DiagnosticCategory.Error,
+        category,
         code: diagnosticCode(problem.code),
         source: "purr",
     };
@@ -148,7 +148,12 @@ function init(modules) {
                             continue;
                         if (normalizePath(problem.file) !== targetFile)
                             continue;
-                        purrDiagnostics.push(toDiagnostic(tsModule, sourceFile, problem));
+                        purrDiagnostics.push(toDiagnostic(sourceFile, problem, tsModule.DiagnosticCategory.Error));
+                    }
+                    for (const warning of entry.lowered.warnings) {
+                        if (normalizePath(warning.file) !== targetFile)
+                            continue;
+                        purrDiagnostics.push(toDiagnostic(sourceFile, warning, tsModule.DiagnosticCategory.Warning));
                     }
                     if (purrDiagnostics.length === 0)
                         return prior;

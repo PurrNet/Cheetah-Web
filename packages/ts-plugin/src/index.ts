@@ -101,9 +101,9 @@ function computeSpan(sourceFile: ts.SourceFile, line: number, column: number): {
 }
 
 function toDiagnostic(
-    tsModule: typeof ts,
     sourceFile: ts.SourceFile,
     problem: Problem,
+    category: ts.DiagnosticCategory,
 ): ts.Diagnostic {
     const { start, length } = computeSpan(sourceFile, problem.line, problem.column);
     return {
@@ -111,7 +111,7 @@ function toDiagnostic(
         start,
         length,
         messageText: `[${problem.code}] ${problem.message}`,
-        category: tsModule.DiagnosticCategory.Error,
+        category,
         code: diagnosticCode(problem.code),
         source: "purr",
     };
@@ -175,7 +175,11 @@ function init(modules: { typescript: typeof ts }): ts.server.PluginModule {
                         // TypeScript already reports its own syntactic/semantic diagnostics.
                         if (problem.code === "PTS0010") continue;
                         if (normalizePath(problem.file) !== targetFile) continue;
-                        purrDiagnostics.push(toDiagnostic(tsModule, sourceFile, problem));
+                        purrDiagnostics.push(toDiagnostic(sourceFile, problem, tsModule.DiagnosticCategory.Error));
+                    }
+                    for (const warning of entry.lowered.warnings) {
+                        if (normalizePath(warning.file) !== targetFile) continue;
+                        purrDiagnostics.push(toDiagnostic(sourceFile, warning, tsModule.DiagnosticCategory.Warning));
                     }
 
                     if (purrDiagnostics.length === 0) return prior;

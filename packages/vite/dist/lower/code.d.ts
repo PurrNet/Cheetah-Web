@@ -309,6 +309,8 @@ export declare class Code {
     private classAt;
     private entityAt;
     private call;
+    /** A function of the project's own: `function clamp(...) {}` or `const clamp = (...) => ...`, here or imported. */
+    private isPageFunction;
     /**
      * `camera.pointerRay()`, `camera.screenToWorld(point, depth)` and `ray.pointAtHeight(y)`: worked out in Sample from
      * the camera the page wrote this frame (PurrPageCamera) and the player's pointer.
