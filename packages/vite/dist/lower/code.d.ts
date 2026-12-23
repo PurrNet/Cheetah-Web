@@ -164,7 +164,7 @@ export declare class Code {
     /** Whether a variable is ever changed after it's declared: assigned, or a list/map/set of it changed in place. */
     private assigned;
     private forLoop;
-    /** snap() is the match's word for its entity this tick: said by the system or handler itself, as core asks. */
+    /** snap() is the match's word for its entity this tick, in a method another calls too; an input's code isn't the match's. */
     private snapHere;
     /** Every write to a variable keeps it whole: ++, --, or =, +=, -=, *= of a whole value (wholeText). */
     private writesWhole;

@@ -195,9 +195,8 @@ await page.waitForFunction(() => {
 });
 ```
 
-When teleporting a runner, call `this.snap()` directly in the `@simulate`, `@command` or `@on` method.
-If a helper resets the runner, have it return a flag so the caller can snap. After a checkpoint load the entity list can be
-empty until the next frame, so guard early reads with `runners[0]?.x` or wait for the runner again.
+When teleporting a runner, call `this.snap()`. After a checkpoint load the entity list can be empty until the next frame,
+so guard early reads with `runners[0]?.x` or wait for the runner again.
 
 ### Test a host change mid-turn
 

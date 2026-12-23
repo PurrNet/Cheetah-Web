@@ -739,15 +739,12 @@ export class Code {
             this.branch(node.statement, indent);
         });
     }
-    /** snap() is the match's word for its entity this tick: said by the system or handler itself, as core asks. */
+    /** snap() is the match's word for its entity this tick, in a method another calls too; an input's code isn't the match's. */
     snapHere(node) {
-        if (!this.inHelper && !this.isInput)
+        if (!this.isInput)
             return;
         const call = node.getText();
-        throw this.refuse("PTS0002", node, this.isInput
-            ? `An input's sample can't snap. Call ${call} in a @simulate, @on or @command method.`
-            : `snap() only works directly in a @simulate, @on or @command method, not in a method it calls. Move ${call} ` +
-                "into the method that calls this one, or send an event and snap in its @on method.");
+        throw this.refuse("PTS0002", node, `An input's sample can't snap. Call ${call} in a @simulate, @on or @command method.`);
     }
     /** Every write to a variable keeps it whole: ++, --, or =, +=, -=, *= of a whole value (wholeText). */
     writesWhole(name) {

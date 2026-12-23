@@ -172,7 +172,7 @@ Session.onDisconnected(({ reason, message }) => {
 });
 ```
 
-| C# | GDScript | TypeScript | What happened |
+| C#, C++ | GDScript | TypeScript | What happened |
 |---|---|---|---|
 | `Left` | `LEFT` | `"left"` | This machine left |
 | `TimedOut` | `TIMED_OUT` | `"timed-out"` | The host never answered, or stopped. `message` says the address and what to check |
