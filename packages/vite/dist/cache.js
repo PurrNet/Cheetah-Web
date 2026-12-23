@@ -74,15 +74,20 @@ export class BuildCache {
                 texts: new Map(l.texts),
             },
             built: stored.built,
-            inputs: stored.inputs.map(([file]) => file),
+            inputs: stored.inputs,
         };
+    }
+    /** The files a lowering read, as they are now: asked as it ends, not when purr web has, or a file saved in between
+     *  is kept as one the lowering read. */
+    static inputs(files) {
+        return [...new Set(files)].map(file => [file, stamp(file)]);
     }
     /** Keeps a lowering that had no problem, the files it read, and the purr web it led to. */
     save(key, inputs, lowered, built) {
         const stored = {
             version: VERSION,
             key,
-            inputs: [...new Set(inputs)].map(file => [file, stamp(file)]),
+            inputs,
             lowered: {
                 ...lowered,
                 assets: [...lowered.assets].map(([path, bytes]) => [path, Buffer.from(bytes).toString("base64")]),

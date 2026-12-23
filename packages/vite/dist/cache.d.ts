@@ -1,10 +1,11 @@
 import type { Lowered } from "./lower/index.js";
+type Inputs = readonly (readonly [string, string])[];
 interface Stored {
     readonly version: number;
     /** The settings, shared libraries and root files the lowering had. */
     readonly key: string;
     /** Each file the lowering read, and what it was: a hash of the text, or size and time. */
-    readonly inputs: readonly (readonly [string, string])[];
+    readonly inputs: Inputs;
     readonly lowered: StoredLowered;
     /** The purr web it led to: its key, and the files it wrote in `out`. */
     readonly built: {
@@ -28,10 +29,13 @@ export declare class BuildCache {
     load(key: string): {
         lowered: Lowered;
         built: Stored["built"];
-        inputs: string[];
+        inputs: Inputs;
     } | null;
+    /** The files a lowering read, as they are now: asked as it ends, not when purr web has, or a file saved in between
+     *  is kept as one the lowering read. */
+    static inputs(files: readonly string[]): Inputs;
     /** Keeps a lowering that had no problem, the files it read, and the purr web it led to. */
-    save(key: string, inputs: readonly string[], lowered: Lowered, built: Stored["built"]): void;
+    save(key: string, inputs: Inputs, lowered: Lowered, built: Stored["built"]): void;
 }
 /** purr web's output as it was left: each file `game.js` and the build wrote, still in `out`. */
 export declare function outputFiles(out: string): string[];

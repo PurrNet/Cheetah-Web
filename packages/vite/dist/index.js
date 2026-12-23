@@ -173,6 +173,7 @@ export default function purr(options = {}) {
         lowered = kept ? kept.lowered : frontend.lower(settings(), shared);
         if (kept)
             builtOnDisk = kept.built;
+        const inputs = kept ? kept.inputs : BuildCache.inputs(read(frontend.inputs(lowered)));
         bindings = new Map([...lowered.files].map(([file, list]) => [pathKey(file), list]));
         texts = new Map([...lowered.texts].map(([file, text]) => [pathKey(file), text]));
         const names = [...lowered.files.values()].flat().filter(b => b.kind === "simulated").map(b => b.name);
@@ -226,6 +227,9 @@ export default function purr(options = {}) {
             writeFileSync(ignore, "# Written by @purrnet/vite: the game the TypeScript was lowered to\n*\n");
         const cacheKey = shared.key + "\0" + `${packagesText}\0${lowered.purr}`;
         if (builtPurr === cacheKey && existsSync(join(out, "game.js"))) {
+            // This page's own code changed, and the game is as it was built: so it is for the next process too
+            if (!kept && builtOnDisk)
+                cache.save(cacheKey0, inputs, lowered, builtOnDisk);
             clearFailure();
             return { ok: true, rebuilt: false };
         }
@@ -248,7 +252,7 @@ export default function purr(options = {}) {
         if (builtOnDisk?.key === diskKey && JSON.stringify(outputFiles(out)) === JSON.stringify(builtOnDisk.files)) {
             builtPurr = cacheKey;
             if (!kept)
-                cache.save(cacheKey0, read(frontend.inputs(lowered)), lowered, builtOnDisk);
+                cache.save(cacheKey0, inputs, lowered, builtOnDisk);
             clearFailure();
             return { ok: true, rebuilt: false };
         }
@@ -273,7 +277,7 @@ export default function purr(options = {}) {
         builtPurr = cacheKey;
         // A build that warned is built again, so its warnings are said again
         builtOnDisk = messages.length ? null : { key: diskKey, files: outputFiles(out) };
-        cache.save(cacheKey0, kept ? kept.inputs : read(frontend.inputs(lowered)), lowered, builtOnDisk);
+        cache.save(cacheKey0, inputs, lowered, builtOnDisk);
         ignoreOutput();
         clearFailure();
         edits?.built({ command, source: generated, out, packageArgs: shared.packageArgs });

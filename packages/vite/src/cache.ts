@@ -16,12 +16,14 @@ import type { Lowered } from "./lower/index.js";
 
 const VERSION = 1;
 
+type Inputs = readonly (readonly [string, string])[];
+
 interface Stored {
     readonly version: number;
     /** The settings, shared libraries and root files the lowering had. */
     readonly key: string;
     /** Each file the lowering read, and what it was: a hash of the text, or size and time. */
-    readonly inputs: readonly (readonly [string, string])[];
+    readonly inputs: Inputs;
     readonly lowered: StoredLowered;
     /** The purr web it led to: its key, and the files it wrote in `out`. */
     readonly built: { readonly key: string; readonly files: readonly string[] } | null;
@@ -75,7 +77,7 @@ export class BuildCache {
     }
 
     /** The lowering kept for `key`, if no file it read changed since; and the purr web it led to. */
-    load(key: string): { lowered: Lowered; built: Stored["built"]; inputs: string[] } | null {
+    load(key: string): { lowered: Lowered; built: Stored["built"]; inputs: Inputs } | null {
         let stored: Stored;
         try {
             stored = JSON.parse(readFileSync(this.file, "utf8")) as Stored;
@@ -93,16 +95,22 @@ export class BuildCache {
                 texts: new Map(l.texts),
             },
             built: stored.built,
-            inputs: stored.inputs.map(([file]) => file),
+            inputs: stored.inputs,
         };
     }
 
+    /** The files a lowering read, as they are now: asked as it ends, not when purr web has, or a file saved in between
+     *  is kept as one the lowering read. */
+    static inputs(files: readonly string[]): Inputs {
+        return [...new Set(files)].map(file => [file, stamp(file)] as const);
+    }
+
     /** Keeps a lowering that had no problem, the files it read, and the purr web it led to. */
-    save(key: string, inputs: readonly string[], lowered: Lowered, built: Stored["built"]): void {
+    save(key: string, inputs: Inputs, lowered: Lowered, built: Stored["built"]): void {
         const stored: Stored = {
             version: VERSION,
             key,
-            inputs: [...new Set(inputs)].map(file => [file, stamp(file)] as const),
+            inputs,
             lowered: {
                 ...lowered,
                 assets: [...lowered.assets].map(([path, bytes]) => [path, Buffer.from(bytes).toString("base64")] as const),
