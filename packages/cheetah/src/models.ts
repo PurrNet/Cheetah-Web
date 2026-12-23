@@ -4,8 +4,9 @@
 // gone. A renderer's binding (@purrnet/three) extends this with what only it knows: how its models are put in each
 // other, moved and resized.
 
-import { boundEntities, simulatedInfo, entityInfo, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type Simulated } from "./authoring.js";
+import { boundClasses, boundEntities, simulatedInfo, entityInfo, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type Simulated } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
+import { Instances, type ModelInstances, type Places } from "./instances.js";
 import type { FramePacket, PacketEntity } from "./packet.js";
 import { Simulation, type LoadOptions, type PurrPage, type Schema } from "./simulation.js";
 import type { Component, Entity, Game } from "./types.js";
@@ -55,12 +56,17 @@ export interface ModelPartsHost<Model> {
     isModel(object: Model): boolean;
 }
 
+/** What `models` and `instances` are given: a component of the game's, a simulated class or a `defineEntity`. */
+export type Shows = Component | (abstract new () => Simulated) | DefinedEntity;
+
 /** Runs the game and shows its entities with models of the renderer's `Model` type. */
 export abstract class ModelSimulation<Model extends object> extends Simulation {
     private readonly factories: {
         type: number;
         name: string;
-        create: (entity: Entity) => Model;
+        /** Makes an entity's model, or null for a kind that `instances` draws. */
+        create: ((entity: Entity) => Model) | null;
+        instances: Instances<Model> | null;
         /** The simulated class it was given, whose objects it's handed. */
         simulated: (abstract new () => Simulated) | null;
         /** The defined entity bundle it was given, whose live entity objects it's handed. */
@@ -72,6 +78,10 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     private readonly shown: Shown<Model>[] = [];
     /** Those of `shown` with @view methods. */
     private readonly viewed: Shown<Model>[] = [];
+    /** The kinds of `factories` drawn by instances. */
+    private readonly instancing: Instances<Model>[] = [];
+    /** The pass (`passes`) each entity row was last given an instance in: a model from a later call is not made for it. */
+    private instancedIn = new Int32Array(0);
     /** The packet's `arrangement`, and the root, that `shown` was made from. */
     private arrangement = -1;
     private under: Model | null = null;
@@ -94,6 +104,8 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     private readonly textDecoder = new TextDecoder();
     private readonly with: PacketEntity[] = [];
     private passes = 0;
+    /** Where places are read from, for `Instances`. */
+    private places: Places = { transform: -1, body3d: -1, body2d: -1, read: () => {} };
 
     /** @internal Made by a binding's load(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions) {
@@ -161,6 +173,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         // The build that runs now numbers its types its own way
         for (const factory of this.factories) factory.type = schema.types.findIndex(type => type.name === factory.name);
         if (this.factories.length) this.wantShown();
+        for (const instances of this.instancing) instances.forget();
         this.arrangement = -1;
     }
 
@@ -192,6 +205,10 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         this.animPoseElem = poseField?.element ?? 0;
         this.animBonesOffset = bonesField?.offset ?? -1;
         this.animBonesElem = bonesField?.element ?? 0;
+        this.places = {
+            transform: this.transformType, body3d: this.body3dType, body2d: this.body2dType,
+            read: (packet, entity, floats, into) => this.readPlace(packet, entity, floats, into),
+        };
     }
 
     /**
@@ -201,43 +218,77 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     models<D extends EntityDefinition>(def: DefinedEntity<D>, create: (entity: EntityInstance<D>) => Model): void;
     models<T extends Simulated>(type: abstract new () => T, create: (object: T) => Model): void;
     models<V>(component: Component<V>, create: (entity: Entity) => Model): void;
-    models(given: Component | (abstract new () => Simulated) | DefinedEntity, create: (entity: never) => Model): void {
-        const def = entityInfo(given, "models");
-        const info = def ? null : simulatedInfo(given, "models");
-        const component = def ? def.component : info ? info.component : given as Component;
-        const type = this.typeNumber(component, "models");
-        if (component.kind !== "component") {
-            throw new PurrError("PWB0011", `models needs a component, and ${component.name} is a ${component.kind}. ` +
-                (component.kind === "singleton" ? "A singleton has no entities to show." : "Send a command with sim.send."));
-        }
+    models(given: Shows, create: (entity: never) => Model): void {
+        const kind = this.kindOf(given, "models");
         if (typeof create !== "function") {
-            throw new PurrError("PWB0011", `models(${component.name}, ...) needs a function that makes a model, ` +
+            throw new PurrError("PWB0011", `models(${kind.name}, ...) needs a function that makes a model, ` +
                 `like \`() => model.clone()\`, not ${described(create)}`);
         }
-        if (this.factories.some(f => f.type === type)) {
-            throw new PurrError("PWB0011", `models was called twice for ${component.name}. Use one function and pick the model by its entity.`);
-        }
-        this.factories.push({
-            type, name: component.name, create: create as (entity: Entity) => Model,
-            simulated: info ? given as abstract new () => Simulated : null,
-            defined: def, version: -1,
-        });
+        this.factories.push({ ...kind, create: create as (entity: Entity) => Model, instances: null, version: -1 });
         this.wantShown();
-        if (!this.parts && def) this.sayUnmoved(def);
+        if (!this.parts && kind.defined) this.sayUnmoved(kind.defined);
+    }
+
+    /**
+     * For a binding's `instances`: shows each entity of `given` as an instance of the one object `make` returns. Of the calls
+     * of this and of `models` that an entity matches, the first one shows it.
+     */
+    protected instanced(given: Shows, make: (name: string) => ModelInstances<Model>): void {
+        const kind = this.kindOf(given, "instances");
+        if (kind.simulated) this.checkViews(kind.simulated, kind.name);
+        for (const { simulated } of kind.defined?.views ?? []) this.checkViews(simulated, kind.name);
+        const wheel = kind.defined ? wheelsWithMeshes(kind.defined)[0] : undefined;
+        if (wheel) {
+            throw new PurrError("PWB0011", `instances(${kind.name}, ...): ${kind.name}.${wheel.key} moves "${wheel.mesh}" of its car's model, ` +
+                `and an instance has no parts to move. Show it with sim.models(${kind.name}, ...).`);
+        }
+        const instances = new Instances(make(kind.name));
+        this.factories.push({ ...kind, create: null, instances, version: -1 });
+        this.instancing.push(instances);
+        this.wantShown();
+    }
+
+    /** What `models` or `instances` (`asking`) was given to show, or a refusal that says what to give. */
+    private kindOf(given: Shows, asking: "models" | "instances") {
+        const defined = entityInfo(given, asking);
+        const info = defined ? null : simulatedInfo(given, asking);
+        const component = defined ? defined.component : info ? info.component : given as Component;
+        const type = this.typeNumber(component, asking), name = component.name;
+        if (component.kind !== "component") {
+            throw new PurrError("PWB0011", `${asking} needs a component, and ${name} is a ${component.kind}. ` +
+                (component.kind === "singleton" ? "A singleton has no entities to show." : "Send a command with sim.send."));
+        }
+        const before = this.factories.find(f => f.type === type);
+        if (before) {
+            const was = before.create ? "models" : "instances";
+            throw new PurrError("PWB0011", was === asking && asking === "models"
+                ? `models was called twice for ${name}. Use one function and pick the model by its entity.`
+                : was === asking ? `instances was called twice for ${name}. The first call draws its entities.`
+                : `${asking}(${name}, ...): ${was}(${name}, ...) shows its entities already. Keep the one of the two you want.`);
+        }
+        return { type, name, simulated: info ? given as abstract new () => Simulated : null, defined };
+    }
+
+    /** Refuses a class with a `@view` method that takes the model: an instance has none of its own to give it. */
+    private checkViews(of: Function, shown: string): void {
+        const { name, views } = simulatedInfo(of, "instances")!;
+        const methods = of.prototype as Record<string, Function>;
+        const takes = views.find(view => methods[view]!.length > 0);
+        if (takes === undefined) return;
+        throw new PurrError("PWB0011", `instances(${shown}, ...): ${name}.${takes} is a @view that takes the model, and instances are one object ` +
+            `for every ${shown}, so there is no model of each to give it. Show them with sim.models(${shown}, ...), ` +
+            `or take the parameter out of ${name}.${takes} and leave to it what isn't the model's.`);
     }
 
     /** A wheel that names what it moves in its car's model, shown by a renderer whose binding moves none. */
     private sayUnmoved(info: DefinedEntityInfo): void {
-        const def = boundEntities.find(bound => bound.info === info)?.def;
-        for (const { key, componentName } of info.slots) {
-            const mesh = componentName === "Box3D.Wheel" ? (def?.components[key] as { readonly mesh?: string } | undefined)?.mesh : undefined;
-            if (mesh === undefined) continue;
+        for (const { key, mesh } of wheelsWithMeshes(info)) {
             console.error(new PurrError("PWB0011", `${info.name}.${key} moves "${mesh}", and this renderer's binding moves no wheels. ` +
                 `Leave \`mesh\` out and place the wheel in a @view by its worldPose(), or give the binding a makeParts, as @purrnet/three has.`).message);
         }
     }
 
-    /** The model showing `entity`, or undefined. */
+    /** The model showing `entity`, or undefined, as for one that is an instance. */
     modelOf(entity: Entity): Model | undefined {
         const shown = this.entity(entity, "modelOf").shown as Shown<Model> | undefined;
         return shown?.model ? shown.object : undefined;
@@ -246,6 +297,11 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     override close(): void {
         for (const shown of this.shown) this.drop(shown);
         this.shown.length = this.viewed.length = 0;
+        for (const { model } of this.instancing) {
+            this.detach(model.object);
+            model.dispose();
+        }
+        this.instancing.length = 0;
         super.close();
     }
 
@@ -271,6 +327,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
             }
         }
         this.placeModels(packet);
+        if (this.instancing.length) this.placeInstances(packet);
         // The @view methods, once every model is where the match has it
         const viewed = this.viewed;
         for (let i = 0; i < viewed.length; i++) {
@@ -278,6 +335,12 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
             for (const view of views) {
                 const of = view.of as unknown as Record<string, (model: Model) => void>;
                 for (const name of view.names) of[name]!.call(of, object);
+            }
+        }
+        for (const { views } of this.instancing) {
+            for (let i = 0; i < views.length; i++) {
+                const of = views[i]!.of as unknown as Record<string, () => void>;
+                for (const name of views[i]!.names) of[name]!.call(of);
             }
         }
     }
@@ -291,15 +354,23 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     /** The models: made for entities seen for the first time. */
     private collectModels(packet: FramePacket): void {
         const pass = ++this.passes;
+        if (this.instancing.length && this.instancedIn.length < packet.entities.length) {
+            this.instancedIn = new Int32Array(packet.entities.length * 2);
+        }
         for (const factory of this.factories) {
+            if (factory.instances) {
+                this.collectInstances(packet, factory, factory.instances);
+                continue;
+            }
             const entities = packet.entitiesWith(factory.type, this.with);
             for (let i = 0; i < entities.length; i++) {
                 const entity = entities[i]!;
+                if (this.instancedIn[entity.row] === pass) continue; // An earlier call's
                 let shown = entity.shown as Shown<Model> | undefined;
                 if (!shown) {
                     const defObj = factory.defined ? this.definedObjectOf(factory.defined, entity) : null;
                     const of = factory.simulated ? this.objectOf(factory.simulated, entity) : null;
-                    const object: unknown = factory.create(defObj ?? of ?? entity);
+                    const object: unknown = factory.create!(defObj ?? of ?? entity);
                     this.atHand(); // The page's code may have sent a command
                     if (!this.isModel(object)) {
                         throw new PurrError("PWB0011", `models(${factory.name}, ...) must return ${this.modelKind}, not ${described(object)}`);
@@ -322,6 +393,49 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
             }
         }
     }
+
+    /** A kind drawn by instances: which of its entities they are, and their @view methods. */
+    private collectInstances(packet: FramePacket, factory: ModelSimulation<Model>["factories"][number], instances: Instances<Model>): void {
+        const pass = this.passes, { views } = instances;
+        const entities = packet.entitiesWith(factory.type, instances.entities);
+        instances.arrange();
+        views.length = 0;
+        // Its class's @view methods, or those of any class under it
+        const type = factory.simulated;
+        const viewed = !!type && boundClasses.some(bound => bound.info.views.length > 0 && (bound.type === type || bound.type.prototype instanceof type));
+        const animated = this.animatedType >= 0 && packet.sectionByType[this.animatedType] !== undefined;
+        for (let i = 0; i < entities.length; i++) {
+            const entity = entities[i]!, shown = entity.shown as Shown<Model> | undefined;
+            if (this.instancedIn[entity.row] === pass || (shown?.model && shown.seen === pass)) {
+                instances.drawn[i] = 0; // An earlier call shows it
+                continue;
+            }
+            if (animated && packet.valueOf(this.animatedType, entity) >= 0) {
+                throw new PurrError("PWB0011", `instances(${factory.name}, ...): an entity of ${factory.name} has an animator, which moves the bones of a ` +
+                    `model, and an instance has none. Show it with sim.models(${factory.name}, ...).`);
+            }
+            this.instancedIn[entity.row] = pass;
+            if (shown?.model) this.takeOut(shown); // What a later call showed it with, before it was one of these
+            if (viewed) {
+                const of = this.objectOf(type, entity), { names } = this.viewsOf(of.constructor, factory.name);
+                if (names.length) views.push({ of, names });
+            }
+            for (const view of factory.defined?.views ?? []) {
+                if (view.names.length) views.push({ of: this.objectOf(view.simulated, entity), names: view.names });
+            }
+        }
+    }
+
+    /** The `@view` methods of a class that `shown`'s instances are of, once each of them is known to take no model. */
+    private viewsOf(of: Function, shown: string): { readonly names: readonly string[] } {
+        let views = this.instanceViews.get(of);
+        if (!views) {
+            this.checkViews(of, shown);
+            this.instanceViews.set(of, views = { names: simulatedInfo(of, "instances")!.views });
+        }
+        return views;
+    }
+    private readonly instanceViews = new Map<Function, { readonly names: readonly string[] }>();
 
     private showWith(entity: PacketEntity, object: Model, model: boolean, views: Shown<Model>["views"]): Shown<Model> {
         const shown: Shown<Model> = {
@@ -372,6 +486,14 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         keepSeen(this.viewed, pass);
     }
 
+    /** Takes out one model alone, before what else is gone. */
+    private takeOut(shown: Shown<Model>): void {
+        this.drop(shown);
+        this.shown.splice(this.shown.indexOf(shown), 1);
+        const viewed = this.viewed.indexOf(shown);
+        if (viewed >= 0) this.viewed.splice(viewed, 1);
+    }
+
     private drop(shown: Shown<Model>): void {
         this.discard(shown.object);
         shown.entity.shown = undefined;
@@ -402,6 +524,38 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
                 each.partsOf = parts.version;
             }
             if (each.parts) parts.place(packet, entity, object, each.parts);
+        }
+    }
+
+    /** Each kind's one object in the root, and its instances where the match has them. */
+    private placeInstances(packet: FramePacket): void {
+        if (!packet.view) return;
+        const floats = floatsOf(packet.view), root = this.root;
+        for (const instances of this.instancing) {
+            const { object } = instances.model;
+            if (this.modelParent(object) !== root) this.attach(root, object);
+            instances.put(packet, floats, this.places);
+        }
+    }
+
+    /** Where `entity` is in its parent, as placeModels places its model: ten numbers of `into`. */
+    private readPlace(packet: FramePacket, entity: PacketEntity, floats: Float32Array, into: Float64Array): void {
+        const at = this.transformType >= 0 ? packet.valueOf(this.transformType, entity) >> 2 : -1;
+        if (at >= 0) {
+            for (let i = 0; i < 10; i++) into[i] = floats[at + i]!;
+            return;
+        }
+        into.set(AT_REST);
+        const b3 = this.body3dPosOffset >= 0 && this.body3dRotOffset >= 0 ? packet.valueOf(this.body3dType, entity) : -1;
+        const b2 = b3 < 0 && this.body2dPosOffset >= 0 && this.body2dAngleOffset >= 0 ? packet.valueOf(this.body2dType, entity) : -1;
+        if (b3 >= 0) {
+            for (let i = 0; i < 3; i++) into[i] = floats[((b3 + this.body3dPosOffset) >> 2) + i]!;
+            for (let i = 0; i < 4; i++) into[3 + i] = floats[((b3 + this.body3dRotOffset) >> 2) + i]!;
+        } else if (b2 >= 0) {
+            for (let i = 0; i < 2; i++) into[i] = floats[((b2 + this.body2dPosOffset) >> 2) + i]!;
+            const half = floats[(b2 + this.body2dAngleOffset) >> 2]! * 0.5;
+            into[5] = Math.sin(half);
+            into[6] = Math.cos(half);
         }
     }
 
@@ -482,7 +636,18 @@ function keepSeen(all: Shown<unknown>[], pass: number): void {
     all.length = kept;
 }
 
+/** The wheels of an entity that name what they move in its model. */
+function wheelsWithMeshes(info: DefinedEntityInfo): { readonly key: string; readonly mesh: string }[] {
+    const def = boundEntities.find(bound => bound.info === info)?.def;
+    return info.slots.flatMap(({ key, componentName }) => {
+        const mesh = componentName === "Box3D.Wheel" ? (def?.components[key] as { readonly mesh?: string } | undefined)?.mesh : undefined;
+        return mesh === undefined ? [] : [{ key, mesh }];
+    });
+}
+
 const NO_ROWS = new Int32Array(0);
+/** The place of an entity the match gives none: a position, a rotation and a scale. */
+const AT_REST = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1];
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 /** The packet as f32s, which its values are laid out by: in place where this machine reads them so, and else a copy. */

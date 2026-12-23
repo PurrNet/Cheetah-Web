@@ -3,8 +3,9 @@
 // frame (its Transform, blended between ticks), under its parent's model where it has a parent, and taken away when it's
 // gone. A renderer's binding (@purrnet/three) extends this with what only it knows: how its models are put in each
 // other, moved and resized.
-import { boundEntities, simulatedInfo, entityInfo } from "./authoring.js";
+import { boundClasses, boundEntities, simulatedInfo, entityInfo } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
+import { Instances } from "./instances.js";
 import { Simulation } from "./simulation.js";
 /** Runs the game and shows its entities with models of the renderer's `Model` type. */
 export class ModelSimulation extends Simulation {
@@ -13,6 +14,10 @@ export class ModelSimulation extends Simulation {
     shown = [];
     /** Those of `shown` with @view methods. */
     viewed = [];
+    /** The kinds of `factories` drawn by instances. */
+    instancing = [];
+    /** The pass (`passes`) each entity row was last given an instance in: a model from a later call is not made for it. */
+    instancedIn = new Int32Array(0);
     /** The packet's `arrangement`, and the root, that `shown` was made from. */
     arrangement = -1;
     under = null;
@@ -35,6 +40,8 @@ export class ModelSimulation extends Simulation {
     textDecoder = new TextDecoder();
     with = [];
     passes = 0;
+    /** Where places are read from, for `Instances`. */
+    places = { transform: -1, body3d: -1, body2d: -1, read: () => { } };
     /** @internal Made by a binding's load(). */
     constructor(game, page, schema, options) {
         super(game, page, schema, options);
@@ -76,6 +83,8 @@ export class ModelSimulation extends Simulation {
             factory.type = schema.types.findIndex(type => type.name === factory.name);
         if (this.factories.length)
             this.wantShown();
+        for (const instances of this.instancing)
+            instances.forget();
         this.arrangement = -1;
     }
     /** Has the packet hold what the models are placed by. */
@@ -107,44 +116,81 @@ export class ModelSimulation extends Simulation {
         this.animPoseElem = poseField?.element ?? 0;
         this.animBonesOffset = bonesField?.offset ?? -1;
         this.animBonesElem = bonesField?.element ?? 0;
+        this.places = {
+            transform: this.transformType, body3d: this.body3dType, body2d: this.body2dType,
+            read: (packet, entity, floats, into) => this.readPlace(packet, entity, floats, into),
+        };
     }
     models(given, create) {
-        const def = entityInfo(given, "models");
-        const info = def ? null : simulatedInfo(given, "models");
-        const component = def ? def.component : info ? info.component : given;
-        const type = this.typeNumber(component, "models");
-        if (component.kind !== "component") {
-            throw new PurrError("PWB0011", `models needs a component, and ${component.name} is a ${component.kind}. ` +
-                (component.kind === "singleton" ? "A singleton has no entities to show." : "Send a command with sim.send."));
-        }
+        const kind = this.kindOf(given, "models");
         if (typeof create !== "function") {
-            throw new PurrError("PWB0011", `models(${component.name}, ...) needs a function that makes a model, ` +
+            throw new PurrError("PWB0011", `models(${kind.name}, ...) needs a function that makes a model, ` +
                 `like \`() => model.clone()\`, not ${described(create)}`);
         }
-        if (this.factories.some(f => f.type === type)) {
-            throw new PurrError("PWB0011", `models was called twice for ${component.name}. Use one function and pick the model by its entity.`);
-        }
-        this.factories.push({
-            type, name: component.name, create: create,
-            simulated: info ? given : null,
-            defined: def, version: -1,
-        });
+        this.factories.push({ ...kind, create: create, instances: null, version: -1 });
         this.wantShown();
-        if (!this.parts && def)
-            this.sayUnmoved(def);
+        if (!this.parts && kind.defined)
+            this.sayUnmoved(kind.defined);
+    }
+    /**
+     * For a binding's `instances`: shows each entity of `given` as an instance of the one object `make` returns. Of the calls
+     * of this and of `models` that an entity matches, the first one shows it.
+     */
+    instanced(given, make) {
+        const kind = this.kindOf(given, "instances");
+        if (kind.simulated)
+            this.checkViews(kind.simulated, kind.name);
+        for (const { simulated } of kind.defined?.views ?? [])
+            this.checkViews(simulated, kind.name);
+        const wheel = kind.defined ? wheelsWithMeshes(kind.defined)[0] : undefined;
+        if (wheel) {
+            throw new PurrError("PWB0011", `instances(${kind.name}, ...): ${kind.name}.${wheel.key} moves "${wheel.mesh}" of its car's model, ` +
+                `and an instance has no parts to move. Show it with sim.models(${kind.name}, ...).`);
+        }
+        const instances = new Instances(make(kind.name));
+        this.factories.push({ ...kind, create: null, instances, version: -1 });
+        this.instancing.push(instances);
+        this.wantShown();
+    }
+    /** What `models` or `instances` (`asking`) was given to show, or a refusal that says what to give. */
+    kindOf(given, asking) {
+        const defined = entityInfo(given, asking);
+        const info = defined ? null : simulatedInfo(given, asking);
+        const component = defined ? defined.component : info ? info.component : given;
+        const type = this.typeNumber(component, asking), name = component.name;
+        if (component.kind !== "component") {
+            throw new PurrError("PWB0011", `${asking} needs a component, and ${name} is a ${component.kind}. ` +
+                (component.kind === "singleton" ? "A singleton has no entities to show." : "Send a command with sim.send."));
+        }
+        const before = this.factories.find(f => f.type === type);
+        if (before) {
+            const was = before.create ? "models" : "instances";
+            throw new PurrError("PWB0011", was === asking && asking === "models"
+                ? `models was called twice for ${name}. Use one function and pick the model by its entity.`
+                : was === asking ? `instances was called twice for ${name}. The first call draws its entities.`
+                    : `${asking}(${name}, ...): ${was}(${name}, ...) shows its entities already. Keep the one of the two you want.`);
+        }
+        return { type, name, simulated: info ? given : null, defined };
+    }
+    /** Refuses a class with a `@view` method that takes the model: an instance has none of its own to give it. */
+    checkViews(of, shown) {
+        const { name, views } = simulatedInfo(of, "instances");
+        const methods = of.prototype;
+        const takes = views.find(view => methods[view].length > 0);
+        if (takes === undefined)
+            return;
+        throw new PurrError("PWB0011", `instances(${shown}, ...): ${name}.${takes} is a @view that takes the model, and instances are one object ` +
+            `for every ${shown}, so there is no model of each to give it. Show them with sim.models(${shown}, ...), ` +
+            `or take the parameter out of ${name}.${takes} and leave to it what isn't the model's.`);
     }
     /** A wheel that names what it moves in its car's model, shown by a renderer whose binding moves none. */
     sayUnmoved(info) {
-        const def = boundEntities.find(bound => bound.info === info)?.def;
-        for (const { key, componentName } of info.slots) {
-            const mesh = componentName === "Box3D.Wheel" ? def?.components[key]?.mesh : undefined;
-            if (mesh === undefined)
-                continue;
+        for (const { key, mesh } of wheelsWithMeshes(info)) {
             console.error(new PurrError("PWB0011", `${info.name}.${key} moves "${mesh}", and this renderer's binding moves no wheels. ` +
                 `Leave \`mesh\` out and place the wheel in a @view by its worldPose(), or give the binding a makeParts, as @purrnet/three has.`).message);
         }
     }
-    /** The model showing `entity`, or undefined. */
+    /** The model showing `entity`, or undefined, as for one that is an instance. */
     modelOf(entity) {
         const shown = this.entity(entity, "modelOf").shown;
         return shown?.model ? shown.object : undefined;
@@ -153,6 +199,11 @@ export class ModelSimulation extends Simulation {
         for (const shown of this.shown)
             this.drop(shown);
         this.shown.length = this.viewed.length = 0;
+        for (const { model } of this.instancing) {
+            this.detach(model.object);
+            model.dispose();
+        }
+        this.instancing.length = 0;
         super.close();
     }
     /**
@@ -181,6 +232,8 @@ export class ModelSimulation extends Simulation {
             }
         }
         this.placeModels(packet);
+        if (this.instancing.length)
+            this.placeInstances(packet);
         // The @view methods, once every model is where the match has it
         const viewed = this.viewed;
         for (let i = 0; i < viewed.length; i++) {
@@ -189,6 +242,13 @@ export class ModelSimulation extends Simulation {
                 const of = view.of;
                 for (const name of view.names)
                     of[name].call(of, object);
+            }
+        }
+        for (const { views } of this.instancing) {
+            for (let i = 0; i < views.length; i++) {
+                const of = views[i].of;
+                for (const name of views[i].names)
+                    of[name].call(of);
             }
         }
     }
@@ -203,10 +263,19 @@ export class ModelSimulation extends Simulation {
     /** The models: made for entities seen for the first time. */
     collectModels(packet) {
         const pass = ++this.passes;
+        if (this.instancing.length && this.instancedIn.length < packet.entities.length) {
+            this.instancedIn = new Int32Array(packet.entities.length * 2);
+        }
         for (const factory of this.factories) {
+            if (factory.instances) {
+                this.collectInstances(packet, factory, factory.instances);
+                continue;
+            }
             const entities = packet.entitiesWith(factory.type, this.with);
             for (let i = 0; i < entities.length; i++) {
                 const entity = entities[i];
+                if (this.instancedIn[entity.row] === pass)
+                    continue; // An earlier call's
                 let shown = entity.shown;
                 if (!shown) {
                     const defObj = factory.defined ? this.definedObjectOf(factory.defined, entity) : null;
@@ -238,6 +307,50 @@ export class ModelSimulation extends Simulation {
             }
         }
     }
+    /** A kind drawn by instances: which of its entities they are, and their @view methods. */
+    collectInstances(packet, factory, instances) {
+        const pass = this.passes, { views } = instances;
+        const entities = packet.entitiesWith(factory.type, instances.entities);
+        instances.arrange();
+        views.length = 0;
+        // Its class's @view methods, or those of any class under it
+        const type = factory.simulated;
+        const viewed = !!type && boundClasses.some(bound => bound.info.views.length > 0 && (bound.type === type || bound.type.prototype instanceof type));
+        const animated = this.animatedType >= 0 && packet.sectionByType[this.animatedType] !== undefined;
+        for (let i = 0; i < entities.length; i++) {
+            const entity = entities[i], shown = entity.shown;
+            if (this.instancedIn[entity.row] === pass || (shown?.model && shown.seen === pass)) {
+                instances.drawn[i] = 0; // An earlier call shows it
+                continue;
+            }
+            if (animated && packet.valueOf(this.animatedType, entity) >= 0) {
+                throw new PurrError("PWB0011", `instances(${factory.name}, ...): an entity of ${factory.name} has an animator, which moves the bones of a ` +
+                    `model, and an instance has none. Show it with sim.models(${factory.name}, ...).`);
+            }
+            this.instancedIn[entity.row] = pass;
+            if (shown?.model)
+                this.takeOut(shown); // What a later call showed it with, before it was one of these
+            if (viewed) {
+                const of = this.objectOf(type, entity), { names } = this.viewsOf(of.constructor, factory.name);
+                if (names.length)
+                    views.push({ of, names });
+            }
+            for (const view of factory.defined?.views ?? []) {
+                if (view.names.length)
+                    views.push({ of: this.objectOf(view.simulated, entity), names: view.names });
+            }
+        }
+    }
+    /** The `@view` methods of a class that `shown`'s instances are of, once each of them is known to take no model. */
+    viewsOf(of, shown) {
+        let views = this.instanceViews.get(of);
+        if (!views) {
+            this.checkViews(of, shown);
+            this.instanceViews.set(of, views = { names: simulatedInfo(of, "instances").views });
+        }
+        return views;
+    }
+    instanceViews = new Map();
     showWith(entity, object, model, views) {
         const shown = {
             entity, object, under: this.root, model, seen: this.passes, views,
@@ -291,6 +404,14 @@ export class ModelSimulation extends Simulation {
         keepSeen(this.shown, pass);
         keepSeen(this.viewed, pass);
     }
+    /** Takes out one model alone, before what else is gone. */
+    takeOut(shown) {
+        this.drop(shown);
+        this.shown.splice(this.shown.indexOf(shown), 1);
+        const viewed = this.viewed.indexOf(shown);
+        if (viewed >= 0)
+            this.viewed.splice(viewed, 1);
+    }
     drop(shown) {
         this.discard(shown.object);
         shown.entity.shown = undefined;
@@ -326,6 +447,43 @@ export class ModelSimulation extends Simulation {
             }
             if (each.parts)
                 parts.place(packet, entity, object, each.parts);
+        }
+    }
+    /** Each kind's one object in the root, and its instances where the match has them. */
+    placeInstances(packet) {
+        if (!packet.view)
+            return;
+        const floats = floatsOf(packet.view), root = this.root;
+        for (const instances of this.instancing) {
+            const { object } = instances.model;
+            if (this.modelParent(object) !== root)
+                this.attach(root, object);
+            instances.put(packet, floats, this.places);
+        }
+    }
+    /** Where `entity` is in its parent, as placeModels places its model: ten numbers of `into`. */
+    readPlace(packet, entity, floats, into) {
+        const at = this.transformType >= 0 ? packet.valueOf(this.transformType, entity) >> 2 : -1;
+        if (at >= 0) {
+            for (let i = 0; i < 10; i++)
+                into[i] = floats[at + i];
+            return;
+        }
+        into.set(AT_REST);
+        const b3 = this.body3dPosOffset >= 0 && this.body3dRotOffset >= 0 ? packet.valueOf(this.body3dType, entity) : -1;
+        const b2 = b3 < 0 && this.body2dPosOffset >= 0 && this.body2dAngleOffset >= 0 ? packet.valueOf(this.body2dType, entity) : -1;
+        if (b3 >= 0) {
+            for (let i = 0; i < 3; i++)
+                into[i] = floats[((b3 + this.body3dPosOffset) >> 2) + i];
+            for (let i = 0; i < 4; i++)
+                into[3 + i] = floats[((b3 + this.body3dRotOffset) >> 2) + i];
+        }
+        else if (b2 >= 0) {
+            for (let i = 0; i < 2; i++)
+                into[i] = floats[((b2 + this.body2dPosOffset) >> 2) + i];
+            const half = floats[(b2 + this.body2dAngleOffset) >> 2] * 0.5;
+            into[5] = Math.sin(half);
+            into[6] = Math.cos(half);
         }
     }
     /** One with no Transform, at its physics body's place. */
@@ -407,7 +565,17 @@ function keepSeen(all, pass) {
             all[kept++] = shown;
     all.length = kept;
 }
+/** The wheels of an entity that name what they move in its model. */
+function wheelsWithMeshes(info) {
+    const def = boundEntities.find(bound => bound.info === info)?.def;
+    return info.slots.flatMap(({ key, componentName }) => {
+        const mesh = componentName === "Box3D.Wheel" ? def?.components[key]?.mesh : undefined;
+        return mesh === undefined ? [] : [{ key, mesh }];
+    });
+}
 const NO_ROWS = new Int32Array(0);
+/** The place of an entity the match gives none: a position, a rotation and a scale. */
+const AT_REST = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1];
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 /** The packet as f32s, which its values are laid out by: in place where this machine reads them so, and else a copy. */
 function floatsOf(view) {

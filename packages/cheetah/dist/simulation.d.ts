@@ -231,6 +231,13 @@ export interface Schema {
 type SendArguments<V> = {} extends V ? [values?: V, target?: Entity] : [values: V, target?: Entity];
 /** What `entities`, `get` and a binding's `models` take: one of the module's components, a simulated class, or a defined entity. */
 export type ComponentOf<V> = Component<V> | (abstract new () => Simulated & V) | DefinedEntity;
+/**
+ * The names `get` takes for one field of `V`: a component's fields, or a simulated class's own and those of the classes
+ * above it. Not its methods, nor what every object has (`position`, `owner`), which are read from the object itself.
+ */
+export type FieldOf<V> = V extends Simulated ? {
+    [K in Exclude<keyof V, keyof Simulated>]: V[K] extends (...given: never[]) => unknown ? never : K;
+}[Exclude<keyof V, keyof Simulated>] & string : keyof V & string;
 /** A listener of each frame's packet: a binding (`@purrnet/three`) reads what it shows from it. */
 export type FrameListener = (packet: FramePacket) => void;
 /** @internal What Simulation.load makes: Simulation, or a binding's class that extends it (`@purrnet/three`'s). */
@@ -313,6 +320,10 @@ export declare class Simulation implements SimulatedHost {
     private boundValues;
     /** Page-bound reads: numeric enums, entities resolved to their Simulated objects, structs and lists frozen. */
     private pageValues;
+    /** As boundValues, an entity as the object of its class: what `get` reads a simulated class with. */
+    private classValues;
+    /** The fields `get` was asked for by name, by what it was given and the name. */
+    private readonly asked;
     private readonly listeners;
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     private wanted;
@@ -528,10 +539,16 @@ export declare class Simulation implements SimulatedHost {
     /** `entity`'s object of exactly `type`, made once. */
     private madeObject;
     /**
-     * `entity`'s `component` as of the last frame, blended between ticks, or undefined. Each call returns a new object, so
-     * don't keep it across frames.
+     * `entity`'s `component` as of the last frame, blended between ticks, or undefined if it has none. Each call makes a
+     * new object of all its fields. To read one of them, every frame or of many entities, name it:
+     * `sim.get(entity, Runner, "speed")` reads that field alone, and a number or a boolean makes no object.
      */
     get<V>(entity: Entity, component: ComponentOf<V>): V | undefined;
+    get<V, K extends FieldOf<V> & keyof V>(entity: Entity, component: ComponentOf<V>, field: K): V[K] | undefined;
+    /** Every field `entity` has of simulated class `of` (component `type`) and the classes above it, by their names in TypeScript. */
+    private classValue;
+    /** The field `get` was asked for by name, found once. */
+    private askField;
     /** The match's `singleton` as of the last frame, or undefined before the first frame. */
     single<V>(singleton: Singleton<V>): V | undefined;
     /**

@@ -1,5 +1,5 @@
-import { Object3D } from "three";
-import { type Entity, type Game, type LoadOptions } from "@purrnet/cheetah";
+import { Object3D, type BufferGeometry, type InstancedMesh, type Material } from "three";
+import { type Component, type DefinedEntity, type Entity, type EntityDefinition, type Game, type LoadOptions, type Simulated } from "@purrnet/cheetah";
 import { ModelSimulation, type ModelParts, type ModelPartsHost, type PurrPage, type Schema } from "@purrnet/cheetah/binding";
 /** Options for `Simulation.load`, with the scene for the game's models. */
 export interface ThreeLoadOptions extends LoadOptions {
@@ -31,6 +31,16 @@ export declare class Simulation extends ModelSimulation<Object3D> {
     protected resize(model: Object3D, x: number, y: number, z: number): void;
     protected placeAt(model: Object3D, f: Float32Array, p: number, r: number, s: number): void;
     protected bonesOf(model: Object3D): ReadonlyMap<string, Object3D>;
+    /**
+     * Shows every entity of `component` with one geometry and material, all in one draw call: for hundreds or thousands that
+     * look the same, where `models` makes a Mesh of each. The match places them, and instance `i` is
+     * `sim.entities(component)[i]`: color it by that number (`setColorAt`), and a ray's hit names it (`hit.instanceId`).
+     * There's no model of each, so a `@view` that takes one is refused, and `modelOf` gives none. If an entity matches two
+     * calls of this or of `models`, the first one shows it.
+     */
+    instances<D extends EntityDefinition>(def: DefinedEntity<D>, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
+    instances<T extends Simulated>(type: abstract new () => T, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
+    instances<V>(component: Component<V>, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
     protected makeParts(host: ModelPartsHost<Object3D>): ModelParts<Object3D>;
     /** The scene the camera is taken from as it's drawn (Three.js calls a Scene's onBeforeRender with it), and what it had. */
     private drawn;

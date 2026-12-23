@@ -9,6 +9,8 @@ import {
     entityInfo,
     entityOfObject,
     eventMaker,
+    fieldsAreComponents,
+    fieldsOfClass,
     hostStarted,
     hostStopped,
     Input,
@@ -18,6 +20,7 @@ import {
     simulatedObject,
     ViewWaits,
     type AskedComponent,
+    type ClassField,
     type DefinedEntity,
     type DefinedEntityInfo,
     type EntityDefinition,
@@ -456,6 +459,14 @@ type SendArguments<V> = {} extends V ? [values?: V, target?: Entity] : [values: 
 /** What `entities`, `get` and a binding's `models` take: one of the module's components, a simulated class, or a defined entity. */
 export type ComponentOf<V> = Component<V> | (abstract new () => Simulated & V) | DefinedEntity;
 
+/**
+ * The names `get` takes for one field of `V`: a component's fields, or a simulated class's own and those of the classes
+ * above it. Not its methods, nor what every object has (`position`, `owner`), which are read from the object itself.
+ */
+export type FieldOf<V> = V extends Simulated
+    ? { [K in Exclude<keyof V, keyof Simulated>]: V[K] extends (...given: never[]) => unknown ? never : K }[Exclude<keyof V, keyof Simulated>] & string
+    : keyof V & string;
+
 const STATES = ["offline", "connecting", "connected"] as const;
 const TRAVEL_STATES = ["off", "none", "live", "paused", "replay"] as const;
 
@@ -539,6 +550,10 @@ export class Simulation implements SimulatedHost {
     private boundValues!: Values;
     /** Page-bound reads: numeric enums, entities resolved to their Simulated objects, structs and lists frozen. */
     private pageValues!: Values;
+    /** As boundValues, an entity as the object of its class: what `get` reads a simulated class with. */
+    private classValues!: Values;
+    /** The fields `get` was asked for by name, by what it was given and the name. */
+    private readonly asked = new Map<unknown, Map<string, FieldAt>>();
     private readonly listeners: FrameListener[] = [];
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     private wanted = new Uint32Array(0);
@@ -1711,19 +1726,67 @@ export class Simulation implements SimulatedHost {
     }
 
     /**
-     * `entity`'s `component` as of the last frame, blended between ticks, or undefined. Each call returns a new object, so
-     * don't keep it across frames.
+     * `entity`'s `component` as of the last frame, blended between ticks, or undefined if it has none. Each call makes a
+     * new object of all its fields. To read one of them, every frame or of many entities, name it:
+     * `sim.get(entity, Runner, "speed")` reads that field alone, and a number or a boolean makes no object.
      */
-    get<V>(entity: Entity, component: ComponentOf<V>): V | undefined {
+    get<V>(entity: Entity, component: ComponentOf<V>): V | undefined;
+    get<V, K extends FieldOf<V> & keyof V>(entity: Entity, component: ComponentOf<V>, field: K): V[K] | undefined;
+    get(entity: Entity, component: ComponentOf<unknown>, field?: string): unknown {
+        if (field !== undefined) {
+            const at = this.asked.get(component)?.get(field) ?? this.askField(component, field);
+            return this.fieldOf(entity instanceof PacketEntity ? entity : this.entity(entity, `get(entity, ${labelOf(component)}, "${field}")`), at);
+        }
         const type = this.typeNumber(component, "get", "component");
-        const def = entityInfo(component, "get");
-        const label = def ? def.name : (component as Component | Function).name;
-        const packetEntity = this.entity(entity, `get(entity, ${label})`);
+        const packetEntity = entity instanceof PacketEntity ? entity : this.entity(entity, `get(entity, ${labelOf(component)})`);
         this.atHand();
         this.wantType(type);
+        if (typeof component === "function") return this.classValue(component, type, packetEntity);
         const at = this.packet.valueOf(type, packetEntity);
-        const reader = typeof component === "function" ? this.boundValues : this.values;
-        return at < 0 ? undefined : reader.read(this.packet, type, at) as V;
+        return at < 0 ? undefined : this.values.read(this.packet, type, at);
+    }
+
+    /** Every field `entity` has of simulated class `of` (component `type`) and the classes above it, by their names in TypeScript. */
+    private classValue(of: Function, type: number, entity: PacketEntity): Record<string, unknown> | undefined {
+        const own = this.packet.valueOf(type, entity);
+        if (own < 0) return undefined;
+        if (fieldsAreComponents(of)) return this.classValues.read(this.packet, type, own);
+        const value: Record<string, unknown> = {};
+        let last: Component | undefined, read: Record<string, unknown> | undefined;
+        for (const [name, { component, purr }] of fieldsOfClass(of)) {
+            if (component !== last) {
+                const number = this.typeNumber(last = component, "get", "component");
+                this.wantType(number); // The packet may be written again for it, so where a value is is asked after
+                const at = this.packet.valueOf(number, entity);
+                read = at < 0 ? undefined : this.classValues.read(this.packet, number, at);
+            }
+            if (read && purr in read) value[name] = read[purr];
+        }
+        return value;
+    }
+
+    /** The field `get` was asked for by name, found once. */
+    private askField(component: ComponentOf<unknown>, name: string): FieldAt {
+        const type = this.typeNumber(component, "get", "component"), label = labelOf(component);
+        let field: FieldAt | null, names: string[];
+        if (typeof component === "function") {
+            const fields = fieldsOfClass(component), own: ClassField | undefined = fields.get(name);
+            field = own ? this.fieldAt(own.component, own.purr) : null;
+            names = [...fields].filter(([, of]) => this.fieldAt(of.component, of.purr)).map(([field]) => field);
+        } else {
+            field = this.values.field(type, name);
+            names = this.values.fieldNames(type);
+        }
+        if (!field) {
+            throw new PurrError("PWB0006", `get(entity, ${label}, ${typeof name === "string" ? `"${name}"` : described(name)}): ` +
+                `${label} has no such field the page can read. ` + (names.length ? `It has ${names.join(", ")}.`
+                    : entityInfo(component, "get") ? "Name one of its parts' classes, which have the fields." : "It has none.") +
+                (typeof component === "function" ? ` What isn't the match's is on its object, from sim.entities(${label}).` : ""));
+        }
+        let fields = this.asked.get(component);
+        if (!fields) this.asked.set(component, fields = new Map());
+        fields.set(name, field);
+        return field;
     }
 
     /** The match's `singleton` as of the last frame, or undefined before the first frame. */
@@ -2172,8 +2235,13 @@ export class Simulation implements SimulatedHost {
             cloneMaps: true,
             resolveEntity: entity => this.entityObject(entity),
         });
+        this.classValues = new Values(next.types, next.enums ?? [], this._game.flags ?? [], {
+            simulated: true,
+            resolveEntity: entity => this.entityObject(entity),
+        });
         this.schemaGen++;
         this.fields.clear();
+        this.asked.clear();
         this.singletonTypeCache.clear();
         const field = (type: string, name: string) => this.pageValues.field(this.typeOf.get(type) ?? -1, name);
         this.place = {
@@ -2259,6 +2327,11 @@ export class Simulation implements SimulatedHost {
         this.workQueue.dropWork(() => this.failure!); // What awaits a worker hears why none comes back
         return this.failure;
     }
+}
+
+/** How a refusal names what `get` was given. */
+function labelOf(component: ComponentOf<unknown>): string {
+    return entityInfo(component, "get")?.name ?? simulatedInfo(component, "get")?.name ?? (component as Component).name;
 }
 
 function checkGame(game: Game): void {

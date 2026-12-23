@@ -1,7 +1,8 @@
 // @purrnet/cheetah/binding: what a binding (@purrnet/three, and those for other renderers) reads the game through.
 // A game's page doesn't need it. A renderer's binding extends ModelSimulation (notes/three/renderers.md).
 
-export { ModelSimulation, type ModelParts, type ModelPartsHost } from "./models.js";
+export { ModelSimulation, type ModelParts, type ModelPartsHost, type Shows } from "./models.js";
+export type { InstanceBounds, ModelInstances } from "./instances.js";
 export { FramePacket, PacketEntity, SectionKind } from "./packet.js";
 export type { PacketHeader, Section } from "./packet.js";
 export type { FrameListener, PageExports, PurrPage, Schema, SimulationKind } from "./simulation.js";

@@ -1,6 +1,7 @@
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { type Entity, type Game, type LoadOptions } from "@purrnet/cheetah";
+import { type Component, type DefinedEntity, type Entity, type EntityDefinition, type Game, type LoadOptions, type Simulated } from "@purrnet/cheetah";
 import { ModelSimulation, type PurrPage, type Schema } from "@purrnet/cheetah/binding";
 /** Options for `Simulation.load`, with the scene the game's models are in. */
 export interface BabylonLoadOptions extends LoadOptions {
@@ -37,6 +38,16 @@ export declare class Simulation extends ModelSimulation<TransformNode> {
     protected resize(model: TransformNode, x: number, y: number, z: number): void;
     /** The joints of a loaded glTF are nodes in it, with their names. */
     protected bonesOf(model: TransformNode): ReadonlyMap<string, TransformNode>;
+    /**
+     * Shows every entity of `component` with one mesh, all in one draw call: for hundreds or thousands that look the same,
+     * where `models` has a mesh of each. They're Babylon.js's thin instances, which the match places: instance `i` is
+     * `sim.entities(component)[i]`, for a color (`thinInstanceSetAttributeAt`) and for a pick (`pick.thinInstanceIndex`).
+     * There's no model of each, so a `@view` that takes one is refused, and `modelOf` gives none. If an entity matches two
+     * calls of this or of `models`, the first one shows it. The mesh is disposed as the match closes.
+     */
+    instances<D extends EntityDefinition>(def: DefinedEntity<D>, mesh: Mesh): Mesh;
+    instances<T extends Simulated>(type: abstract new () => T, mesh: Mesh): Mesh;
+    instances<V>(component: Component<V>, mesh: Mesh): Mesh;
     /** Runs a frame. Call it before `scene.render()`. Once the scene has been disposed it does nothing. */
     frame(): void;
     private readonly lens;

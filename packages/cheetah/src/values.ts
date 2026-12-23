@@ -248,6 +248,8 @@ export class FieldAt {
         private readonly read: FieldReader,
         /** A Map (1) or a Set (2): the page gets a copy each time, which it may change. */
         private readonly copies: 0 | 1 | 2,
+        /** Made again at each read, where the page may change what it's given (`sim.get`). */
+        private readonly fresh: boolean,
     ) {}
 
     /** The field of value `i` of `section`, the packet's section of its type. */
@@ -260,6 +262,7 @@ export class FieldAt {
         case Plain.Bool: return view.getUint8(at) !== 0;
         case Plain.F64: return view.getFloat64(at, true);
         }
+        if (this.fresh) return this.read(packet, view, at);
         if (i >= this.versions.length) {
             const room = Math.max(section.count, this.versions.length * 2);
             this.versions = new Uint32Array(room);
@@ -330,13 +333,18 @@ export class Values {
         return reader(packet, packet.view!, at);
     }
 
+    /** The names of `type`'s fields that are read on the page: a grid isn't. */
+    fieldNames(type: number): string[] {
+        return (this.types[type]?.fields ?? []).filter(f => f.kind !== "grid").map(f => f.name);
+    }
+
     /** Type `type`'s field `name`, or null for one it hasn't or that isn't decoded. */
     field(type: number, name: string): FieldAt | null {
         const field = this.types[type]?.fields.find(f => f.name === name);
         if (!field || field.kind === "grid") return null;
         const read = this.compileField(field);
         const copies = !this.cloneMaps || field.kind !== "map" ? 0 : baseType(field.type).startsWith("Set<") ? 2 : 1;
-        return new FieldAt(type, field.offset, plainOf(read), read, copies);
+        return new FieldAt(type, field.offset, plainOf(read), read, copies, !this.freeze);
     }
 
     /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that isn't decoded. */

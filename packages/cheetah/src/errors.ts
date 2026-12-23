@@ -70,7 +70,7 @@ export function described(value: unknown): string {
     if (typeof value === "function") return `a function${value.name ? ` (${value.name})` : ""}`;
     if (typeof value === "object") {
         const name = (value as { constructor?: { name?: string } }).constructor?.name;
-        return name && name !== "Object" ? `a ${name}` : "an object";
+        return name && name !== "Object" ? `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}` : "an object";
     }
     return String(value);
 }

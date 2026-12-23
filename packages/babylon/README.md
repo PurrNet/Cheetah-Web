@@ -38,6 +38,7 @@ engine.runRenderLoop(() => {
 
 - `Simulation.load(game, { scene, ...options })`: `scene` is the scene that shows the match. It takes every other option of `@purrnet/cheetah`'s `Simulation.load` too.
 - `sim.models(Class, factory)`: makes the model for each entity of a class or a `defineEntity`, once, when it first shows. Any `TransformNode` will do: a mesh, an instance of one, or a loaded model's root.
+- `sim.instances(Class, mesh)`: draws every entity of the class with one mesh in one draw call, for hundreds or thousands that look the same. The mesh gets Babylon.js's thin instances, which the match places. Instance `i` is `sim.entities(Class)[i]`, for a color (`mesh.thinInstanceSetAttributeAt("color", i, ...)`) or a click (`pick.thinInstanceIndex`). Don't add thin instances to it yourself. [Thousands that look the same](https://purrnet.github.io/Cheetah/views.html?engine=web#thousands-that-look-the-same) has an example.
 - `sim.frame()`: runs the ticks that are due, moves the models and calls the `@view` methods. Call it once a frame, before `scene.render()`.
 - `sim.modelOf(entity)`, `sim.entities(Class)`, `sim.status` and the rest are the same as with Three.js: [the API](https://www.npmjs.com/package/@purrnet/cheetah#api-reference).
 
@@ -47,7 +48,7 @@ engine.runRenderLoop(() => {
 - The match has the physics. Don't give these models a Babylon.js physics body, or the two will fight over where they are.
 - The package sets a model's position and rotation, and its scale if the entity has no physics body. To animate one apart from that, parent it to a `TransformNode` and return that node.
 - Rotation goes in `rotationQuaternion`, so Babylon.js ignores the model's `rotation`.
-- A model is disposed with its entity. Its material and textures are kept, since other models may use them.
+- A model is disposed with its entity, and the mesh of `sim.instances` with the match. Their materials and textures are kept, since other models may use them.
 - The match closes when the scene is disposed.
 - Importing from `@babylonjs/core` puts most of Babylon.js in your build. Import each part from its own file, like the starter does, to keep it small.
 - A car's wheels aren't placed for you yet: move their meshes in a `@view` method.

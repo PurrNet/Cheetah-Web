@@ -59,6 +59,6 @@ function Hud() {
 - To animate a model, use `useFrame` with a ref, as in any React Three Fiber game. It runs after the match's frame, so `runner.health` and the rest are this frame's.
 - Return a number, a string or an array of them from `useMatch`. A new object each time renders every frame.
 - A `@view` method is called with the entity's group. What `<Entities>` returned is inside it from the frame after the entity comes.
-- For thousands of entities, skip React: `sim.models(Bullet, () => new Mesh(geometry, material))` from `useSimulation()`.
+- For thousands of entities, skip React: `sim.models(Bullet, () => new Mesh(geometry, material))` from `useSimulation()`, or `sim.instances(Bullet, geometry, material)`, which draws them all in one draw call.
 - If the game fails to load or stops, the error goes to the nearest error boundary.
 - Don't set `frameloop="demand"`. The match needs every frame.

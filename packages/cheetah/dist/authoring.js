@@ -468,6 +468,32 @@ export function simulatedInfo(type, asking) {
     }
     return info;
 }
+/** @internal The fields a simulated class's objects have in the match, by their names in TypeScript: those of the classes above it first. */
+export function fieldsOfClass(type) {
+    let fields = classFields.get(type);
+    if (fields)
+        return fields;
+    const infos = [];
+    for (let at = type; typeof at === "function"; at = Object.getPrototypeOf(at)) {
+        if (Object.hasOwn(at, SIMULATED))
+            infos.unshift(at[SIMULATED]);
+    }
+    fields = new Map(infos.flatMap(info => Object.entries(info.fields).map(([field, purr]) => [field, { component: info.component, purr }])));
+    classFields.set(type, fields);
+    return fields;
+}
+const classFields = new WeakMap();
+/** @internal Whether a simulated class's fields are its own component's, by the same names: no class above it, no name a Purr keyword. */
+export function fieldsAreComponents(type) {
+    let same = ownFields.get(type);
+    if (same === undefined) {
+        const { component } = type[SIMULATED];
+        same = [...fieldsOfClass(type)].every(([name, field]) => field.component === component && field.purr === name);
+        ownFields.set(type, same);
+    }
+    return same;
+}
+const ownFields = new WeakMap();
 /** @internal The object of `type` that stands for `entity` on `host`'s page: made once an entity. */
 export function simulatedObject(type, entity, host) {
     making = true;
@@ -677,22 +703,20 @@ export function bindSimulated(type, info) {
         if (typeof view !== "function")
             continue;
         const waits = new ViewWaits();
-        Object.defineProperty(proto, name, {
-            configurable: true,
-            writable: true,
-            value(model) {
-                if (waits.waiting(this))
-                    return;
-                const wait = waits.enter(this);
-                let returned;
-                try {
-                    returned = view.call(this, model);
-                }
-                finally {
-                    waits.leave(wait, returned);
-                }
-            },
-        });
+        const value = function (model) {
+            if (waits.waiting(this))
+                return;
+            const wait = waits.enter(this);
+            let returned;
+            try {
+                returned = view.call(this, model);
+            }
+            finally {
+                waits.leave(wait, returned);
+            }
+        };
+        Object.defineProperty(value, "length", { value: view.length }); // Whether it takes the model (instances)
+        Object.defineProperty(proto, name, { configurable: true, writable: true, value });
     }
 }
 /**

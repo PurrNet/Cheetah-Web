@@ -745,6 +745,15 @@ export declare abstract class Simulated {
 }
 /** @internal The class's info, or a refusal that says why it has none. */
 export declare function simulatedInfo(type: unknown, asking: string): SimulatedInfo | null;
+/** @internal A field of a simulated class, its own or a class's above it: the component that has it, and its name there. */
+export interface ClassField {
+    readonly component: Component;
+    readonly purr: string;
+}
+/** @internal The fields a simulated class's objects have in the match, by their names in TypeScript: those of the classes above it first. */
+export declare function fieldsOfClass(type: Function): ReadonlyMap<string, ClassField>;
+/** @internal Whether a simulated class's fields are its own component's, by the same names: no class above it, no name a Purr keyword. */
+export declare function fieldsAreComponents(type: Function): boolean;
 /** @internal The object of `type` that stands for `entity` on `host`'s page: made once an entity. */
 export declare function simulatedObject<T extends Simulated>(type: abstract new () => T, entity: object, host: SimulatedHost): T;
 /** @internal The entity an object of a simulated class or defined entity stands for, or undefined for anything else. */

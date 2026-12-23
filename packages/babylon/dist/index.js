@@ -9,8 +9,9 @@
 //   engine.runRenderLoop(() => { sim.frame(); scene.render(); });
 import { Matrix, Quaternion } from "@babylonjs/core/Maths/math.vector.js";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
-import { Simulation as Core } from "@purrnet/cheetah";
+import { Simulation as Core, } from "@purrnet/cheetah";
 import { described, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
+import { ThinInstances } from "./instances.js";
 /** Runs the game and shows its entities with Babylon.js meshes. A model is disposed with its entity. */
 export class Simulation extends ModelSimulation {
     /** The scene that shows the match. */
@@ -91,6 +92,10 @@ export class Simulation extends ModelSimulation {
         };
         visit(model);
         return bones;
+    }
+    instances(given, mesh) {
+        this.instanced(given, name => new ThinInstances(name, mesh));
+        return mesh;
     }
     /** Runs a frame. Call it before `scene.render()`. Once the scene has been disposed it does nothing. */
     frame() {

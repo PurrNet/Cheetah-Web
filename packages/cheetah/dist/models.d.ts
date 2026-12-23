@@ -1,4 +1,5 @@
 import { type DefinedEntity, type EntityDefinition, type EntityInstance, type Simulated } from "./authoring.js";
+import { type ModelInstances } from "./instances.js";
 import type { FramePacket, PacketEntity } from "./packet.js";
 import { Simulation, type LoadOptions, type PurrPage, type Schema } from "./simulation.js";
 import type { Component, Entity, Game } from "./types.js";
@@ -24,6 +25,8 @@ export interface ModelPartsHost<Model> {
     /** Whether an object is an entity's model: one under another is no part of it. */
     isModel(object: Model): boolean;
 }
+/** What `models` and `instances` are given: a component of the game's, a simulated class or a `defineEntity`. */
+export type Shows = Component | (abstract new () => Simulated) | DefinedEntity;
 /** Runs the game and shows its entities with models of the renderer's `Model` type. */
 export declare abstract class ModelSimulation<Model extends object> extends Simulation {
     private readonly factories;
@@ -31,6 +34,10 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     private readonly shown;
     /** Those of `shown` with @view methods. */
     private readonly viewed;
+    /** The kinds of `factories` drawn by instances. */
+    private readonly instancing;
+    /** The pass (`passes`) each entity row was last given an instance in: a model from a later call is not made for it. */
+    private instancedIn;
     /** The packet's `arrangement`, and the root, that `shown` was made from. */
     private arrangement;
     private under;
@@ -53,6 +60,8 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     private readonly textDecoder;
     private readonly with;
     private passes;
+    /** Where places are read from, for `Instances`. */
+    private places;
     /** @internal Made by a binding's load(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions);
     /** Where the models of entities with no parent go. */
@@ -104,9 +113,18 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     models<D extends EntityDefinition>(def: DefinedEntity<D>, create: (entity: EntityInstance<D>) => Model): void;
     models<T extends Simulated>(type: abstract new () => T, create: (object: T) => Model): void;
     models<V>(component: Component<V>, create: (entity: Entity) => Model): void;
+    /**
+     * For a binding's `instances`: shows each entity of `given` as an instance of the one object `make` returns. Of the calls
+     * of this and of `models` that an entity matches, the first one shows it.
+     */
+    protected instanced(given: Shows, make: (name: string) => ModelInstances<Model>): void;
+    /** What `models` or `instances` (`asking`) was given to show, or a refusal that says what to give. */
+    private kindOf;
+    /** Refuses a class with a `@view` method that takes the model: an instance has none of its own to give it. */
+    private checkViews;
     /** A wheel that names what it moves in its car's model, shown by a renderer whose binding moves none. */
     private sayUnmoved;
-    /** The model showing `entity`, or undefined. */
+    /** The model showing `entity`, or undefined, as for one that is an instance. */
     modelOf(entity: Entity): Model | undefined;
     close(): void;
     /**
@@ -118,14 +136,25 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     private rearranged;
     /** The models: made for entities seen for the first time. */
     private collectModels;
+    /** A kind drawn by instances: which of its entities they are, and their @view methods. */
+    private collectInstances;
+    /** The `@view` methods of a class that `shown`'s instances are of, once each of them is known to take no model. */
+    private viewsOf;
+    private readonly instanceViews;
     private showWith;
     /** Each model's parents, which carry it as they move: the page's own model, or a group for one with none. */
     private attachParents;
     /** What's gone: destroyed, or no longer shown. */
     private dropUnseen;
+    /** Takes out one model alone, before what else is gone. */
+    private takeOut;
     private drop;
     /** Each at its Transform this frame, blended between ticks, or its Box3D.Body's or Box2D.Body's place. */
     private placeModels;
+    /** Each kind's one object in the root, and its instances where the match has them. */
+    private placeInstances;
+    /** Where `entity` is in its parent, as placeModels places its model: ten numbers of `into`. */
+    private readPlace;
     /** One with no Transform, at its physics body's place. */
     private placeBody;
     /**

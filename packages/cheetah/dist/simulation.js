@@ -1,6 +1,6 @@
 // A game on the page: purr.js runs its program (built by purr web), whose frames the page runs from its own loop
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
-import { boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventMaker, hostStarted, hostStopped, Input, inputInfo, refreshSimulatedBindings, simulatedInfo, simulatedObject, ViewWaits, } from "./authoring.js";
+import { boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventMaker, fieldsAreComponents, fieldsOfClass, hostStarted, hostStopped, Input, inputInfo, refreshSimulatedBindings, simulatedInfo, simulatedObject, ViewWaits, } from "./authoring.js";
 import { componentsRead, componentView, partView } from "./components.js";
 import { Authentication, keepAuthenticator, namedAuthenticator } from "./authentication.js";
 import { described, PurrError } from "./errors.js";
@@ -229,6 +229,10 @@ export class Simulation {
     boundValues;
     /** Page-bound reads: numeric enums, entities resolved to their Simulated objects, structs and lists frozen. */
     pageValues;
+    /** As boundValues, an entity as the object of its class: what `get` reads a simulated class with. */
+    classValues;
+    /** The fields `get` was asked for by name, by what it was given and the name. */
+    asked = new Map();
     listeners = [];
     /** Schema types wanted in the view packet: little-endian 64-bit word bitset stored as u32 pairs. */
     wanted = new Uint32Array(0);
@@ -1474,20 +1478,65 @@ export class Simulation {
             objects.set(entity, object = simulatedObject(type, entity, this));
         return object;
     }
-    /**
-     * `entity`'s `component` as of the last frame, blended between ticks, or undefined. Each call returns a new object, so
-     * don't keep it across frames.
-     */
-    get(entity, component) {
+    get(entity, component, field) {
+        if (field !== undefined) {
+            const at = this.asked.get(component)?.get(field) ?? this.askField(component, field);
+            return this.fieldOf(entity instanceof PacketEntity ? entity : this.entity(entity, `get(entity, ${labelOf(component)}, "${field}")`), at);
+        }
         const type = this.typeNumber(component, "get", "component");
-        const def = entityInfo(component, "get");
-        const label = def ? def.name : component.name;
-        const packetEntity = this.entity(entity, `get(entity, ${label})`);
+        const packetEntity = entity instanceof PacketEntity ? entity : this.entity(entity, `get(entity, ${labelOf(component)})`);
         this.atHand();
         this.wantType(type);
+        if (typeof component === "function")
+            return this.classValue(component, type, packetEntity);
         const at = this.packet.valueOf(type, packetEntity);
-        const reader = typeof component === "function" ? this.boundValues : this.values;
-        return at < 0 ? undefined : reader.read(this.packet, type, at);
+        return at < 0 ? undefined : this.values.read(this.packet, type, at);
+    }
+    /** Every field `entity` has of simulated class `of` (component `type`) and the classes above it, by their names in TypeScript. */
+    classValue(of, type, entity) {
+        const own = this.packet.valueOf(type, entity);
+        if (own < 0)
+            return undefined;
+        if (fieldsAreComponents(of))
+            return this.classValues.read(this.packet, type, own);
+        const value = {};
+        let last, read;
+        for (const [name, { component, purr }] of fieldsOfClass(of)) {
+            if (component !== last) {
+                const number = this.typeNumber(last = component, "get", "component");
+                this.wantType(number); // The packet may be written again for it, so where a value is is asked after
+                const at = this.packet.valueOf(number, entity);
+                read = at < 0 ? undefined : this.classValues.read(this.packet, number, at);
+            }
+            if (read && purr in read)
+                value[name] = read[purr];
+        }
+        return value;
+    }
+    /** The field `get` was asked for by name, found once. */
+    askField(component, name) {
+        const type = this.typeNumber(component, "get", "component"), label = labelOf(component);
+        let field, names;
+        if (typeof component === "function") {
+            const fields = fieldsOfClass(component), own = fields.get(name);
+            field = own ? this.fieldAt(own.component, own.purr) : null;
+            names = [...fields].filter(([, of]) => this.fieldAt(of.component, of.purr)).map(([field]) => field);
+        }
+        else {
+            field = this.values.field(type, name);
+            names = this.values.fieldNames(type);
+        }
+        if (!field) {
+            throw new PurrError("PWB0006", `get(entity, ${label}, ${typeof name === "string" ? `"${name}"` : described(name)}): ` +
+                `${label} has no such field the page can read. ` + (names.length ? `It has ${names.join(", ")}.`
+                : entityInfo(component, "get") ? "Name one of its parts' classes, which have the fields." : "It has none.") +
+                (typeof component === "function" ? ` What isn't the match's is on its object, from sim.entities(${label}).` : ""));
+        }
+        let fields = this.asked.get(component);
+        if (!fields)
+            this.asked.set(component, fields = new Map());
+        fields.set(name, field);
+        return field;
     }
     /** The match's `singleton` as of the last frame, or undefined before the first frame. */
     single(singleton) {
@@ -1946,8 +1995,13 @@ export class Simulation {
             cloneMaps: true,
             resolveEntity: entity => this.entityObject(entity),
         });
+        this.classValues = new Values(next.types, next.enums ?? [], this._game.flags ?? [], {
+            simulated: true,
+            resolveEntity: entity => this.entityObject(entity),
+        });
         this.schemaGen++;
         this.fields.clear();
+        this.asked.clear();
         this.singletonTypeCache.clear();
         const field = (type, name) => this.pageValues.field(this.typeOf.get(type) ?? -1, name);
         this.place = {
@@ -2037,6 +2091,10 @@ export class Simulation {
         this.workQueue.dropWork(() => this.failure); // What awaits a worker hears why none comes back
         return this.failure;
     }
+}
+/** How a refusal names what `get` was given. */
+function labelOf(component) {
+    return entityInfo(component, "get")?.name ?? simulatedInfo(component, "get")?.name ?? component.name;
 }
 function checkGame(game) {
     const g = game;

@@ -33,7 +33,7 @@ export function described(value) {
         return `a function${value.name ? ` (${value.name})` : ""}`;
     if (typeof value === "object") {
         const name = value.constructor?.name;
-        return name && name !== "Object" ? `a ${name}` : "an object";
+        return name && name !== "Object" ? `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}` : "an object";
     }
     return String(value);
 }

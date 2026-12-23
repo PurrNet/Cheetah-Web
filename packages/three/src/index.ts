@@ -6,9 +6,16 @@
 //   sim.models(Runner, () => runnerModel.clone());
 //   renderer.setAnimationLoop(() => { sim.frame(); renderer.render(scene, camera); });
 
-import { Camera, Group, Matrix4, Object3D, Scene, SkinnedMesh, Vector3 } from "three";
-import { Simulation as Core, type Entity, type Game, type LoadOptions } from "@purrnet/cheetah";
-import { described, ModelSimulation, PurrError, type ModelParts, type ModelPartsHost, type PurrPage, type Schema } from "@purrnet/cheetah/binding";
+import {
+    Camera, Group, Matrix4, Object3D, Scene, SkinnedMesh, Vector3, type BufferGeometry, type InstancedMesh, type Material,
+} from "three";
+import {
+    Simulation as Core, type Component, type DefinedEntity, type Entity, type EntityDefinition, type Game, type LoadOptions, type Simulated,
+} from "@purrnet/cheetah";
+import {
+    described, ModelSimulation, PurrError, type ModelParts, type ModelPartsHost, type PurrPage, type Schema, type Shows,
+} from "@purrnet/cheetah/binding";
+import { InstancedModels } from "./instances.js";
 import { ModelWheels, visitModel } from "./wheels.js";
 
 /** Options for `Simulation.load`, with the scene for the game's models. */
@@ -92,6 +99,22 @@ export class Simulation extends ModelSimulation<Object3D> {
         add(model);
         visitModel(model, object => this.standsForEntity(object), add);
         return bones;
+    }
+
+    /**
+     * Shows every entity of `component` with one geometry and material, all in one draw call: for hundreds or thousands that
+     * look the same, where `models` makes a Mesh of each. The match places them, and instance `i` is
+     * `sim.entities(component)[i]`: color it by that number (`setColorAt`), and a ray's hit names it (`hit.instanceId`).
+     * There's no model of each, so a `@view` that takes one is refused, and `modelOf` gives none. If an entity matches two
+     * calls of this or of `models`, the first one shows it.
+     */
+    instances<D extends EntityDefinition>(def: DefinedEntity<D>, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
+    instances<T extends Simulated>(type: abstract new () => T, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
+    instances<V>(component: Component<V>, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
+    instances(given: Shows, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh {
+        let made: InstancedModels | undefined;
+        this.instanced(given, name => made = new InstancedModels(name, geometry, material));
+        return made!.object;
     }
 
     protected override makeParts(host: ModelPartsHost<Object3D>): ModelParts<Object3D> { return new ModelWheels(host); }

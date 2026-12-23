@@ -5,9 +5,10 @@
 //   const sim = await Simulation.load(game, { scene });
 //   sim.models(Runner, () => runnerModel.clone());
 //   renderer.setAnimationLoop(() => { sim.frame(); renderer.render(scene, camera); });
-import { Camera, Group, Matrix4, Object3D, Scene, SkinnedMesh, Vector3 } from "three";
-import { Simulation as Core } from "@purrnet/cheetah";
-import { described, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
+import { Camera, Group, Matrix4, Object3D, Scene, SkinnedMesh, Vector3, } from "three";
+import { Simulation as Core, } from "@purrnet/cheetah";
+import { described, ModelSimulation, PurrError, } from "@purrnet/cheetah/binding";
+import { InstancedModels } from "./instances.js";
 import { ModelWheels, visitModel } from "./wheels.js";
 /** Runs the game and shows its entities with Three.js models. */
 export class Simulation extends ModelSimulation {
@@ -80,6 +81,11 @@ export class Simulation extends ModelSimulation {
         add(model);
         visitModel(model, object => this.standsForEntity(object), add);
         return bones;
+    }
+    instances(given, geometry, material) {
+        let made;
+        this.instanced(given, name => made = new InstancedModels(name, geometry, material));
+        return made.object;
     }
     makeParts(host) { return new ModelWheels(host); }
     /** The scene the camera is taken from as it's drawn (Three.js calls a Scene's onBeforeRender with it), and what it had. */

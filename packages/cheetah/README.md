@@ -449,7 +449,7 @@ A class that extends `Simulated` is a kind of entity. In simulated code:
 | `snap()` | Skips view smoothing this tick. Call directly in `@simulate`, `@on` or `@command` for a teleport or respawn |
 | `destroy()` | At the end of the tick |
 
-On the page, `sim.entities(Foo)` gives the live objects: their fields, `position`, `rotation`, `owner`, `isOwner` (this machine's player owns it), `alive`, and their `@command` methods to call. A class's `static` fields are match state too, read on the page as `Foo.field`.
+On the page, `sim.entities(Foo)` gives the live objects: their fields, `position`, `rotation`, `owner`, `isOwner` (this machine's player owns it), `alive`, and their `@command` methods to call. `sim.get(entity, Foo, "hp")` reads one field of any entity that has `Foo`, and `undefined` where it hasn't. A class's `static` fields are match state too, read on the page as `Foo.field`.
 
 Marks: `@simulate`, `@on(Event)`, `@command`, `@withOwnership`, `@secret`, `@view`, `@local`, `@verified`, `@onChanged("field")`, `@before(...)`, `@after(...)`, `@position`, `@rotation` (smooth prediction corrections of a field in views).
 
@@ -512,6 +512,7 @@ The simulation, on the page:
 |---|---|
 | `frame()` | Reads the devices, runs the ticks that are due and updates what's shown. Call it once per frame, before drawing |
 | `entities(Foo)` | The live objects of a simulated class or `defineEntity`, as of the last frame |
+| `get(entity, Foo, "hp")` | One field of `Foo` on `entity`, `undefined` where it has no `Foo`. `get(entity, Foo)` gives all of them, in an object made at each call |
 | `camera(camera)` | Names the camera the page draws with from the next frame on, as the `camera` option; call it again to switch |
 | `status` | The session ([above](#multiplayer-sessions)) |
 | `setDesyncCheck(on)`, `setTimeTravel(keepSeconds)` | As the options, while running |

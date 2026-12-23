@@ -78,13 +78,17 @@ export declare class FieldAt {
     private readonly read;
     /** A Map (1) or a Set (2): the page gets a copy each time, which it may change. */
     private readonly copies;
+    /** Made again at each read, where the page may change what it's given (`sim.get`). */
+    private readonly fresh;
     /** What the field was read as where it isn't plain, by its value's place among its type's: the same object while the section's bytes are the same. */
     private made;
     /** The section's `version` each of `made` is of. */
     private versions;
     constructor(type: number, offset: number, plain: Plain, read: FieldReader, 
     /** A Map (1) or a Set (2): the page gets a copy each time, which it may change. */
-    copies: 0 | 1 | 2);
+    copies: 0 | 1 | 2, 
+    /** Made again at each read, where the page may change what it's given (`sim.get`). */
+    fresh: boolean);
     /** The field of value `i` of `section`, the packet's section of its type. */
     of(packet: FramePacket, section: Section, i: number): unknown;
 }
@@ -105,6 +109,8 @@ export declare class Values {
     private typescriptEnum;
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet: FramePacket, type: number, at: number): Record<string, unknown>;
+    /** The names of `type`'s fields that are read on the page: a grid isn't. */
+    fieldNames(type: number): string[];
     /** Type `type`'s field `name`, or null for one it hasn't or that isn't decoded. */
     field(type: number, name: string): FieldAt | null;
     /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that isn't decoded. */

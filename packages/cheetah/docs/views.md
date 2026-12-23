@@ -189,6 +189,82 @@ Keep simulation changes in ticks, commands or simulated events.
 `@view static show(knight: Knight, body: Physics3D.Body)` reads every matching entity, even without
 a model. Use an instance `@view` to receive the Three.js model.
 
+## Thousands that look the same
+
+`sim.models` makes a model of its own for each entity, and Three.js or Babylon.js draws each with a call of its own. For
+hundreds or thousands of one look (crates, bullets, grass that burns), draw them all in one call:
+
+```ts
+import { Simulated } from "@purrnet/cheetah";
+
+export class Crate extends Simulated {
+    open = false;
+}
+```
+
+The page gives them one geometry and one material:
+
+```ts
+import * as THREE from "three";
+import { Simulation } from "@purrnet/three";
+import { game } from "./game/game.js";
+import { Crate } from "./crate.js";
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
+const renderer = new THREE.WebGLRenderer();
+const sim = await Simulation.load(game, { scene, canvas: renderer.domElement });
+
+const crates = sim.instances(Crate, new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+const wood = new THREE.Color("#b5895a"), empty = new THREE.Color("#5a4630");
+
+renderer.setAnimationLoop(() => {
+    sim.frame();
+    sim.entities(Crate).forEach((crate, i) => crates.setColorAt(i, crate.open ? empty : wood));
+    if (crates.instanceColor) crates.instanceColor.needsUpdate = true;
+    renderer.render(scene, camera);
+});
+```
+
+- The match places each one, as it places a model. A crowd that stands still costs next to nothing.
+- `crates` is Three.js's own `InstancedMesh`. Its instance `i` is `sim.entities(Crate)[i]`, so a ray's
+  `hit.instanceId` says which entity it hit. The numbers shift when an entity goes: color by the list each frame, as here,
+  or each time it changed.
+- They share one geometry and one material (or an array of materials, for the geometry's groups). There is no model of
+  each, so a `@view` that takes the model is refused, and so are an animator and a wheel's `mesh`: show those with
+  `sim.models`.
+- If an entity matches two calls of `sim.instances` or `sim.models`, the first one shows it. Name the special class first.
+
+With Babylon.js, pass one mesh, which has its geometry and material:
+
+```ts
+import { MeshBuilder, type Scene } from "@babylonjs/core";
+import type { Simulation } from "@purrnet/babylon";
+import { Crate } from "./crate.js";
+
+export function showCrates(sim: Simulation, scene: Scene): void {
+    const crates = sim.instances(Crate, MeshBuilder.CreateBox("crate", {}, scene));
+    crates.thinInstanceRegisterAttribute("color", 4);
+
+    scene.onBeforeRenderObservable.add(() => {
+        sim.entities(Crate).forEach((crate, i) =>
+            crates.thinInstanceSetAttributeAt("color", i, crate.open ? [0.4, 0.3, 0.2, 1] : [0.7, 0.5, 0.4, 1], false));
+        crates.thinInstanceBufferUpdated("color");
+    });
+    scene.onPointerPick = (_, pick) => {
+        if (pick.pickedMesh === crates) console.log(sim.entities(Crate)[pick.thinInstanceIndex]);
+    };
+}
+```
+
+- `crates` is the mesh you passed, drawn once for every crate by Babylon.js's thin instances. The match places it and
+  disposes it when it closes. Its material stays.
+- Pass a mesh with no position, rotation or scale of its own, and no other meshes in it. The error for one that has them
+  says how to make it one.
+
+To read one number of thousands of entities, take it by name: `sim.get(entity, Crate, "open")` reads that field alone,
+where `sim.get(entity, Crate)` makes an object of all of them.
+
 ## What a View is handed
 
 What the lambda reads of the match is handed to it: numbers, bools, enums, vectors, rotations and colors, and an
