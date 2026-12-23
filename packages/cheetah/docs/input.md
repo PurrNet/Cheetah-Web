@@ -157,12 +157,12 @@ When a value is worked out by your own code (mouse look with your own smoothing,
 assist), that code sets the input itself:
 
 ```ts
-import { absolute, dontPredict, Events, type i32, Input, Match, on, Quat, simulate, Simulated, Vec2, Vec3 } from "@purrnet/cheetah";
+import { absolute, dontExtrapolate, Events, type i32, Input, Match, on, Quat, simulate, Simulated, Vec2, Vec3 } from "@purrnet/cheetah";
 
 export class PlayerInput extends Input {
     @absolute yaw = 0;                                  // where they face: a guess keeps it
     move = Vec2.zero;
-    @dontPredict jump = false;                          // a guess lets go of it at once
+    @dontExtrapolate jump = false;                      // a guess lets go of it at once
 }
 
 export class Walker extends Simulated {
@@ -223,7 +223,7 @@ store the lane on the page and submit it with `sim.setInput` when it changes.
 - **A guest predicts other players' input** from their last samples so their objects move on without waiting.
   A guess keeps each field for 0.15 seconds and then lets it go back to its default, as if they let go. A field that
   says where or which (where they face, a weapon chosen) is marked absolute, and a guess keeps it however long it goes
-  on. One that a guess should let go of at once (a jump, so it isn't held down for others) is marked not to predict.
+  on. One that a guess should let go of at once (a jump, so it isn't held down for others) is marked not to extrapolate.
 
 - The fields are copied, so you can keep one object and change it, as above.
 - If a press and release both happen while frames stop, changing the object alone loses the press.

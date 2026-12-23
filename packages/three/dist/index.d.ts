@@ -29,6 +29,7 @@ export declare class Simulation extends ModelSimulation<Object3D> {
     protected detach(model: Object3D): void;
     protected move(model: Object3D, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void;
     protected resize(model: Object3D, x: number, y: number, z: number): void;
+    protected placeAt(model: Object3D, f: Float32Array, p: number, r: number, s: number): void;
     protected bonesOf(model: Object3D): ReadonlyMap<string, Object3D>;
     protected makeParts(host: ModelPartsHost<Object3D>): ModelParts<Object3D>;
     /** The scene the camera is taken from as it's drawn (Three.js calls a Scene's onBeforeRender with it), and what it had. */

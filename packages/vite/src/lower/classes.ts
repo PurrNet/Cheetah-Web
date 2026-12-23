@@ -1168,9 +1168,13 @@ export class Classes {
             const call = ts.isCallExpression(d.expression) ? d.expression : null;
             const callee = call ? call.expression : d.expression;
             const name = ownName(this.checker, this.checker.getSymbolAtLocation(callee));
+            if (!name && ts.isIdentifier(callee) && callee.text === "dontPredict") {
+                this.problems.push(problemAt("PTS0004", d, "@dontPredict is now @dontExtrapolate. Rename it here and in the import."));
+                continue;
+            }
             if (!name) {
                 this.problems.push(problemAt("PTS0004", d, "Unknown decorator. A simulated class can use @simulate, @on, @onChanged, @command, @withOwnership, @secret, @view, " +
-                    "@viewCall, @local, @position, @rotation, @verified, @after, @before and @worker; an input's fields @absolute and @dontPredict."));
+                    "@viewCall, @local, @position, @rotation, @verified, @after, @before and @worker; an input's fields @absolute and @dontExtrapolate."));
                 continue;
             }
             out.push({ name, node: d, args: call ? call.arguments : [] });
@@ -1197,7 +1201,7 @@ export class Classes {
             return;
         }
         // What a late player's guessed input does with the field (notes/language/input-prediction.md)
-        const guesses = marks.filter(m => m.name === "absolute" || m.name === "dontPredict");
+        const guesses = marks.filter(m => m.name === "absolute" || m.name === "dontExtrapolate");
         let guess: SimField["guess"];
         if (guesses.length > 0) {
             const first = guesses[0]!;
@@ -1213,10 +1217,10 @@ export class Classes {
             if (guesses.length > 1) {
                 this.problems.push(problemAt("PTS0004", guesses[1]!.node, guesses[1]!.name === first.name
                     ? `${name} already has @${first.name}. Remove this one.`
-                    : `${name} can't have both @absolute and @dontPredict: a guess keeps an @absolute field and sets a @dontPredict one back to its default. Keep one.`));
+                    : `${name} can't have both @absolute and @dontExtrapolate: a guess keeps an @absolute field and sets a @dontExtrapolate one back to its default. Keep one.`));
                 return;
             }
-            guess = first.name === "absolute" ? "Absolute" : "DontPredict";
+            guess = first.name === "absolute" ? "Absolute" : "DontExtrapolate";
         }
         if (marks.some(m => m.name === "local")) {
             if (isStatic || cls.kind === "input") {

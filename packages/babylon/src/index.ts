@@ -84,14 +84,18 @@ export class Simulation extends ModelSimulation<TransformNode> {
     /** Its materials and textures stay: other models may have them too. */
     protected override discard(model: TransformNode): void { model.dispose(); }
 
+    // What a model has already isn't given to it again: most stand still in a frame, and Babylon.js works out the matrix
+    // of what was set, whatever it was set to. The model itself is asked, so one the page moved goes back.
     protected move(model: TransformNode, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void {
-        model.position.set(x, y, z);
-        if (model.rotationQuaternion) model.rotationQuaternion.set(qx, qy, qz, qw);
-        else model.rotationQuaternion = new Quaternion(qx, qy, qz, qw);
+        const position = model.position, turn = model.rotationQuaternion;
+        if (position.x !== x || position.y !== y || position.z !== z) position.set(x, y, z);
+        if (!turn) model.rotationQuaternion = new Quaternion(qx, qy, qz, qw);
+        else if (turn.x !== qx || turn.y !== qy || turn.z !== qz || turn.w !== qw) turn.set(qx, qy, qz, qw);
     }
 
     protected resize(model: TransformNode, x: number, y: number, z: number): void {
-        model.scaling.set(x, y, z);
+        const scaling = model.scaling;
+        if (scaling.x !== x || scaling.y !== y || scaling.z !== z) scaling.set(x, y, z);
     }
 
     /** The joints of a loaded glTF are nodes in it, with their names. */

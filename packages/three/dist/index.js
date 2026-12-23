@@ -40,12 +40,30 @@ export class Simulation extends ModelSimulation {
     modelParent(model) { return model.parent; }
     attach(parent, model) { parent.add(model); }
     detach(model) { model.removeFromParent(); }
+    // What a model has already isn't given to it again: most models stand still in a frame, and Three.js works out an
+    // Euler for each turn it's given. The model itself is asked, so one the page moved goes back.
     move(model, x, y, z, qx, qy, qz, qw) {
-        model.position.set(x, y, z);
-        model.quaternion.set(qx, qy, qz, qw);
+        const position = model.position, turn = model.quaternion;
+        if (position.x !== x || position.y !== y || position.z !== z)
+            position.set(x, y, z);
+        if (turn.x !== qx || turn.y !== qy || turn.z !== qz || turn.w !== qw)
+            turn.set(qx, qy, qz, qw);
     }
     resize(model, x, y, z) {
-        model.scale.set(x, y, z);
+        const scale = model.scale;
+        if (scale.x !== x || scale.y !== y || scale.z !== z)
+            scale.set(x, y, z);
+    }
+    // move and resize, by numbers read where the packet has them: a crowd that walks would leave some of its own on the
+    // heap each frame otherwise.
+    placeAt(model, f, p, r, s) {
+        const position = model.position, turn = model.quaternion, scale = model.scale;
+        if (position.x !== f[p] || position.y !== f[p + 1] || position.z !== f[p + 2])
+            position.fromArray(f, p);
+        if (turn.x !== f[r] || turn.y !== f[r + 1] || turn.z !== f[r + 2] || turn.w !== f[r + 3])
+            turn.fromArray(f, r);
+        if (s >= 0 && (scale.x !== f[s] || scale.y !== f[s + 1] || scale.z !== f[s + 2]))
+            scale.fromArray(f, s);
     }
     bonesOf(model) {
         const bones = new Map();

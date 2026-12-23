@@ -15,16 +15,14 @@ export type SectionKind = (typeof SectionKind)[keyof typeof SectionKind];
 /** One of the match's entities, as the packets show it: the same object for as long as it lives. */
 export declare class PacketEntity implements Entity {
     #private;
-    readonly key: string;
     readonly local: boolean;
     /** Its identity's words: birth low and high, lineage low and high, as the program says them. */
     readonly words: readonly [number, number, number, number];
     /** Its row in this frame's packet. */
     row: number;
     isOwner: boolean;
+    /** Whether it's in the last packet read. */
     alive: boolean;
-    /** The frame it was last in. */
-    seen: number;
     /** When it was born, as the packet says it (0 for unknown): another number at the same identity is another entity. */
     born: number;
     /** Its parent this frame, or null for a root. */
@@ -33,13 +31,27 @@ export declare class PacketEntity implements Entity {
     pageGen: number;
     /** @internal */
     pageObj: unknown;
+    /** @internal A binding's: what it shows the entity with (@purrnet/three's model). */
+    shown: unknown;
     get localPosition(): Vec3;
     get localRotation(): Quat;
     get localScale(): Vec3;
     setParent(): never;
-    constructor(key: string, local: boolean, 
+    constructor(local: boolean, 
     /** Its identity's words: birth low and high, lineage low and high, as the program says them. */
     words: readonly [number, number, number, number], host?: SimulatedHost);
+}
+/** Which entities have a type, kept from frame to frame: most frames have the same ones in the same places. */
+export interface TypeRows {
+    /** The entity rows that have it, in its values' order: the first `count`. */
+    rows: Uint32Array<ArrayBuffer>;
+    count: number;
+    /** Which of its values each entity row has (-1: none). */
+    index: Int32Array;
+    /** Another number whenever `rows` changed. */
+    version: number;
+    /** The stamp of the section they were read from. */
+    stamp: number;
 }
 /** A section's place in the packet: its rows (entity row numbers) and values. */
 export interface Section {
@@ -51,24 +63,38 @@ export interface Section {
     readonly rows: number;
     /** Where its values are: `count` values `stride` bytes apart. */
     readonly values: number;
-    /** Which of its values each entity row has (-1: none), worked out when first asked. */
-    indexOfRow: Int32Array | null;
+    /** A component's stamp, which says whether it's the bytes of one read before; 0 for none. */
+    readonly stamp: number;
+    /** @internal Another number than any before unless its values are the ones read before, down to the entities they name. */
+    version: number;
+    /** @internal Its rows as `rowsOf` keeps them, worked out when first asked. */
+    known: TypeRows | null;
     /** @internal Dense per-entry cache (`0..count-1`) of decoded page component records for this frame. */
     cached: (Record<string, unknown> | undefined)[] | null;
 }
 /** An event the packet holds (EVENTS): heard on this machine since the last packet, in the order it was heard. */
-export interface HeardEvent {
+export declare class HeardEvent {
     /** The schema's type. */
     readonly type: number;
-    /** Heard as predicted (false: once the server confirmed its tick). */
-    readonly predicted: boolean;
+    /** Once the server confirmed its tick, and not as predicted. */
     readonly verified: boolean;
-    readonly tick: number;
-    /** The entity it was sent to: its identity's words (all zero for the world). */
-    readonly target: readonly [number, number, number, number];
-    /** Where its value is (a byte offset of `view`), and its bytes. */
-    readonly value: number;
-    readonly size: number;
+    /** Where its record is, a byte offset of the packet's view: the identity of who it was sent to and its value are in it. */
+    private at;
+    /** The entity it was sent to, once one of the page's methods asked: null for the world. */
+    private entity;
+    constructor(
+    /** The schema's type. */
+    type: number, 
+    /** Once the server confirmed its tick, and not as predicted. */
+    verified: boolean, 
+    /** Where its record is, a byte offset of the packet's view: the identity of who it was sent to and its value are in it. */
+    at: number);
+    /** @internal The packet was written again, and the record of this same event is at `at` now. */
+    moved(at: number): void;
+    /** Where its value is (a byte offset of the packet's view). */
+    get value(): number;
+    /** The entity it was sent to, as heardEntity finds it, or null for one sent to the world. */
+    target(packet: FramePacket): PacketEntity | null;
 }
 /** What a packet's header says. */
 export interface PacketHeader {
@@ -85,6 +111,10 @@ export declare class FramePacket {
     private readonly host?;
     constructor(host?: SimulatedHost | undefined);
     frame: number;
+    /** The last `Section.version` given. */
+    private versions;
+    /** Each component's stamp and version, and the arrangement they were with, as its section was last read. */
+    private readonly lastRead;
     view: DataView | null;
     /** What is here is the last build's, until a packet of the one in its place is read (hold). */
     held: boolean;
@@ -106,12 +136,23 @@ export declare class FramePacket {
     stringsData: number;
     /** The events this machine heard since the last packet, in order. */
     readonly heard: HeardEvent[];
-    /** Every live entity by its identity. */
-    private readonly byKey;
-    /** Live match entities by `birthLow` (`words[0]`) for zero-allocation `entityOf` lookups. */
-    private readonly matchByB0;
-    /** Identity, flags, parent and birth tick in row order. The WASM buffer itself is overwritten each frame. */
-    private ids;
+    /** Every entity of the last packet by its identity: the match's, and this machine's own, a namespace apart. */
+    private readonly match;
+    private readonly own;
+    /** The stamp of `rows`. */
+    private entitiesStamp;
+    /** The last packet's entity rows, ROW_WORDS words each. The program's memory itself is written again each frame. */
+    private rows;
+    /** The entities the last packet had from the first row that differs, while this one's are read. */
+    private readonly before;
+    /**
+     * Another number whenever `entities` isn't what it was: one came or went, moved to another row, or has another
+     * owner or parent. A binding that worked something out from them needn't again until this changes.
+     */
+    arrangement: number;
+    /** Each type's rows, by its number: a component's own and its local fields' apart. */
+    private readonly typeRows;
+    private readonly localTypeRows;
     /** The entities the last parse found gone. */
     gone: PacketEntity[];
     /** The entities the last parse found that no packet before had. */
@@ -121,22 +162,35 @@ export declare class FramePacket {
      * showed stays here to be read, and its entities stay the same objects; of another, nothing does.
      */
     hold(layout: boolean): void;
+    /** What was read of the packets before says nothing of what is read from now on: another program's, or schema's. */
+    forget(): void;
     /** Reads the packet at `at` (`size` bytes) of `buffer`. False, saying why in `problem`, for one that isn't one. */
     parse(buffer: ArrayBufferLike, at: number, size: number): string | null;
     /**
      * Re-reads the same frame's packet after `purr_page_view_again`: entities stay in the same rows, so `fresh`,
-     * `gone`, `unseen` and `frame` stay intact while sections, strings and event offsets refresh from the rewritten
+     * `gone`, `past` and `frame` stay intact while sections, strings and event offsets refresh from the rewritten
      * buffer. Falls back to a full `parse` if the entity count or game layout changed.
      */
     reread(buffer: ArrayBufferLike, at: number, size: number): string | null;
     private readSections;
-    /** EVENTS' records, each a 40-byte header and its value; a record that isn't whole ends them. */
+    /** The `Section.version` of `type`'s, with `stamp`: the last one's where its bytes are, and the entities they may name. */
+    private versionOf;
+    /**
+     * EVENTS' records, each a 40-byte header and its value; a record that isn't whole ends them. Returns how many. A
+     * packet written again holds the same ones, which stay the same objects: a method that hears one may be what asked.
+     */
     private readHeard;
+    /**
+     * The entity rows. A frame with the last one's rows ends at the comparison. In any other, the entities before the
+     * first row that differs stay as they are, and the rest are found where the last packet had them, `shift` rows
+     * further on: an entity that went moves every row after its own, and the one after it, looked up by its identity,
+     * says how far. So a packet costs a look for each place where rows came or went, however many moved.
+     */
     private readEntities;
-    /** Those no longer in the packet: gone, said in `gone` until the next parse. */
+    /** An entity no packet before had. */
+    private meet;
+    /** One no longer in the packet: gone, said in `gone` until the next parse. */
     private retire;
-    private indexMatch;
-    private unindexMatch;
     /** The match's entity of this identity, when it's in this frame's packet; null for none (all zeros) or one gone. */
     entityOf(b0: number, b1: number, l0: number, l1: number): PacketEntity | null;
     /**
@@ -144,13 +198,18 @@ export declare class FramePacket {
      * frames) one the page never saw, gone already. null for none (all zeros).
      */
     heardEntity(b0: number, b1: number, l0: number, l1: number): PacketEntity | null;
-    /** The entities this frame's events named that no packet had: one object each, for this frame. */
-    private readonly unseen;
+    /**
+     * The match's entities gone in this frame, once an event names one that isn't in the packet, and those its events
+     * named that no packet had: one object each, for this frame.
+     */
+    private readonly past;
     /** STRINGS' entry `handle` (its place + 1, as a field holds it): where its bytes are and how many; null for none. */
     entry(handle: number): {
         at: number;
         length: number;
     } | null;
+    /** @internal The entities that have `type` this frame, by their rows. */
+    rowsOf(type: number, local?: boolean): TypeRows;
     /** @internal Dense index (`0..section.count-1`) of `entity` in `section`, or `-1` if absent. */
     entryIndexOf(section: Section, entity: PacketEntity): number;
     /** Where `entity`'s value of `type` is in this frame's packet (a byte offset of `view`), or -1 if it has none. */

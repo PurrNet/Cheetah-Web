@@ -121,7 +121,7 @@ const PAGE_WHEEL = Object.create(Physics3D.WheelCollider.prototype, {
             const { host, car, kept } = this[PLACE];
             for (const { def, info } of boundEntities) {
                 const slot = info.slots.find(s => s.part === kept);
-                if (slot && host.matchesGame(info.game) && host.valuesOf(car, info.component)) {
+                if (slot && host.matchesGame(info.game) && host.valuesByName(car, info.component.name)) {
                     return def.components[slot.key].mesh;
                 }
             }
@@ -147,15 +147,15 @@ const PAGE_WHEEL = Object.create(Physics3D.WheelCollider.prototype, {
     worldPose: {
         value() {
             const { host, car, part } = this[PLACE];
-            const row = host.valuesByName(part, WHEEL), place = host.placeOf(car);
-            if (!row || !place)
+            const row = host.valuesByName(part, WHEEL), position = host.positionOf(car), rotation = host.rotationOf(car);
+            if (!row || !position || !rotation)
                 return { position: Vec3.zero, rotation: Quat.identity };
             const at = row.center.add(row.rotation.rotate(Vec3.up).scale(wheelRise(row)));
             const steer = Number(row.steerAngle) * (Math.PI / 360), roll = row.turned.angle / 2;
             const turn = new Quat(0, Math.sin(steer), 0, Math.cos(steer)).mul(new Quat(Math.sin(roll), 0, 0, Math.cos(roll)));
             return {
-                position: place.position.add(place.rotation.rotate(at)),
-                rotation: place.rotation.mul(row.rotation).mul(turn),
+                position: position.add(rotation.rotate(at)),
+                rotation: rotation.mul(row.rotation).mul(turn),
             };
         },
     },

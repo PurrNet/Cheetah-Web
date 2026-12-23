@@ -4,6 +4,7 @@
 
 import type { Chunk } from "./chunks.js";
 import { described, PurrError } from "./errors.js";
+import type { FieldAt } from "./values.js";
 
 /** Compile a synchronous static method, callable without starting a simulation. */
 export function native(_method: Function, context: ClassMethodDecoratorContext): void {
@@ -324,9 +325,9 @@ export function absolute(_member: undefined, _context: ClassFieldDecoratorContex
 
 /**
  * On an input's field: while another player's input is late and guessed, the guess has this field at its default from
- * the first tick, so a jump isn't held down for others: `@dontPredict jump = false`.
+ * the first tick, so a jump isn't held down for others: `@dontExtrapolate jump = false`.
  */
-export function dontPredict(_member: undefined, _context: ClassFieldDecoratorContext): void {}
+export function dontExtrapolate(_member: undefined, _context: ClassFieldDecoratorContext): void {}
 
 /** Smooths prediction corrections on a number, Vec2 or Vec3 in views. Simulated code still reads the exact value. */
 export function position(_member: undefined, _context: ClassFieldDecoratorContext): void {}
@@ -749,15 +750,19 @@ export interface SimulatedHost {
     /** Incremented whenever the schema layout changes (hot reload), invalidating cached type numbers. */
     readonly schemaGen: number;
     matchesGame(game: Game): boolean;
-    componentType(component: Component): number;
-    cachedByType(entity: object, type: number): Record<string, unknown> | undefined;
-    valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
+    /** `component`'s field by its name in the game, for `fieldOf`: found once a schema (`schemaGen`). */
+    fieldAt(component: Component, name: string): FieldAt | null;
+    /** An entity's field as the last frame showed it, undefined where the entity hasn't the component or is gone. */
+    fieldOf(entity: object, field: FieldAt | null): unknown;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     parentOf(entity: object): Entity | null;
-    localPlaceOf(entity: object): { localPosition: Vec3; localRotation: Quat; localScale: Vec3 } | undefined;
-    placeOf(entity: object): { position: Vec3; rotation: Quat } | undefined;
+    localPositionOf(entity: object): Vec3 | undefined;
+    localRotationOf(entity: object): Quat | undefined;
+    localScaleOf(entity: object): Vec3 | undefined;
+    positionOf(entity: object): Vec3 | undefined;
+    rotationOf(entity: object): Quat | undefined;
     ownerOf(entity: object): number;
     isOwner(entity: object): boolean;
     isAlive(entity: object): boolean;
@@ -915,21 +920,21 @@ export abstract class Simulated {
         throw simulatedOnly("setParent(...)");
     }
 
-    get localPosition(): Vec3 { return this[HOST].localPlaceOf(this[ENTITY])?.localPosition ?? Vec3.zero; }
+    get localPosition(): Vec3 { return this[HOST].localPositionOf(this[ENTITY]) ?? Vec3.zero; }
     set localPosition(_: Vec3) { throw pageWrites(this, "localPosition"); }
 
-    get localRotation(): Quat { return this[HOST].localPlaceOf(this[ENTITY])?.localRotation ?? Quat.identity; }
+    get localRotation(): Quat { return this[HOST].localRotationOf(this[ENTITY]) ?? Quat.identity; }
     set localRotation(_: Quat) { throw pageWrites(this, "localRotation"); }
 
-    get localScale(): Vec3 { return this[HOST].localPlaceOf(this[ENTITY])?.localScale ?? Vec3.one; }
+    get localScale(): Vec3 { return this[HOST].localScaleOf(this[ENTITY]) ?? Vec3.one; }
     set localScale(_: Vec3) { throw pageWrites(this, "localScale"); }
 
     /** World position. Set it in simulated code (`this.position = ...`). The page reads the last frame's. */
-    get position(): Vec3 { return this[HOST].placeOf(this[ENTITY])?.position ?? Vec3.zero; }
+    get position(): Vec3 { return this[HOST].positionOf(this[ENTITY]) ?? Vec3.zero; }
     set position(_: Vec3) { throw pageWrites(this, "position"); }
 
     /** World rotation. Set it in simulated code. */
-    get rotation(): Quat { return this[HOST].placeOf(this[ENTITY])?.rotation ?? Quat.identity; }
+    get rotation(): Quat { return this[HOST].rotationOf(this[ENTITY]) ?? Quat.identity; }
     set rotation(_: Quat) { throw pageWrites(this, "rotation"); }
 
     /** The player who owns it, or `noPlayer`. */
@@ -1084,11 +1089,11 @@ export function definedEntityObject<D extends EntityDefinition>(
         [HOST]: host,
         get parent(): Entity | null { return host.parentOf(entity); },
         setParent(): never { throw simulatedOnly("setParent(...)"); },
-        get localPosition(): Vec3 { return host.localPlaceOf(entity)?.localPosition ?? Vec3.zero; },
-        get localRotation(): Quat { return host.localPlaceOf(entity)?.localRotation ?? Quat.identity; },
-        get localScale(): Vec3 { return host.localPlaceOf(entity)?.localScale ?? Vec3.one; },
-        get position(): Vec3 { return host.placeOf(entity)?.position ?? Vec3.zero; },
-        get rotation(): Quat { return host.placeOf(entity)?.rotation ?? Quat.identity; },
+        get localPosition(): Vec3 { return host.localPositionOf(entity) ?? Vec3.zero; },
+        get localRotation(): Quat { return host.localRotationOf(entity) ?? Quat.identity; },
+        get localScale(): Vec3 { return host.localScaleOf(entity) ?? Vec3.one; },
+        get position(): Vec3 { return host.positionOf(entity) ?? Vec3.zero; },
+        get rotation(): Quat { return host.rotationOf(entity) ?? Quat.identity; },
         get owner(): PlayerID { return host.ownerOf(entity) as PlayerID; },
         get isOwner(): boolean { return host.isOwner(entity); },
         get alive(): boolean { return host.isAlive(entity); },
@@ -1148,17 +1153,39 @@ export function inputInfo(input: unknown): InputInfo | null {
     return (input.constructor as unknown as { [INPUT]?: InputInfo })[INPUT] ?? null;
 }
 
-/** @internal An event as the page's handler is handed it: an object of its class, its fields as the game sent them. */
-export function eventObject(type: Function, values: Readonly<Record<string, unknown>>): MatchEvent {
-    // Made without its constructor, which refuses the page's own `new`
-    const event = Object.create(type.prototype as object) as MatchEvent;
-    for (const [field, value] of Object.entries(values)) Object.defineProperty(event, field, { value, enumerable: true });
-    return Object.freeze(event);
+/** @internal Makes the events of `type` the page's handlers are handed: objects of its class, whose constructor refuses the page's own `new`. */
+export function eventMaker(type: Function): (fill: (event: Record<string, unknown>) => void) => MatchEvent {
+    const Made = function () {} as unknown as { new(): Record<string, unknown>; prototype: unknown };
+    Made.prototype = type.prototype;
+    return fill => {
+        const event = new Made();
+        fill(event);
+        return Object.freeze(event) as unknown as MatchEvent;
+    };
 }
 
 /** @internal The running simulations, which a class's statics read. */
 export function hostStarted(host: SimulatedHost): void { hosts.push(host); }
 export function hostStopped(host: SimulatedHost): void { hosts = hosts.filter(h => h !== host); }
+
+/** `field` of a simulated class's objects on the page: `purr` of the entity's `component`, as the last frame showed it. */
+function bindField(proto: Record<string, unknown>, field: string, component: Component, purr: string): void {
+    let of: SimulatedHost | undefined, schema = -1; // Whose `at` is, and by which of its schemas
+    let at: FieldAt | null = null;
+    Object.defineProperty(proto, field, {
+        configurable: true,
+        get(this: Simulated) {
+            const host = this[HOST];
+            if (host !== of || host.schemaGen !== schema) {
+                at = host.fieldAt(component, purr);
+                of = host;
+                schema = host.schemaGen;
+            }
+            return host.fieldOf(this[ENTITY], at);
+        },
+        set(this: Simulated, _: unknown) { throw pageWrites(this, field); },
+    });
+}
 
 /**
  * @internal What @purrnet/vite's build adds after a simulated class: binds it to its component, singleton and commands
@@ -1168,24 +1195,7 @@ export function bindSimulated(type: abstract new () => Simulated, info: Simulate
     Object.defineProperty(type, SIMULATED, { value: Object.freeze(info) });
     boundClasses.push({ type, info });
     const proto = type.prototype as Record<string, unknown>;
-    for (const [field, purr] of Object.entries(info.fields)) {
-        let lastHost: SimulatedHost | undefined;
-        let lastGen = -1;
-        let lastType = -1;
-        Object.defineProperty(proto, field, {
-            configurable: true,
-            get(this: Simulated) {
-                const host = this[HOST];
-                if (host !== lastHost || host.schemaGen !== lastGen) {
-                    lastHost = host;
-                    lastGen = host.schemaGen;
-                    lastType = host.componentType(info.component);
-                }
-                return host.cachedByType(this[ENTITY], lastType)?.[purr];
-            },
-            set(this: Simulated, _: unknown) { throw pageWrites(this, field); },
-        });
-    }
+    for (const [field, purr] of Object.entries(info.fields)) bindField(proto, field, info.component, purr);
     for (const [field, purr] of Object.entries(info.staticFields)) {
         const fallback = (type as unknown as Record<string, unknown>)[field];
         Object.defineProperty(type, field, {
@@ -1324,23 +1334,7 @@ export function refreshSimulatedBindings(
             for (const f of compSchema.fields) {
                 if (f.name.startsWith("_")) continue;
                 if (f.name in proto) continue;
-                const purrName = f.name;
-                let lastHost: SimulatedHost | undefined;
-                let lastGen = -1;
-                let lastType = -1;
-                Object.defineProperty(proto, purrName, {
-                    configurable: true,
-                    get(this: Simulated) {
-                        const host = this[HOST];
-                        if (host !== lastHost || host.schemaGen !== lastGen) {
-                            lastHost = host;
-                            lastGen = host.schemaGen;
-                            lastType = host.componentType(info.component);
-                        }
-                        return host.cachedByType(this[ENTITY], lastType)?.[purrName];
-                    },
-                    set(this: Simulated, _: unknown) { throw pageWrites(this, purrName); },
-                });
+                bindField(proto, f.name, info.component, f.name);
             }
         }
         const staticsName = info.statics?.name ?? `${info.name}Statics`;

@@ -5,7 +5,7 @@
 import { entityOfObject } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
-import type { FramePacket, PacketEntity } from "./packet.js";
+import type { FramePacket, PacketEntity, Section } from "./packet.js";
 
 /** @internal A field as the schema says it. */
 export interface SchemaField {
@@ -38,6 +38,8 @@ export interface SchemaType {
 /** @internal An enum as the schema says it. */
 export interface SchemaEnum {
     readonly name: string;
+    /** A value's bytes: 1, 2 or 4. */
+    readonly size: number;
     readonly members: readonly string[];
     readonly values: readonly number[];
 }
@@ -137,7 +139,7 @@ function scalarOf(kind: string, type: string, size: number): Scalar | null {
     if (kind === "double" || base === "double" || (kind === "float" && size === 8)) return SCALAR_F64;
     if (kind === "float" || base === "float") return SCALAR_F32;
     if (kind === "byte" || base === "byte" || size === 1) return base === "sbyte" ? SCALAR_I8 : SCALAR_U8;
-    if (size === 2) return base === "ushort" ? SCALAR_U16 : SCALAR_I16;
+    if (size === 2) return kind === "enum" || base === "ushort" ? SCALAR_U16 : SCALAR_I16; // (`enum Reach : ushort`)
     if (size === 4) return base === "uint" || base === "PlayerID" ? SCALAR_U32 : SCALAR_I32;
     return null;
 }
@@ -228,6 +230,54 @@ export interface ValuesOptions {
 }
 
 type FieldReader = (packet: FramePacket, view: DataView, at: number) => unknown;
+
+/** How a field that is one number or bool is read, with nothing made or called for it. */
+const enum Plain { None, F32, I32, U32, Bool, F64 }
+
+/** @internal One field of a type, found once and read many times: a simulated class's field on the page. */
+export class FieldAt {
+    /** What the field was read as where it isn't plain, by its value's place among its type's: the same object while the section's bytes are the same. */
+    private made: unknown[] = [];
+    /** The section's `version` each of `made` is of. */
+    private versions = new Uint32Array(0);
+
+    constructor(
+        readonly type: number,
+        private readonly offset: number,
+        private readonly plain: Plain,
+        private readonly read: FieldReader,
+        /** A Map (1) or a Set (2): the page gets a copy each time, which it may change. */
+        private readonly copies: 0 | 1 | 2,
+    ) {}
+
+    /** The field of value `i` of `section`, the packet's section of its type. */
+    of(packet: FramePacket, section: Section, i: number): unknown {
+        const view = packet.view!, at = section.values + i * section.stride + this.offset;
+        switch (this.plain) {
+        case Plain.F32: return view.getFloat32(at, true);
+        case Plain.I32: return view.getInt32(at, true);
+        case Plain.U32: return view.getUint32(at, true);
+        case Plain.Bool: return view.getUint8(at) !== 0;
+        case Plain.F64: return view.getFloat64(at, true);
+        }
+        if (i >= this.versions.length) {
+            const room = Math.max(section.count, this.versions.length * 2);
+            this.versions = new Uint32Array(room);
+            this.made = new Array<unknown>(room);
+        }
+        if (this.versions[i] !== section.version) {
+            this.made[i] = this.read(packet, view, at);
+            this.versions[i] = section.version;
+        }
+        const value = this.made[i];
+        return this.copies === 0 ? value : this.copies === 1 ? new Map(value as Map<unknown, unknown>) : new Set(value as Set<unknown>);
+    }
+}
+
+function plainOf(read: FieldReader): Plain {
+    return read === READ_F32 ? Plain.F32 : read === READ_I32 ? Plain.I32 : read === READ_U32 ? Plain.U32
+        : read === READ_BOOL ? Plain.Bool : read === READ_F64 ? Plain.F64 : Plain.None;
+}
 type RecordReader = (packet: FramePacket, view: DataView, at: number) => Record<string, unknown>;
 
 /** @internal The game's values, read and written by the schema. */
@@ -278,6 +328,23 @@ export class Values {
             if (type >= 0 && type < this.recordReaders.length) this.recordReaders[type] = reader;
         }
         return reader(packet, packet.view!, at);
+    }
+
+    /** Type `type`'s field `name`, or null for one it hasn't or that isn't decoded. */
+    field(type: number, name: string): FieldAt | null {
+        const field = this.types[type]?.fields.find(f => f.name === name);
+        if (!field || field.kind === "grid") return null;
+        const read = this.compileField(field);
+        const copies = !this.cloneMaps || field.kind !== "map" ? 0 : baseType(field.type).startsWith("Set<") ? 2 : 1;
+        return new FieldAt(type, field.offset, plainOf(read), read, copies);
+    }
+
+    /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that isn't decoded. */
+    reader(type: number, name: string): FieldReader | null {
+        const field = this.types[type]?.fields.find(f => f.name === name);
+        if (!field || field.kind === "grid") return null;
+        const read = this.compileField(field), offset = field.offset;
+        return offset ? (packet, view, at) => read(packet, view, at + offset) : read;
     }
 
     private structReader(type: number): RecordReader {
@@ -602,7 +669,7 @@ export class Values {
             return READ_ENTITY_RAW;
         }
         case "enum": {
-            const scalar = scalarOf("int", "int", field.size)!;
+            const scalar = scalarOf("enum", "enum", field.size)!;
             if (this.flags.has(field.type) || this.typescriptEnum(field.type)) {
                 return scalarFieldReader(scalar);
             }
@@ -652,8 +719,9 @@ export class Values {
         }
     }
 
-    /** A list's element of a number, vector, text or reference type, as a field of its own. */
+    /** A list's element of a number, vector, text, reference or container type, as a field of its own. */
     private elementField(type: string, size: number): SchemaField {
+        if (/^(List|Map|Set)</.test(type)) return this.typeField(type);
         const dim = /[234]$/.test(type) && !/^u?(short|long)$/.test(type) ? Number(type.slice(-1)) : 1;
         const kind = this.enums.has(type) ? "enum" : type === "string" ? "text"
             : type === "Entity" || type.startsWith("Entity<") ? "entity" : type.replace(/[0-9]+$/, "");
@@ -674,7 +742,8 @@ export class Values {
         if ((type.startsWith("Map<") || type.startsWith("Set<")) && type.endsWith(">")) {
             return { name: "", type, kind: "map", dim: 1, ref: -1, offset: 0, size: 32, element: 0 };
         }
-        if (this.enums.has(type)) return { name: "", type, kind: "enum", dim: 1, ref: -1, offset: 0, size: 4, element: 0 };
+        const en = this.enums.get(type);
+        if (en) return { name: "", type, kind: "enum", dim: 1, ref: -1, offset: 0, size: en.size, element: 0 };
         const structIdx = this.types.findIndex(t => t.name === type);
         if (structIdx >= 0) {
             return { name: "", type, kind: "struct", dim: 1, ref: structIdx, offset: 0, size: this.types[structIdx]!.size, element: 0 };
@@ -828,7 +897,7 @@ export class Values {
             return;
         }
         case "enum": {
-            const scalar = scalarOf("int", "int", field.size)!;
+            const scalar = scalarOf("enum", "enum", field.size)!;
             if (this.flags.has(field.type)) {
                 if (typeof given !== "number") throw wrong(`a number, because ${field.type} is a flags enum`);
                 scalar.set(view, at, given);

@@ -8,7 +8,7 @@ import {
     definedEntityObject,
     entityInfo,
     entityOfObject,
-    eventObject,
+    eventMaker,
     hostStarted,
     hostStopped,
     Input,
@@ -22,6 +22,7 @@ import {
     type DefinedEntityInfo,
     type EntityDefinition,
     type EntityInstance,
+    type EventInfo,
     type InputInfo,
     type PlayerID,
     type Simulated,
@@ -40,7 +41,7 @@ import { PageDevices } from "./input.js";
 import { FramePacket, IN_MATCH, PacketEntity, type HeardEvent } from "./packet.js";
 import { ComponentRows } from "./rows.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
-import { Values, type SchemaEnum, type SchemaType } from "./values.js";
+import { Values, type FieldAt, type SchemaEnum, type SchemaType } from "./values.js";
 
 declare const __PURR_CONSOLE__: boolean;
 
@@ -295,6 +296,21 @@ const NO_TEXTS: Readonly<Record<string, string>> = Object.freeze({});
 const BUILD_AGAIN = "The page's bundle and the game were built from different code. Build the game again (`purr web`, or let " +
     "the dev server finish), then reload the page without its cache.";
 
+/** Where an entity's place and owner are read, null for what the game hasn't. */
+interface PlaceFields {
+    readonly position: FieldAt | null;
+    readonly rotation: FieldAt | null;
+    readonly scale: FieldAt | null;
+    readonly body3dPosition: FieldAt | null;
+    readonly body3dRotation: FieldAt | null;
+    readonly body2dPosition: FieldAt | null;
+    readonly body2dAngle: FieldAt | null;
+    readonly owner: FieldAt | null;
+}
+const NO_PLACE: PlaceFields = { position: null, rotation: null, scale: null, body3dPosition: null, body3dRotation: null,
+    body2dPosition: null, body2dAngle: null, owner: null };
+const NOTHING_IN_HAND = new Uint8Array(1);
+
 class WorkQueue implements WorkerHost {
     private page!: Pick<PurrPage, "exports" | "memory">;
     private schema!: Schema;
@@ -431,7 +447,7 @@ class WorkQueue implements WorkerHost {
 }
 
 /** A page's method that hears an event, handed the event's record and its values. */
-type Hearer = (event: HeardEvent, values: Record<string, unknown>) => void;
+type Hearer = (event: HeardEvent) => void;
 
 /** The arguments `send` takes after the command: its values, which may be left out when all have defaults, then the
  * entity it's for, when its code takes an entity's components. */
@@ -468,20 +484,13 @@ export class Simulation implements SimulatedHost {
     private readonly definedObjects = new Map<DefinedEntityInfo, WeakMap<PacketEntity, EntityInstance>>();
     /** @internal Incremented whenever `applySchema` runs, invalidating inline type caches on getters. */
     schemaGen = 0;
-    private readonly componentTypeCache = new Map<Component, number>();
+    /** The fields bound classes read, by component and name (fieldAt), and those every entity's place is read by. */
+    private readonly fields = new Map<Component, Map<string, FieldAt | null>>();
+    private place: PlaceFields = NO_PLACE;
     private readonly singletonTypeCache = new Map<Singleton, number>();
     private classGen = 1;
-    private pageExports: PageExports | null = null;
-    private packetBuffer: ArrayBufferLike | null = null;
-    private packetAt = 0;
-    private packetSize = 0;
-    private packetTick = -1;
-    private packetAlphaBits = 0;
-    private packetCount = -1;
-    private transformNumber = -1;
-    private body3dNumber = -1;
-    private body2dNumber = -1;
-    private ownerNumber = -1;
+    /** The first byte of the packet in hand, which is there no more once the program's memory grew (its buffer is another then). */
+    private inHand: Uint8Array = NOTHING_IN_HAND;
     /** The game's PurrPageCamera, where an input's sample reads `devices.camera` or `devices.screen`; -1 for none. */
     private cameraNumber = -1;
     /** The camera the page draws with (pageCamera): clip space to the world by columns, where it is, the way it looks. */
@@ -782,9 +791,8 @@ export class Simulation implements SimulatedHost {
         keepAuthenticator(this._game, nextGame);
         this._game = nextGame;
         this.page = page;
-        this.pageExports = null;
-        this.packetBuffer = null;
         this.packet.hold(schema.typesHash === this.schema.typesHash);
+        this.takeInHand();
         this.applySchema(schema);
         this.authenticate();
         if (this.desyncCheckOn) this.setDesyncCheck(true);
@@ -1263,7 +1271,6 @@ export class Simulation implements SimulatedHost {
         const exports = this.page.exports();
         const memory = this.page.memory();
         if (!exports || !memory || this.closed) return;
-        this.pageExports = exports;
         // The program's memory may have grown in the frame: read it as it is now
         const buffer = memory.buffer;
         if (this.packet.held && performance.now() < this.heldUntil) {
@@ -1278,7 +1285,7 @@ export class Simulation implements SimulatedHost {
         }
         const problem = this.packet.parse(buffer, exports.purr_page_view(), exports.purr_page_view_size());
         if (problem) throw this.fail(new PurrError("PWB0007", problem));
-        this.takePacketSnapshot();
+        this.takeInHand();
         const gameHash = this.packet.header?.gameHash ?? null;
         if (gameHash !== null && this.lastGameHash !== null && gameHash !== this.lastGameHash) {
             this.lastGameHash = gameHash;
@@ -1292,7 +1299,11 @@ export class Simulation implements SimulatedHost {
         this.authentication?.frame();
         this.hear();
         this.hearDisconnects();
-        for (const show of this.staticViews) show();
+        for (const show of this.staticViews) {
+            this.atHand(); // What the page ran before it may have sent a command
+            show();
+        }
+        this.atHand();
         for (const listener of this.listeners) listener(this.packet);
         if (this.sharing) this.hearShare();
         if (this.registers) this.askToRegister(this.registers);
@@ -1315,42 +1326,23 @@ export class Simulation implements SimulatedHost {
         }
     }
 
-    private takePacketSnapshot(): void {
-        const cur = this.packet.view;
-        const header = this.packet.header;
-        if (cur && header) {
-            this.packetBuffer = cur.buffer;
-            this.packetAt = cur.byteOffset;
-            this.packetSize = cur.byteLength;
-            this.packetTick = header.tick;
-            this.packetAlphaBits = cur.getUint32(32, true);
-            this.packetCount = this.packet.entities.length;
-        } else {
-            this.packetBuffer = null;
-            this.packetAt = 0;
-            this.packetSize = 0;
-            this.packetTick = -1;
-            this.packetAlphaBits = 0;
-            this.packetCount = -1;
-        }
+    private takeInHand(): void {
+        const view = this.packet.view;
+        this.inHand = view ? new Uint8Array(view.buffer, view.byteOffset, 1) : NOTHING_IN_HAND;
     }
 
-    /** Re-parses if a background frame rewrote the packet buffer in WASM memory before the page's next `frame()`. */
-    private ensureFreshPacket(): void {
-        const cur = this.packet.view;
-        if (!cur || this.packet.held) return;
-        const exports = this.pageExports ?? (this.pageExports = this.page.exports());
-        const buf = this.packetBuffer;
-        if (!exports) return;
-        if (buf !== null && buf.byteLength !== 0
-            && exports.purr_page_view() === this.packetAt
-            && exports.purr_page_view_size() === this.packetSize
-            && cur.getUint32(24, true) === this.packetTick
-            && cur.getUint32(32, true) === this.packetAlphaBits
-            && cur.getUint32(36, true) === this.packetCount) {
-            return;
-        }
-        this.syncPacket();
+    /**
+     * @internal What the page is about to read is there. The program writes the packet in its frames alone, and purr.js calls
+     * backgroundFrame() after each one that isn't the page's own, so it's this frame's; but where the program has one
+     * thread, its memory growing (as a command is sent) leaves the bytes in another buffer, and they're found there.
+     */
+    protected atHand(): void {
+        if (this.inHand[0] !== undefined) return;
+        const exports = this.page.exports(), memory = this.page.memory();
+        if (!exports || !memory) return;
+        const problem = this.packet.reread(memory.buffer, exports.purr_page_view(), exports.purr_page_view_size());
+        if (problem) throw this.fail(new PurrError("PWB0007", problem));
+        this.takeInHand();
     }
 
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
@@ -1365,10 +1357,25 @@ export class Simulation implements SimulatedHost {
             const event = this.packet.heard[i]!;
             const hearers = (event.verified ? this.verifiedHearers : this.hearers).get(event.type);
             if (!hearers) continue;
-            const values = this.pageValues.read(this.packet, event.type, event.value);
-            for (const hearer of hearers) hearer(event, values);
+            for (const hearer of hearers) {
+                this.atHand(); // One before it may have sent a command
+                hearer(event);
+            }
         }
+        this.lastHeard = null;
     }
+
+    /** What `event` carries, a record of its fields made once for all who hear it. */
+    private valuesHeard(event: HeardEvent): Record<string, unknown> {
+        if (this.lastHeard !== event) {
+            this.lastHeard = event;
+            this.lastValues = this.pageValues.read(this.packet, event.type, event.value);
+        }
+        return this.lastValues;
+    }
+
+    private lastHeard: HeardEvent | null = null;
+    private lastValues: Record<string, unknown> = {};
 
     /**
      * Which bound class an entity is of, as it first shows: the deepest whose component it has (an entity of Harvester,
@@ -1501,45 +1508,30 @@ export class Simulation implements SimulatedHost {
             }
             for (const heard of info.heard) {
                 const bound = boundEvents.get(heard.event);
-                const eventFields = bound && ours(bound.info.game) ? Object.entries(bound.info.fields) : null;
-                const argsFor = (values: Record<string, unknown>): unknown[] => {
-                    if (heard.changedParams !== undefined) {
-                        if (heard.changedParams === 0) return [];
-                        if (heard.changedParams === 1) return [values.value];
+                const argsFor = heard.changedParams === 0 ? () => []
+                    : heard.changedParams === 1 ? (event: HeardEvent) => [this.valuesHeard(event).value]
+                    : heard.changedParams !== undefined ? (event: HeardEvent) => {
+                        const values = this.valuesHeard(event);
                         return [values.old, values.value];
                     }
-                    if (eventFields) {
-                        const fields: Record<string, unknown> = {};
-                        for (let i = 0; i < eventFields.length; i++) {
-                            const [field, purr] = eventFields[i]!;
-                            fields[field] = values[purr];
-                        }
-                        return [eventObject(bound!.type, fields)];
-                    }
-                    return [Object.freeze({ ...values })];
-                };
+                    : bound && ours(bound.info.game) ? this.eventsOf(bound.type, bound.info, heard.event)
+                    : (event: HeardEvent) => [Object.freeze({ ...this.valuesHeard(event) })];
                 if (heard.components) {
                     const dispatch = bindRows(heard.method, heard.components);
-                    add(heard.event, heard.verified, (event, values) => {
-                        const args = heard.eventParam || heard.changedParams !== undefined ? argsFor(values) : [];
-                        if (event.target.every(word => word === 0)) dispatch(args);
-                        else {
-                            const target = this.packet.heardEntity(...event.target);
-                            if (target) dispatch(args, target);
-                        }
-                    });
+                    const given = heard.eventParam || heard.changedParams !== undefined;
+                    add(heard.event, heard.verified, event => dispatch(given ? argsFor(event) : [], event.target(this.packet) ?? undefined));
                     continue;
                 }
                 const declared = (type.prototype as Record<string, unknown>)[heard.method];
                 add(heard.event, heard.verified, heard.isStatic
-                    ? (_event, values) => methods[heard.method]!.apply(type, argsFor(values))
-                    : (event, values) => {
+                    ? event => methods[heard.method]!.apply(type, argsFor(event))
+                    : event => {
                         // For an entity of the class or one under it; one that overrides the method hears it itself
-                        const target = this.packet.heardEntity(...event.target);
+                        const target = event.target(this.packet);
                         if (!target || (target.alive ? this.packet.valueOf(component, target) < 0 : !this.classOf(target, type))) return;
                         const object = this.objectOf(type, target) as unknown as Record<string, (...args: unknown[]) => void>;
                         if (object[heard.method] !== declared) return;
-                        object[heard.method]!.apply(object, argsFor(values));
+                        object[heard.method]!.apply(object, argsFor(event));
                     });
             }
             for (const shown of info.shown) {
@@ -1548,7 +1540,8 @@ export class Simulation implements SimulatedHost {
                 const captureKeys = schemaFields
                     .filter(f => f.name !== "self" && f.name !== "line" && f.kind !== "grid")
                     .map(f => f.name);
-                add(shown.event, shown.verified, (event, values) => {
+                add(shown.event, shown.verified, event => {
+                    const values = this.valuesHeard(event);
                     // A @viewCall: the class's own method, handed the call's values in order
                     const handed = shown.args === undefined ? null : Array.from({ length: shown.args }, (_, i) => values[`a${i}`]);
                     let frozenCaptured: Readonly<Record<string, unknown>> | null = null;
@@ -1584,12 +1577,26 @@ export class Simulation implements SimulatedHost {
         }
     }
 
+    /** What a handler of `type`'s events is called with: the event, its fields read from the packet one by one. */
+    private eventsOf(type: Function, info: EventInfo, name: string): (event: HeardEvent) => unknown[] {
+        const number = this.typeOf.get(name) ?? -1;
+        const fields = Object.entries(info.fields).map(([field, purr]) => ({ field, read: this.pageValues.reader(number, purr) }));
+        const make = eventMaker(type);
+        return event => [make(made => {
+            const packet = this.packet;
+            for (let i = 0; i < fields.length; i++) {
+                const { field, read } = fields[i]!;
+                made[field] = read?.(packet, packet.view!, event.value);
+            }
+        })];
+    }
+
     /** The page's object for a match `PacketEntity`, cached directly on the entity while bound classes haven't changed. */
     private entityObject(entity: PacketEntity): unknown {
         if (entity.pageGen === this.classGen && this.hearersOf === boundClasses.length) return entity.pageObj;
         const type = this.classOf(entity);
         if (!type) return entity;
-        const object = this.objectOf(type, entity);
+        const object = this.madeObject(type, entity);
         entity.pageGen = this.classGen;
         entity.pageObj = object;
         return object;
@@ -1625,7 +1632,7 @@ export class Simulation implements SimulatedHost {
     /** The session as of the last frame. */
     get status(): Status {
         this.check();
-        this.ensureFreshPacket();
+        this.atHand();
         if (this.lastStatus && this.statusFrame === this.packet.frame) return this.lastStatus;
         const exports = this.page.exports()!;
         const at = exports.purr_page_status();
@@ -1658,23 +1665,23 @@ export class Simulation implements SimulatedHost {
     entities(component: ComponentOf<unknown>): Entity[] {
         const def = entityInfo(component, "entities");
         const type = this.typeNumber(component, "entities", "component");
-        this.ensureFreshPacket();
+        this.atHand();
         this.wantType(type);
-        const entities = this.packet.entitiesWith(type, []);
-        if (def) return entities.map(entity => this.definedObjectOf(def, entity));
-        if (typeof component !== "function") return entities;
-        return entities.map(entity => this.objectOf(component, entity));
+        const entities: Entity[] = this.packet.entitiesWith(type, []);
+        if (def) for (let i = 0; i < entities.length; i++) entities[i] = this.definedObjectOf(def, entities[i] as PacketEntity);
+        else if (typeof component === "function") for (let i = 0; i < entities.length; i++) entities[i] = this.objectOf(component, entities[i] as PacketEntity);
+        return entities;
     }
 
     /** This frame's component rows, including entities without a model. */
     findAll<V>(component: ComponentOf<V>): ComponentRows<V> {
         const type = this.typeNumber(component, "findAll", "component");
-        this.ensureFreshPacket();
+        this.atHand();
         this.wantType(type);
         return new ComponentRows<V>(this.packet, type, this.schema.types[type]!, this.refreshRows);
     }
 
-    private readonly refreshRows = () => { this.check(); this.ensureFreshPacket(); };
+    private readonly refreshRows = () => { this.check(); this.atHand(); };
 
     /** @internal A binding's: the live object for a `defineEntity` bundle, the same one while the entity lives. */
     definedObjectOf<D extends EntityDefinition>(info: DefinedEntityInfo, entity: PacketEntity): EntityInstance<D> {
@@ -1690,7 +1697,12 @@ export class Simulation implements SimulatedHost {
      * class where that's `type` or a class under it (sim.entities(Unit) gives a Harvester its Harvester object).
      */
     objectOf(asked: Function, entity: PacketEntity): Simulated {
-        const type = this.classOf(entity, asked) ?? asked;
+        const own = this.entityObject(entity);
+        return own instanceof asked ? own as Simulated : this.madeObject(this.classOf(entity, asked) ?? asked, entity);
+    }
+
+    /** `entity`'s object of exactly `type`, made once. */
+    private madeObject(type: Function, entity: PacketEntity): Simulated {
         let objects = this.objects.get(type);
         if (!objects) this.objects.set(type, objects = new WeakMap());
         let object = objects.get(entity);
@@ -1707,7 +1719,7 @@ export class Simulation implements SimulatedHost {
         const def = entityInfo(component, "get");
         const label = def ? def.name : (component as Component | Function).name;
         const packetEntity = this.entity(entity, `get(entity, ${label})`);
-        this.ensureFreshPacket();
+        this.atHand();
         this.wantType(type);
         const at = this.packet.valueOf(type, packetEntity);
         const reader = typeof component === "function" ? this.boundValues : this.values;
@@ -1717,7 +1729,7 @@ export class Simulation implements SimulatedHost {
     /** The match's `singleton` as of the last frame, or undefined before the first frame. */
     single<V>(singleton: Singleton<V>): V | undefined {
         const type = this.typeNumber(singleton, "single", "singleton");
-        this.ensureFreshPacket();
+        this.atHand();
         this.wantType(type);
         const section = this.packet.sections.get(type);
         return section ? this.values.read(this.packet, type, section.values) as V : undefined;
@@ -1843,24 +1855,31 @@ export class Simulation implements SimulatedHost {
         return number;
     }
 
-    /** @internal SimulatedHost's: resolves and caches a bound component's schema type number. */
-    componentType(component: Component): number {
-        let type = this.componentTypeCache.get(component);
-        if (type === undefined) {
-            type = this.typeNumber(component, "a simulated class's field", "component");
-            this.componentTypeCache.set(component, type);
+    /** @internal SimulatedHost's. */
+    fieldAt(component: Component, name: string): FieldAt | null {
+        let fields = this.fields.get(component);
+        if (!fields) this.fields.set(component, fields = new Map());
+        let field = fields.get(name);
+        if (field === undefined) {
+            field = this.pageValues.field(this.typeNumber(component, "a simulated class's field", "component"), name);
+            fields.set(name, field);
         }
-        return type;
+        return field;
     }
 
-    /** @internal SimulatedHost's: an entity's component by schema type number, read once a frame. */
-    cachedByType(entity: object, type: number): Record<string, unknown> | undefined {
-        return this.cached(entity as PacketEntity, type);
-    }
-
-    /** @internal SimulatedHost's: an entity's component, as the last frame showed it, read once a frame. */
-    valuesOf(entity: object, component: Component): Record<string, unknown> | undefined {
-        return this.cached(entity as PacketEntity, this.componentType(component));
+    /** @internal SimulatedHost's: read from the packet in place, so a number costs no object. */
+    fieldOf(entity: object, field: FieldAt | null): unknown {
+        this.check();
+        this.atHand();
+        if (!field || !(entity as PacketEntity).alive) return undefined;
+        const { packet } = this, type = field.type;
+        let section = packet.sectionByType[type];
+        if (!section) {
+            this.wantType(type); // The first read of its component, maybe
+            if (!(section = packet.sectionByType[type])) return undefined;
+        }
+        const i = packet.entryIndexOf(section, entity as PacketEntity);
+        return i < 0 ? undefined : field.of(packet, section, i);
     }
 
     /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
@@ -1893,7 +1912,7 @@ export class Simulation implements SimulatedHost {
     /** @internal Resolve the link on demand, preserving the page object's identity. */
     parentOf(entity: object): Entity | null {
         this.check();
-        this.ensureFreshPacket();
+        this.atHand();
         const child = entity as PacketEntity;
         const parent = child.alive && child.parent;
         if (!parent) return null;
@@ -1908,46 +1927,46 @@ export class Simulation implements SimulatedHost {
     }
 
     /** @internal Packet transforms are relative to the parent. */
-    localPlaceOf(entity: object) {
-        if (this.transformNumber < 0) return undefined;
-        return this.cached(entity as PacketEntity, this.transformNumber) as
-            { localPosition: Vec3; localRotation: Quat; localScale: Vec3 } | undefined;
+    localPositionOf(entity: object): Vec3 | undefined { return this.fieldOf(entity, this.place.position) as Vec3 | undefined; }
+    /** @internal */
+    localRotationOf(entity: object): Quat | undefined { return this.fieldOf(entity, this.place.rotation) as Quat | undefined; }
+    /** @internal */
+    localScaleOf(entity: object): Vec3 | undefined { return this.fieldOf(entity, this.place.scale) as Vec3 | undefined; }
+
+    /** @internal SimulatedHost's: by its Transform and its parents', or its Box3D.Body's or Box2D.Body's, blended between ticks. */
+    positionOf(entity: object): Vec3 | undefined {
+        let position = this.localPositionOf(entity);
+        if (position) {
+            for (let up = (entity as PacketEntity).parent; up; up = up.parent) {
+                const by = this.localPositionOf(up);
+                if (by) position = by.add(this.localRotationOf(up)!.rotate(this.localScaleOf(up)!.mul(position)));
+            }
+            return position;
+        }
+        const { body3dPosition, body2dPosition } = this.place;
+        if (position = this.fieldOf(entity, body3dPosition) as Vec3 | undefined) return position;
+        const flat = this.fieldOf(entity, body2dPosition) as Vec2 | undefined;
+        return flat && new Vec3(flat.x, flat.y, 0);
     }
 
-    /** @internal SimulatedHost's: an entity's Transform, or its Box3D.Body / Box2D.Body pose, blended between ticks. */
-    placeOf(entity: object): { position: Vec3; rotation: Quat } | undefined {
-        const packetEntity = entity as PacketEntity;
-        const transform = this.localPlaceOf(packetEntity);
-        if (transform) {
-            let position = transform.localPosition, rotation = transform.localRotation;
-            for (let up = packetEntity.parent; up; up = up.parent) {
-                const pose = this.localPlaceOf(up);
-                if (!pose) continue;
-                position = pose.localPosition.add(pose.localRotation.rotate(pose.localScale.mul(position)));
-                rotation = pose.localRotation.mul(rotation);
+    /** @internal SimulatedHost's: as positionOf. */
+    rotationOf(entity: object): Quat | undefined {
+        let rotation = this.localRotationOf(entity);
+        if (rotation) {
+            for (let up = (entity as PacketEntity).parent; up; up = up.parent) {
+                const by = this.localRotationOf(up);
+                if (by) rotation = by.mul(rotation);
             }
-            return { position, rotation };
+            return rotation;
         }
-        if (this.body3dNumber >= 0) {
-            const body = this.cached(packetEntity, this.body3dNumber);
-            if (body) return { position: body.position as Vec3, rotation: body.rotation as Quat };
-        }
-        if (this.body2dNumber >= 0) {
-            const body = this.cached(packetEntity, this.body2dNumber);
-            if (body) {
-                const p = body.position as Vec2;
-                const angle = Number(body.angle ?? 0);
-                return { position: new Vec3(p.x, p.y, 0), rotation: Quat.axisAngle(Vec3.forward, angle) };
-            }
-        }
-        return undefined;
+        const { body3dRotation, body2dAngle } = this.place;
+        if (rotation = this.fieldOf(entity, body3dRotation) as Quat | undefined) return rotation;
+        const angle = this.fieldOf(entity, body2dAngle) as number | undefined;
+        return angle === undefined ? undefined : Quat.axisAngle(Vec3.forward, angle);
     }
 
     /** @internal SimulatedHost's: the entity's Owner's player, 0 for none. */
-    ownerOf(entity: object): number {
-        if (this.ownerNumber < 0) return 0;
-        return Number(this.cached(entity as PacketEntity, this.ownerNumber)?.player ?? 0);
-    }
+    ownerOf(entity: object): number { return Number(this.fieldOf(entity, this.place.owner) ?? 0); }
 
     /** @internal SimulatedHost's. */
     isOwner(entity: object): boolean { return (entity as PacketEntity).isOwner; }
@@ -2078,7 +2097,7 @@ export class Simulation implements SimulatedHost {
         const buffer = this.page.memory()!.buffer;
         const problem = this.packet.reread(buffer, exports.purr_page_view(), exports.purr_page_view_size());
         if (problem) throw this.fail(new PurrError("PWB0007", problem));
-        this.takePacketSnapshot();
+        this.takeInHand();
         this.takeSent();
         return true;
     }
@@ -2114,7 +2133,7 @@ export class Simulation implements SimulatedHost {
 
     private boundSingleton(type: number): Record<string, unknown> | undefined {
         this.check();
-        this.ensureFreshPacket();
+        this.atHand();
         this.wantType(type);
         const section = this.packet.sectionByType[type];
         if (!section) return undefined;
@@ -2154,12 +2173,15 @@ export class Simulation implements SimulatedHost {
             resolveEntity: entity => this.entityObject(entity),
         });
         this.schemaGen++;
-        this.componentTypeCache.clear();
+        this.fields.clear();
         this.singletonTypeCache.clear();
-        this.transformNumber = this.typeOf.get("Transform") ?? -1;
-        this.body3dNumber = this.typeOf.get("Box3D.Body") ?? -1;
-        this.body2dNumber = this.typeOf.get("Box2D.Body") ?? -1;
-        this.ownerNumber = this.typeOf.get("Owner") ?? -1;
+        const field = (type: string, name: string) => this.pageValues.field(this.typeOf.get(type) ?? -1, name);
+        this.place = {
+            position: field("Transform", "localPosition"), rotation: field("Transform", "localRotation"), scale: field("Transform", "localScale"),
+            body3dPosition: field("Box3D.Body", "position"), body3dRotation: field("Box3D.Body", "rotation"),
+            body2dPosition: field("Box2D.Body", "position"), body2dAngle: field("Box2D.Body", "angle"),
+            owner: field("Owner", "player"),
+        };
         this.cameraNumber = this.typeOf.get("PurrPageCamera") ?? -1;
         const camera = next.types[this.cameraNumber];
         const at = (name: string) => camera?.fields.find(f => f.name === name)?.offset ?? -1;
@@ -2172,9 +2194,7 @@ export class Simulation implements SimulatedHost {
         this.sentAll = true;
         this.wantedSent = false;
         this.wantedDirty = next.types.length > 0;
-        if (this.transformNumber >= 0) this.markWanted(this.transformNumber);
-        if (this.body3dNumber >= 0) this.markWanted(this.body3dNumber);
-        if (this.body2dNumber >= 0) this.markWanted(this.body2dNumber);
+        for (const name of ["Transform", "Box3D.Body", "Box2D.Body"]) this.markWanted(this.typeOf.get(name) ?? -1);
         for (const name of this.wantedNames) {
             const index = this.typeOf.get(name);
             if (index !== undefined) this.markWanted(index);
@@ -2203,15 +2223,15 @@ export class Simulation implements SimulatedHost {
     protected onLayoutReload(_schema: Schema): void {}
 
     private clearReadCache(): void {
-        for (const section of this.packet.sections.values()) section.cached = null;
+        this.packet.forget();
     }
 
     private cached(entity: PacketEntity, type: number): Record<string, unknown> | undefined {
         this.check();
-        this.ensureFreshPacket();
+        this.atHand();
         this.wantType(type);
         const section = this.packet.sectionByType[type];
-        if (!section || !entity.alive || entity.seen !== this.packet.frame) return undefined;
+        if (!section || !entity.alive) return undefined;
         const i = this.packet.entryIndexOf(section, entity);
         if (i < 0) return undefined;
         let cache = section.cached;

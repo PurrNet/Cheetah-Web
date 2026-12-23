@@ -1,4 +1,4 @@
-import type { FramePacket, PacketEntity } from "./packet.js";
+import type { FramePacket, PacketEntity, Section } from "./packet.js";
 /** @internal A field as the schema says it. */
 export interface SchemaField {
     readonly name: string;
@@ -28,6 +28,8 @@ export interface SchemaType {
 /** @internal An enum as the schema says it. */
 export interface SchemaEnum {
     readonly name: string;
+    /** A value's bytes: 1, 2 or 4. */
+    readonly size: number;
     readonly members: readonly string[];
     readonly values: readonly number[];
 }
@@ -58,6 +60,34 @@ export interface ValuesOptions {
     /** Converts a decoded match `PacketEntity` into its page object (e.g. a `Simulated` instance). */
     readonly resolveEntity?: (entity: PacketEntity) => unknown;
 }
+type FieldReader = (packet: FramePacket, view: DataView, at: number) => unknown;
+/** How a field that is one number or bool is read, with nothing made or called for it. */
+declare const enum Plain {
+    None = 0,
+    F32 = 1,
+    I32 = 2,
+    U32 = 3,
+    Bool = 4,
+    F64 = 5
+}
+/** @internal One field of a type, found once and read many times: a simulated class's field on the page. */
+export declare class FieldAt {
+    readonly type: number;
+    private readonly offset;
+    private readonly plain;
+    private readonly read;
+    /** A Map (1) or a Set (2): the page gets a copy each time, which it may change. */
+    private readonly copies;
+    /** What the field was read as where it isn't plain, by its value's place among its type's: the same object while the section's bytes are the same. */
+    private made;
+    /** The section's `version` each of `made` is of. */
+    private versions;
+    constructor(type: number, offset: number, plain: Plain, read: FieldReader, 
+    /** A Map (1) or a Set (2): the page gets a copy each time, which it may change. */
+    copies: 0 | 1 | 2);
+    /** The field of value `i` of `section`, the packet's section of its type. */
+    of(packet: FramePacket, section: Section, i: number): unknown;
+}
 /** @internal The game's values, read and written by the schema. */
 export declare class Values {
     private readonly types;
@@ -75,10 +105,14 @@ export declare class Values {
     private typescriptEnum;
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet: FramePacket, type: number, at: number): Record<string, unknown>;
+    /** Type `type`'s field `name`, or null for one it hasn't or that isn't decoded. */
+    field(type: number, name: string): FieldAt | null;
+    /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that isn't decoded. */
+    reader(type: number, name: string): FieldReader | null;
     private structReader;
     private compileRecord;
     private compileField;
-    /** A list's element of a number, vector, text or reference type, as a field of its own. */
+    /** A list's element of a number, vector, text, reference or container type, as a field of its own. */
     private elementField;
     /** A Purr type name (inside a Map or Set) as a synthetic SchemaField with its C byte size. */
     private typeField;

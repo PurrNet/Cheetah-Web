@@ -1,4 +1,5 @@
 import type { Chunk } from "./chunks.js";
+import type { FieldAt } from "./values.js";
 /** Compile a synchronous static method, callable without starting a simulation. */
 export declare function native(_method: Function, context: ClassMethodDecoratorContext): void;
 import { Quat, Vec2, Vec3, type f32, type i32 } from "./math.js";
@@ -361,9 +362,9 @@ export declare function local(_member: undefined | Function, _context: ClassFiel
 export declare function absolute(_member: undefined, _context: ClassFieldDecoratorContext): void;
 /**
  * On an input's field: while another player's input is late and guessed, the guess has this field at its default from
- * the first tick, so a jump isn't held down for others: `@dontPredict jump = false`.
+ * the first tick, so a jump isn't held down for others: `@dontExtrapolate jump = false`.
  */
-export declare function dontPredict(_member: undefined, _context: ClassFieldDecoratorContext): void;
+export declare function dontExtrapolate(_member: undefined, _context: ClassFieldDecoratorContext): void;
 /** Smooths prediction corrections on a number, Vec2 or Vec3 in views. Simulated code still reads the exact value. */
 export declare function position(_member: undefined, _context: ClassFieldDecoratorContext): void;
 /** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
@@ -568,22 +569,19 @@ export interface SimulatedHost {
     /** Incremented whenever the schema layout changes (hot reload), invalidating cached type numbers. */
     readonly schemaGen: number;
     matchesGame(game: Game): boolean;
-    componentType(component: Component): number;
-    cachedByType(entity: object, type: number): Record<string, unknown> | undefined;
-    valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
+    /** `component`'s field by its name in the game, for `fieldOf`: found once a schema (`schemaGen`). */
+    fieldAt(component: Component, name: string): FieldAt | null;
+    /** An entity's field as the last frame showed it, undefined where the entity hasn't the component or is gone. */
+    fieldOf(entity: object, field: FieldAt | null): unknown;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     parentOf(entity: object): Entity | null;
-    localPlaceOf(entity: object): {
-        localPosition: Vec3;
-        localRotation: Quat;
-        localScale: Vec3;
-    } | undefined;
-    placeOf(entity: object): {
-        position: Vec3;
-        rotation: Quat;
-    } | undefined;
+    localPositionOf(entity: object): Vec3 | undefined;
+    localRotationOf(entity: object): Quat | undefined;
+    localScaleOf(entity: object): Vec3 | undefined;
+    positionOf(entity: object): Vec3 | undefined;
+    rotationOf(entity: object): Quat | undefined;
     ownerOf(entity: object): number;
     isOwner(entity: object): boolean;
     isAlive(entity: object): boolean;
@@ -795,8 +793,8 @@ export interface InputInfo {
 export declare function bindInput(type: abstract new () => Input, info: InputInfo): void;
 /** @internal What the build said of `input`'s class, or null for anything but an input's object. */
 export declare function inputInfo(input: unknown): InputInfo | null;
-/** @internal An event as the page's handler is handed it: an object of its class, its fields as the game sent them. */
-export declare function eventObject(type: Function, values: Readonly<Record<string, unknown>>): MatchEvent;
+/** @internal Makes the events of `type` the page's handlers are handed: objects of its class, whose constructor refuses the page's own `new`. */
+export declare function eventMaker(type: Function): (fill: (event: Record<string, unknown>) => void) => MatchEvent;
 /** @internal The running simulations, which a class's statics read. */
 export declare function hostStarted(host: SimulatedHost): void;
 export declare function hostStopped(host: SimulatedHost): void;

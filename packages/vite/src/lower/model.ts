@@ -268,8 +268,8 @@ export function holdsText(type: PType, shared: ReadonlyMap<string, PType>): bool
 
 export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
-    /** An input's field marked @absolute or @dontPredict: what a late player's guessed input does with it. */
-    readonly guess?: "Absolute" | "DontPredict" | undefined;
+    /** An input's field marked @absolute or @dontExtrapolate: what a late player's guessed input does with it. */
+    readonly guess?: "Absolute" | "DontExtrapolate" | undefined;
     readonly name: string;
     /** Its name in Purr: a Purr keyword gets a _. */
     readonly purr: string;

@@ -27,7 +27,13 @@ export interface ModelPartsHost<Model> {
 /** Runs the game and shows its entities with models of the renderer's `Model` type. */
 export declare abstract class ModelSimulation<Model extends object> extends Simulation {
     private readonly factories;
+    /** What is shown, in the order it first was. An entity has its own in `PacketEntity.shown`. */
     private readonly shown;
+    /** Those of `shown` with @view methods. */
+    private readonly viewed;
+    /** The packet's `arrangement`, and the root, that `shown` was made from. */
+    private arrangement;
+    private under;
     /** Every object that stands for an entity (`standsForEntity`). */
     private readonly standing;
     private readonly parts;
@@ -46,8 +52,7 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     private animBonesElem;
     private readonly textDecoder;
     private readonly with;
-    private readonly previous;
-    private frames;
+    private passes;
     /** @internal Made by a binding's load(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions);
     /** Where the models of entities with no parent go. */
@@ -66,9 +71,13 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     protected abstract detach(model: Model): void;
     /** Lets go of `model`, whose entity is gone or whose match is over. For a renderer that keeps what it isn't told to free. */
     protected discard(model: Model): void;
-    /** Places `model` in its parent: a position in the match's units (y up), and a rotation as a quaternion. */
+    /**
+     * Places `model` in its parent: a position in the match's units (y up), and a rotation as a quaternion. Called for
+     * each model every frame, whether or not anything moved, since the page may have moved it: writing only what the
+     * model hasn't already is the renderer's.
+     */
     protected abstract move(model: Model, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void;
-    /** Sizes `model`. Not called for a physics body, which has no scale, so the page's own stays. */
+    /** Sizes `model`, as often. Not called for a physics body, which has no scale, so the page's own stays. */
     protected abstract resize(model: Model, x: number, y: number, z: number): void;
     /** The parts of `model` the match's animator poses, by name: none of another entity's model under it (`standsForEntity`). */
     protected bonesOf(_model: Model): ReadonlyMap<string, Model>;
@@ -100,14 +109,31 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     /** The model showing `entity`, or undefined. */
     modelOf(entity: Entity): Model | undefined;
     close(): void;
+    /**
+     * Shows the frame. Which models there are and what each is in is worked out when the packet's entities, or which of
+     * them have a component the page gave a model for, aren't what they were; every frame puts each model back where the
+     * match has it, whatever the page did with it.
+     */
     private show;
+    private rearranged;
+    /** The models: made for entities seen for the first time. */
     private collectModels;
+    private showWith;
+    /** Each model's parents, which carry it as they move: the page's own model, or a group for one with none. */
     private attachParents;
+    /** What's gone: destroyed, or no longer shown. */
+    private dropUnseen;
+    private drop;
+    /** Each at its Transform this frame, blended between ticks, or its Box3D.Body's or Box2D.Body's place. */
     private placeModels;
-    /** Its Transform, Box3D.Body or Box2D.Body this frame, blended between ticks, zero allocations. */
-    private place;
-    /** Places `model` by the 40 bytes of a Transform at `at`: position, rotation, scale. */
-    private placeAt;
+    /** One with no Transform, at its physics body's place. */
+    private placeBody;
+    /**
+     * @internal Places `model` by the packet's floats: its position from `p`, its rotation from `r` and its scale from `s`, or
+     * the page's own scale where that's -1 (a body has none). A binding whose renderer reads them from an array itself
+     * overrides it, and then no number is handed from function to function, for which V8 may make an object of each.
+     */
+    protected placeAt(model: Model, f: Float32Array, p: number, r: number, s: number): void;
     /** Applies deterministic `Animator.Animated` bone poses (`view Shown`) onto the model's matching parts. */
     private applyBones;
 }

@@ -2,7 +2,7 @@
 // checker, lowered to one Purr file that purr builds. Each Purr line knows the TypeScript it came from, and what the
 // lowering refuses is said at its TypeScript place. Also what the page's bundle keeps of each class (Binding).
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "@typescript/typescript6";
 import { collectAnimatorAssets, emitAnimatorControllers } from "./animator.js";
@@ -144,10 +144,22 @@ export interface Lowered {
     readonly opensRooms: boolean;
 }
 
+/** A file as TypeScript parsed it, and how it was on disk then. */
+interface Parsed {
+    readonly file: ts.SourceFile;
+    readonly time: number;
+    readonly size: number;
+    /** It wasn't being written as it was read: another write would have given it another time. */
+    readonly settled: boolean;
+}
+
 /** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
 export class Frontend {
     private program: ts.Program | undefined;
     private readonly root: string;
+    /** The files of the last program as TypeScript parsed them, with `parsedAs`, the compiler options it did it by. */
+    private parsed = new Map<string, Parsed>();
+    private parsedAs = "";
 
     /** `root`: the project's folder, where its tsconfig.json is. */
     constructor(root: string) {
@@ -164,6 +176,33 @@ export class Frontend {
         return shared.file ? [...new Set([...config.fileNames, shared.file])] : config.fileNames;
     }
 
+    /**
+     * The project as TypeScript reads it now. A file that didn't change since the last program isn't read or parsed
+     * again: a save changes one, and the rest are mostly declarations (the DOM's, Three.js's). What an import means is
+     * asked again each time, as a file or a package may have come since.
+     */
+    private programOf(rootNames: readonly string[], options: ts.CompilerOptions): ts.Program {
+        const as = JSON.stringify(options);
+        const last = as === this.parsedAs ? this.parsed : new Map<string, Parsed>();
+        const now = new Map<string, Parsed>();
+        const host = ts.createCompilerHost(options);
+        const parse = host.getSourceFile;
+        host.getSourceFile = (name, how, onError, again) => {
+            const kept = last.get(name), readAt = Date.now();
+            const stat = statSync(name, { throwIfNoEntry: false });
+            const same = kept !== undefined && stat !== undefined
+                && kept.file.impliedNodeFormat === (typeof how === "object" ? how.impliedNodeFormat : undefined)
+                && (kept.settled && kept.time === stat.mtimeMs && kept.size === stat.size || kept.file.text === host.readFile(name));
+            const file = same ? kept.file : parse(name, how, onError, again);
+            if (file && stat) now.set(name, { file, time: stat.mtimeMs, size: stat.size, settled: stat.mtimeMs < readAt - 2000 });
+            return file;
+        };
+        const program = ts.createProgram({ rootNames, options, host });
+        this.parsed = now;
+        this.parsedAs = as;
+        return program;
+    }
+
     /** Each file the last lowering read: its program's, tsconfig.json, and the assets it sampled. */
     inputs(lowered: Lowered): string[] {
         return [`${this.root}/tsconfig.json`, ...(this.program?.getSourceFiles().map(f => f.fileName) ?? []),
@@ -178,11 +217,8 @@ export class Frontend {
         const read = ts.readConfigFile(configPath, ts.sys.readFile);
         if (read.error) return failed(configPath, "PTS0010", flatten(read.error.messageText));
         const config = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(configPath), undefined, configPath);
-        const program = ts.createProgram({
-            rootNames: shared.file ? [...new Set([...config.fileNames, shared.file])] : config.fileNames,
-            options: { ...config.options, noEmit: true },
-            ...(this.program ? { oldProgram: this.program } : {}),
-        });
+        const program = this.programOf(shared.file ? [...new Set([...config.fileNames, shared.file])] : config.fileNames,
+                                       { ...config.options, noEmit: true });
         this.program = program;
         const checker = program.getTypeChecker();
         const conflict = shared.conflict(program);

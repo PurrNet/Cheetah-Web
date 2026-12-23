@@ -160,10 +160,19 @@ export interface Lowered {
 export declare class Frontend {
     private program;
     private readonly root;
+    /** The files of the last program as TypeScript parsed them, with `parsedAs`, the compiler options it did it by. */
+    private parsed;
+    private parsedAs;
     /** `root`: the project's folder, where its tsconfig.json is. */
     constructor(root: string);
     /** tsconfig.json's root files, with the shared library's declarations: what a new lowering would start from. */
     rootNames(shared: Shared): string[];
+    /**
+     * The project as TypeScript reads it now. A file that didn't change since the last program isn't read or parsed
+     * again: a save changes one, and the rest are mostly declarations (the DOM's, Three.js's). What an import means is
+     * asked again each time, as a file or a package may have come since.
+     */
+    private programOf;
     /** Each file the last lowering read: its program's, tsconfig.json, and the assets it sampled. */
     inputs(lowered: Lowered): string[];
     lower(settings: Settings, shared?: Shared): Lowered;

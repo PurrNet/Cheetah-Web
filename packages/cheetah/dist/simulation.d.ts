@@ -5,7 +5,7 @@ import { Quat, Vec3 } from "./math.js";
 import { FramePacket, PacketEntity } from "./packet.js";
 import { ComponentRows } from "./rows.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
-import { type SchemaEnum, type SchemaType } from "./values.js";
+import { type FieldAt, type SchemaEnum, type SchemaType } from "./values.js";
 /** Time travel options for `Simulation.load`. */
 export interface TimeTravelOptions {
     /** Seconds of recent ticks to keep for scrubbing and recording. 0 turns it off. */
@@ -251,20 +251,13 @@ export declare class Simulation implements SimulatedHost {
     private readonly definedObjects;
     /** @internal Incremented whenever `applySchema` runs, invalidating inline type caches on getters. */
     schemaGen: number;
-    private readonly componentTypeCache;
+    /** The fields bound classes read, by component and name (fieldAt), and those every entity's place is read by. */
+    private readonly fields;
+    private place;
     private readonly singletonTypeCache;
     private classGen;
-    private pageExports;
-    private packetBuffer;
-    private packetAt;
-    private packetSize;
-    private packetTick;
-    private packetAlphaBits;
-    private packetCount;
-    private transformNumber;
-    private body3dNumber;
-    private body2dNumber;
-    private ownerNumber;
+    /** The first byte of the packet in hand, which is there no more once the program's memory grew (its buffer is another then). */
+    private inHand;
     /** The game's PurrPageCamera, where an input's sample reads `devices.camera` or `devices.screen`; -1 for none. */
     private cameraNumber;
     /** The camera the page draws with (pageCamera): clip space to the world by columns, where it is, the way it looks. */
@@ -483,11 +476,19 @@ export declare class Simulation implements SimulatedHost {
     private syncPacket;
     /** Each match gone from since the last frame (one left for another it started or joined isn't counted). One that ended in a frame where another began is heard as left. */
     private hearDisconnects;
-    private takePacketSnapshot;
-    /** Re-parses if a background frame rewrote the packet buffer in WASM memory before the page's next `frame()`. */
-    private ensureFreshPacket;
+    private takeInHand;
+    /**
+     * @internal What the page is about to read is there. The program writes the packet in its frames alone, and purr.js calls
+     * backgroundFrame() after each one that isn't the page's own, so it's this frame's; but where the program has one
+     * thread, its memory growing (as a command is sent) leaves the bytes in another buffer, and they're found there.
+     */
+    protected atHand(): void;
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
     private hear;
+    /** What `event` carries, a record of its fields made once for all who hear it. */
+    private valuesHeard;
+    private lastHeard;
+    private lastValues;
     /**
      * Which bound class an entity is of, as it first shows: the deepest whose component it has (an entity of Harvester,
      * which extends Unit, has both components, and is a Harvester).
@@ -496,6 +497,8 @@ export declare class Simulation implements SimulatedHost {
     /** The entity's class, found now where it wasn't yet (a reference read before the entity's first frame here). */
     private classOf;
     private bindHearers;
+    /** What a handler of `type`'s events is called with: the event, its fields read from the packet one by one. */
+    private eventsOf;
     /** The page's object for a match `PacketEntity`, cached directly on the entity while bound classes haven't changed. */
     private entityObject;
     /**
@@ -522,6 +525,8 @@ export declare class Simulation implements SimulatedHost {
      * class where that's `type` or a class under it (sim.entities(Unit) gives a Harvester its Harvester object).
      */
     objectOf(asked: Function, entity: PacketEntity): Simulated;
+    /** `entity`'s object of exactly `type`, made once. */
+    private madeObject;
     /**
      * `entity`'s `component` as of the last frame, blended between ticks, or undefined. Each call returns a new object, so
      * don't keep it across frames.
@@ -546,12 +551,10 @@ export declare class Simulation implements SimulatedHost {
      * `kind`, where given, is the one it must be.
      */
     typeNumber(type: ComponentOf<unknown> | Singleton | Command | string, asking: string, kind?: "component" | "singleton" | "command"): number;
-    /** @internal SimulatedHost's: resolves and caches a bound component's schema type number. */
-    componentType(component: Component): number;
-    /** @internal SimulatedHost's: an entity's component by schema type number, read once a frame. */
-    cachedByType(entity: object, type: number): Record<string, unknown> | undefined;
-    /** @internal SimulatedHost's: an entity's component, as the last frame showed it, read once a frame. */
-    valuesOf(entity: object, component: Component): Record<string, unknown> | undefined;
+    /** @internal SimulatedHost's. */
+    fieldAt(component: Component, name: string): FieldAt | null;
+    /** @internal SimulatedHost's: read from the packet in place, so a number costs no object. */
+    fieldOf(entity: object, field: FieldAt | null): unknown;
     /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     /** @internal SimulatedHost's: one of an entity's built-in components, with the members TypeScript has of it. */
@@ -563,16 +566,15 @@ export declare class Simulation implements SimulatedHost {
     /** @internal Resolve the link on demand, preserving the page object's identity. */
     parentOf(entity: object): Entity | null;
     /** @internal Packet transforms are relative to the parent. */
-    localPlaceOf(entity: object): {
-        localPosition: Vec3;
-        localRotation: Quat;
-        localScale: Vec3;
-    } | undefined;
-    /** @internal SimulatedHost's: an entity's Transform, or its Box3D.Body / Box2D.Body pose, blended between ticks. */
-    placeOf(entity: object): {
-        position: Vec3;
-        rotation: Quat;
-    } | undefined;
+    localPositionOf(entity: object): Vec3 | undefined;
+    /** @internal */
+    localRotationOf(entity: object): Quat | undefined;
+    /** @internal */
+    localScaleOf(entity: object): Vec3 | undefined;
+    /** @internal SimulatedHost's: by its Transform and its parents', or its Box3D.Body's or Box2D.Body's, blended between ticks. */
+    positionOf(entity: object): Vec3 | undefined;
+    /** @internal SimulatedHost's: as positionOf. */
+    rotationOf(entity: object): Quat | undefined;
     /** @internal SimulatedHost's: the entity's Owner's player, 0 for none. */
     ownerOf(entity: object): number;
     /** @internal SimulatedHost's. */
