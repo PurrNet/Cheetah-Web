@@ -119,6 +119,11 @@ export interface LoadOptions {
      * Three.js's `matrixWorld` and `projectionMatrixInverse` will do.
      */
     readonly camera?: { readonly matrixWorld: { readonly elements: ArrayLike<number> }; readonly projectionMatrixInverse: { readonly elements: ArrayLike<number> } };
+    /**
+     * How softly objects move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice
+     * as long, 0 jumps at once. Changes only what this page shows. Default: 1.
+     */
+    readonly correctionSmoothing?: number;
     /** Runs every tick twice and reports fields that differ, to find nondeterministic code. */
     readonly desyncCheck?: boolean;
     /** Keeps recent ticks and records the match for time travel (`sim.pause()`, `sim.showTick(...)`, `sim.recording()`). */
@@ -211,23 +216,42 @@ export interface PageExports {
     purr_page_view(): number;
     purr_page_view_size(): number;
     purr_page_view_want?(bits: number, types: number, prefabs: number): void;
-    purr_page_view_again?(): number;
-    purr_page_desync_check?(on: number): void;
     purr_page_travel?(): number;
-    purr_page_travel_keep?(seconds: number): void;
-    purr_page_pause?(paused: number): number;
-    purr_page_step?(): number;
-    purr_page_show?(tick: number): number;
-    purr_page_continue?(): number;
     purr_page_recording?(): number;
     purr_page_recording_size?(): number;
     purr_page_replay?(data: number, size: number): number;
-    purr_page_replay_end?(): void;
     purr_page_inspect?(): number;
     purr_page_inspect_size?(): number;
     purr_page_checkpoint_save?(): number;
     purr_page_checkpoint_size?(): number;
     purr_page_checkpoint_load?(data: number, size: number): number;
+    // The calls of plain values (tools/embed_api.mjs)
+    // <embed_api page>
+    purr_page_view_again?(): number;
+    purr_page_view_pass?(pass: number): number;
+    purr_page_travel_keep?(seconds: number): void;
+    purr_page_pause?(paused: number): number;
+    purr_page_step?(): number;
+    purr_page_show?(tick: number): number;
+    purr_page_continue?(): number;
+    purr_page_replay_end?(): void;
+    purr_page_background?(on: number): void;
+    purr_page_desync_check?(on: number): void;
+    purr_page_correction_smoothing?(scale: number): void;
+    purr_page_network_supply?(supplied: number, datagram: number): void;
+    purr_page_tick_rate?(rate: number): void;
+    purr_page_consensus_snapshot_bytes?(): number;
+    purr_page_consensus_ready?(): number;
+    purr_page_consensus_margin?(): number;
+    purr_page_consensus_worlds?(): number;
+    purr_page_consensus_omit?(): number;
+    purr_page_consensus_trip?(): number;
+    purr_page_consensus_rate?(): number;
+    purr_page_network_peer?(serial: number, peer: number, connected: number): number;
+    purr_page_network_self?(number: number): void;
+    purr_page_authenticates?(who: number): void;
+    purr_page_proof_wanted?(): number;
+    // </embed_api>
     // A dev server's builds alone have these
     purr_page_carry?(): number;
     purr_page_carry_size?(): number;
@@ -245,8 +269,6 @@ export interface PageExports {
     purr_page_console?(at: number, mode: number): number;
     purr_page_buffer(size: number): number;
     purr_page_request?(kind: number, text: number, port: number): number;
-    purr_page_authenticates?(who: number): void;
-    purr_page_proof_wanted?(): number;
     purr_page_prove?(proof: number, size: number): void;
     purr_page_prove_failed?(message: number): void;
     purr_page_check_next?(): number;
@@ -525,6 +547,7 @@ export class Simulation implements SimulatedHost {
     private readonly options: LoadOptions;
     private readonly previousHashes = new Set<string>();
     private desyncCheckOn = false;
+    private smoothing = 1;
     private timeTravelKeepSeconds = 0;
     private readonly devices: PageDevices;
     private readonly detachConsole?: () => void;
@@ -604,6 +627,7 @@ export class Simulation implements SimulatedHost {
         this.applySchema(schema);
         this.authenticate(); // Before its first frame: the match it starts with asks too
         if (options.desyncCheck) this.setDesyncCheck(true);
+        if (options.correctionSmoothing !== undefined) this.correctionSmoothing = options.correctionSmoothing;
         if (options.checkpoint && options.checkpoint.byteLength > 0) {
             this.loadCheckpoint(options.checkpoint);
         }
@@ -618,6 +642,20 @@ export class Simulation implements SimulatedHost {
         this.authentication = authenticator
             ? new Authentication(authenticator, { exports: () => this.page.exports(), memory: () => this.page.memory() }) : null;
         this.disconnects = 0;
+    }
+
+    /**
+     * How softly objects move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice
+     * as long, 0 jumps at once. Changes only what this page shows.
+     */
+    get correctionSmoothing(): number {
+        return this.smoothing;
+    }
+
+    set correctionSmoothing(scale: number) {
+        this.check();
+        this.smoothing = scale;
+        this.page.exports()?.purr_page_correction_smoothing?.(scale);
     }
 
     /** Turns the desync check on or off. It runs each tick twice and reports fields that differ. */
@@ -811,6 +849,7 @@ export class Simulation implements SimulatedHost {
         this.applySchema(schema);
         this.authenticate();
         if (this.desyncCheckOn) this.setDesyncCheck(true);
+        if (this.smoothing !== 1) this.correctionSmoothing = this.smoothing;
         // The match goes on in the room it's in: a player joins it again as who they were, and a server's players come
         // back to it. The edits of the match are heard from before the first frame, as its players may be here already.
         const carried = room && this.pass(carry!, (at, size) => page.exports()!.purr_page_carried!(at, size) !== 0);
@@ -1025,7 +1064,7 @@ export class Simulation implements SimulatedHost {
 
     /** @internal The options load takes. */
     static readonly optionNames: readonly string[] = [
-        "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "desyncCheck", "timeTravel", "checkpoint",
+        "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "timeTravel", "checkpoint",
     ];
 
     /** @internal A binding's options, checked by its class. */

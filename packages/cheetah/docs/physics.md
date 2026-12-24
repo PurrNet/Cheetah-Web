@@ -69,7 +69,7 @@ once, as a top-level `const` (PTS0002), and spawn in simulated code. A car's whe
 | `impulse`, `angularImpulse`, `force`, `torque` | A push given in this tick's step |
 | `mass`, `gravityScale`, `linearDamping`, `angularDamping` | How it falls and slows; a `mass` of 0 is what its colliders weigh by their `density` |
 | `lockPositionX` ... `lockRotationZ` | Axes it doesn't move or turn along |
-| `bullet` | Swept against every body, so it can't pass through a thin one |
+| `bullet` | Swept against every body, other bullets included, so it can't pass through a thin one. Set it on whichever body is fast |
 | `layer`, `mask`, `group` | What it meets (Layers, below) |
 | `asleep`, `sleeping`, `sleepSpeed`, `enabled` | Starts asleep; may sleep at all; below what speed; in the physics at all |
 

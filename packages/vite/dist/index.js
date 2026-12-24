@@ -9,12 +9,12 @@
 //   import purr from "@purrnet/vite";
 //   export default { plugins: [purr()] };
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import MagicString from "magic-string";
 import { authenticatorFile, namedInPage } from "./authenticator.js";
 import { BuildCache, outputFiles, toolKey } from "./cache.js";
-import { PUBLISHER, register, SignIn } from "./consensus.js";
+import { PUBLISHER, register, sendReplay, SignIn } from "./consensus.js";
 import { Edits } from "./edits.js";
 import { Frontend, writeAssets } from "./lower/index.js";
 import { optionText } from "./lower/loads.js";
@@ -330,12 +330,42 @@ export default function purr(options = {}) {
         if (!projects.size || registeredBuild === build)
             return;
         registeredBuild = build;
+        const offers = [];
         for (const project of projects) {
             const why = await register({ project, build, players }, () => "Nobody is signed in to PurrNet on this machine. Start the dev server and call " +
                 `Session.open() in the page once, which gives a link to sign in, then build again. On a build machine, set ${PUBLISHER} to the ` +
-                "project's publisher token.", process.env[PUBLISHER]);
+                "project's publisher token.", process.env[PUBLISHER], offer => offers.push(offer));
             if (why)
                 unregistered(why);
+        }
+        if (offers.length)
+            await sendReplays(build, offers);
+    }
+    /** The file purrnet.dev plays what `vite build` made again with, to each project that wants it. */
+    async function sendReplays(build, offers) {
+        const file = join(generated, "replay.prw");
+        const problems = new Set();
+        try {
+            const args = ["replay", generated, "--simulation", build, "-o", file, ...(shared?.packageArgs ?? []),
+                ...(modeFor("build") === "debug" ? ["--dev"] : [])];
+            const made = await run(await findPurr(options.purr, config.root), args, config.root);
+            if (made.code !== 0)
+                problems.add(`purr couldn't build it:\n${projectPaths(made.output, config.root, generated).trim()}\n`);
+            else
+                for (const offer of offers)
+                    problems.add(await sendReplay(offer, file));
+        }
+        catch (error) {
+            problems.add(error.message);
+        }
+        finally {
+            rmSync(file, { force: true });
+        }
+        problems.delete("");
+        if (problems.size)
+            registeredBuild = ""; // The next build of a `--watch` asks again
+        for (const why of problems) {
+            logger.warn(prefixed(`this build's Consensus matches can be played, but not watched on purrnet.dev yet: ${why} Build again to send the replay file.`), { timestamp: true });
         }
     }
     /** The page (every one, when none is said) takes the project's newest build. */

@@ -204,6 +204,7 @@ export class Simulation {
     options;
     previousHashes = new Set();
     desyncCheckOn = false;
+    smoothing = 1;
     timeTravelKeepSeconds = 0;
     devices;
     detachConsole;
@@ -284,6 +285,8 @@ export class Simulation {
         this.authenticate(); // Before its first frame: the match it starts with asks too
         if (options.desyncCheck)
             this.setDesyncCheck(true);
+        if (options.correctionSmoothing !== undefined)
+            this.correctionSmoothing = options.correctionSmoothing;
         if (options.checkpoint && options.checkpoint.byteLength > 0) {
             this.loadCheckpoint(options.checkpoint);
         }
@@ -297,6 +300,18 @@ export class Simulation {
         this.authentication = authenticator
             ? new Authentication(authenticator, { exports: () => this.page.exports(), memory: () => this.page.memory() }) : null;
         this.disconnects = 0;
+    }
+    /**
+     * How softly objects move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice
+     * as long, 0 jumps at once. Changes only what this page shows.
+     */
+    get correctionSmoothing() {
+        return this.smoothing;
+    }
+    set correctionSmoothing(scale) {
+        this.check();
+        this.smoothing = scale;
+        this.page.exports()?.purr_page_correction_smoothing?.(scale);
     }
     /** Turns the desync check on or off. It runs each tick twice and reports fields that differ. */
     setDesyncCheck(on) {
@@ -491,6 +506,8 @@ export class Simulation {
         this.authenticate();
         if (this.desyncCheckOn)
             this.setDesyncCheck(true);
+        if (this.smoothing !== 1)
+            this.correctionSmoothing = this.smoothing;
         // The match goes on in the room it's in: a player joins it again as who they were, and a server's players come
         // back to it. The edits of the match are heard from before the first frame, as its players may be here already.
         const carried = room && this.pass(carry, (at, size) => page.exports().purr_page_carried(at, size) !== 0);
@@ -707,7 +724,7 @@ export class Simulation {
     }
     /** @internal The options load takes. */
     static optionNames = [
-        "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "desyncCheck", "timeTravel", "checkpoint",
+        "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "timeTravel", "checkpoint",
     ];
     /** @internal A binding's options, checked by its class. */
     static checkOwnOptions(_options) { }

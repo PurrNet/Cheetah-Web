@@ -501,6 +501,7 @@ along −Z and on the left when it looks along +Z.
 | `projectKey` | The PurrNet project's public key, for rooms on PurrLay. Without it, rooms work on the dev server's pages and on a [temporary link](https://purrnet.github.io/Cheetah/share-link.html?engine=web) only |
 | `hosting` | `"consensus"` (default), a room no player hosts ([Consensus rooms](#consensus-rooms)), or `"player-hosted"` |
 | `region` | Where a Consensus room opens, like `"france"`. Default: the region that answers first |
+| `correctionSmoothing` | How softly objects move to their right place after a wrong prediction: `1` (default) adapts to the player's ping, `2` takes twice as long, `0` jumps at once. Only what this page shows |
 | `desyncCheck` | Runs every tick twice and reports fields that differ as errors in the console, to find nondeterministic code |
 | `timeTravel` | `{ keepSeconds }`: keeps recent ticks for `pause()`, `showTick(...)`, `recording()` |
 | `checkpoint` | Bytes from `sim.saveCheckpoint()` to start from |
@@ -515,6 +516,7 @@ The simulation, on the page:
 | `get(entity, Foo, "hp")` | One field of `Foo` on `entity`, `undefined` where it has no `Foo`. `get(entity, Foo)` gives all of them, in an object made at each call |
 | `camera(camera)` | Names the camera the page draws with from the next frame on, as the `camera` option; call it again to switch |
 | `status` | The session ([above](#multiplayer-sessions)) |
+| `correctionSmoothing` | As the option: read it, or set it while running |
 | `setDesyncCheck(on)`, `setTimeTravel(keepSeconds)` | As the options, while running |
 | `pause()`, `resume()`, `step()`, `showTick(tick)`, `continueFromHere()`, `travel` | Time travel |
 | `recording()`, `replay(bytes)`, `endReplay()` | A `.purrrec` recording |

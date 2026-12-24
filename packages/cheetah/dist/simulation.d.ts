@@ -82,6 +82,11 @@ export interface LoadOptions {
             readonly elements: ArrayLike<number>;
         };
     };
+    /**
+     * How softly objects move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice
+     * as long, 0 jumps at once. Changes only what this page shows. Default: 1.
+     */
+    readonly correctionSmoothing?: number;
     /** Runs every tick twice and reports fields that differ, to find nondeterministic code. */
     readonly desyncCheck?: boolean;
     /** Keeps recent ticks and records the match for time travel (`sim.pause()`, `sim.showTick(...)`, `sim.recording()`). */
@@ -160,23 +165,39 @@ export interface PageExports {
     purr_page_view(): number;
     purr_page_view_size(): number;
     purr_page_view_want?(bits: number, types: number, prefabs: number): void;
-    purr_page_view_again?(): number;
-    purr_page_desync_check?(on: number): void;
     purr_page_travel?(): number;
-    purr_page_travel_keep?(seconds: number): void;
-    purr_page_pause?(paused: number): number;
-    purr_page_step?(): number;
-    purr_page_show?(tick: number): number;
-    purr_page_continue?(): number;
     purr_page_recording?(): number;
     purr_page_recording_size?(): number;
     purr_page_replay?(data: number, size: number): number;
-    purr_page_replay_end?(): void;
     purr_page_inspect?(): number;
     purr_page_inspect_size?(): number;
     purr_page_checkpoint_save?(): number;
     purr_page_checkpoint_size?(): number;
     purr_page_checkpoint_load?(data: number, size: number): number;
+    purr_page_view_again?(): number;
+    purr_page_view_pass?(pass: number): number;
+    purr_page_travel_keep?(seconds: number): void;
+    purr_page_pause?(paused: number): number;
+    purr_page_step?(): number;
+    purr_page_show?(tick: number): number;
+    purr_page_continue?(): number;
+    purr_page_replay_end?(): void;
+    purr_page_background?(on: number): void;
+    purr_page_desync_check?(on: number): void;
+    purr_page_correction_smoothing?(scale: number): void;
+    purr_page_network_supply?(supplied: number, datagram: number): void;
+    purr_page_tick_rate?(rate: number): void;
+    purr_page_consensus_snapshot_bytes?(): number;
+    purr_page_consensus_ready?(): number;
+    purr_page_consensus_margin?(): number;
+    purr_page_consensus_worlds?(): number;
+    purr_page_consensus_omit?(): number;
+    purr_page_consensus_trip?(): number;
+    purr_page_consensus_rate?(): number;
+    purr_page_network_peer?(serial: number, peer: number, connected: number): number;
+    purr_page_network_self?(number: number): void;
+    purr_page_authenticates?(who: number): void;
+    purr_page_proof_wanted?(): number;
     purr_page_carry?(): number;
     purr_page_carry_size?(): number;
     purr_page_carried?(data: number, size: number): number;
@@ -193,8 +214,6 @@ export interface PageExports {
     purr_page_console?(at: number, mode: number): number;
     purr_page_buffer(size: number): number;
     purr_page_request?(kind: number, text: number, port: number): number;
-    purr_page_authenticates?(who: number): void;
-    purr_page_proof_wanted?(): number;
     purr_page_prove?(proof: number, size: number): void;
     purr_page_prove_failed?(message: number): void;
     purr_page_check_next?(): number;
@@ -295,6 +314,7 @@ export declare class Simulation implements SimulatedHost {
     private readonly options;
     private readonly previousHashes;
     private desyncCheckOn;
+    private smoothing;
     private timeTravelKeepSeconds;
     private readonly devices;
     private readonly detachConsole?;
@@ -353,6 +373,12 @@ export declare class Simulation implements SimulatedHost {
     /** @internal Made by load(), through create(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions);
     private authenticate;
+    /**
+     * How softly objects move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice
+     * as long, 0 jumps at once. Changes only what this page shows.
+     */
+    get correctionSmoothing(): number;
+    set correctionSmoothing(scale: number);
     /** Turns the desync check on or off. It runs each tick twice and reports fields that differ. */
     setDesyncCheck(on: boolean): void;
     /** Keeps the last `keepSeconds` of ticks for time travel and recording. 0 turns it off. */

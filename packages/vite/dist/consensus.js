@@ -1,6 +1,7 @@
 // The builds a project's Consensus rooms take (notes/standalone-consensus.md): registered with purrnet.dev by the dev
 // server, as a page opens a room, and by `vite build`, as it builds. Sent with the account signed in on this machine, or
 // on a build machine with the project's publisher token. The page never has either.
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
@@ -9,6 +10,7 @@ import { join } from "node:path";
 export const PUBLISHER = "PURR_CONSENSUS_PUBLISHER_TOKEN";
 const KEY = /^[0-9a-f]{64}$/;
 const SECONDS = 15;
+const UPLOAD_SECONDS = 90; // purrnet.dev waits as long for a replay file
 const SIGN_IN_SECONDS = 600;
 /** purrnet.dev, or a test's own. */
 function site() {
@@ -40,8 +42,11 @@ function keep(key) {
     writeFileSync(file, JSON.stringify({ apiKey: key }) + "\n", { mode: 0o600 });
     chmodSync(file, 0o600); // One written before keeps its mode
 }
-/** Registers a build with its project. "" or why it isn't registered, with what to do; `signIn` says how to sign in. */
-export async function register(game, signIn, publisher = "") {
+/**
+ * Registers a build with its project. "" or why it isn't registered, with what to do; `signIn` says how to sign in.
+ * `vite build` gives `offered`, which hears that purrnet.dev wants the build's replay file.
+ */
+export async function register(game, signIn, publisher = "", offered) {
     if (!isKey(game.project, "pk_pub_")) {
         return "Consensus needs a PurrNet project. Create one on purrnet.dev and give Simulation.load its public key " +
             "(pk_pub_ and 64 letters and digits) as projectKey.";
@@ -60,7 +65,8 @@ export async function register(game, signIn, publisher = "") {
         // No redirect is followed: the key goes to purrnet.dev alone
         const answer = await fetch(`${site()}/api/editor/consensus/builds`, {
             method: "POST", redirect: "error", signal: AbortSignal.timeout(SECONDS * 1000),
-            headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json", "Accept": "application/json", "x-purr-platform": "web" },
+            headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json", "Accept": "application/json", "x-purr-platform": "web",
+                ...(offered && { "x-purr-replay-accept": "wasm-v1" }) },
             body: JSON.stringify({ projectKey: game.project, build: game.build, maxPlayers: game.players }),
         });
         status = answer.status;
@@ -71,8 +77,12 @@ export async function register(game, signIn, publisher = "") {
     }
     switch (status) {
         case 200:
-            return said?.build === game.build && said.maxPlayers === game.players ? ""
-                : "purrnet.dev answered without the registered build. Try again in a moment.";
+            if (said?.build !== game.build || said.maxPlayers !== game.players)
+                return "purrnet.dev answered without the registered build. Try again in a moment.";
+            if (offered && said.format === "wasm-v1" && said.platform === "web" && typeof said.uploadToken === "string" && KEY.test(said.uploadToken)) {
+                offered({ game, key: token, token: said.uploadToken, limit: Number(said.uploadLimit) || 0 });
+            }
+            return "";
         case 401:
             return publisher ? `purrnet.dev didn't accept ${PUBLISHER}. Check that the token wasn't revoked.` : signIn();
         case 403:
@@ -83,6 +93,26 @@ export async function register(game, signIn, publisher = "") {
             return "Too many builds were registered in a short time. Wait a minute and try again.";
         default:
             return `purrnet.dev answered HTTP ${status}. Try again in a moment.`;
+    }
+}
+/** Sends the file purrnet.dev plays a build's Consensus matches again with (`purr replay`). "" or why it isn't there. */
+export async function sendReplay(offer, file) {
+    const bytes = readFileSync(file), megabytes = (size) => (size / 1048576).toFixed(1);
+    if (bytes.length > offer.limit) {
+        return `The replay file, the match with the assets it reads, is ${megabytes(bytes.length)} MB, and purrnet.dev takes ` +
+            `${megabytes(offer.limit)} MB. Read smaller assets in simulated code.`;
+    }
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    try {
+        const answer = await fetch(`${site()}/api/editor/consensus/player`, {
+            method: "POST", redirect: "error", signal: AbortSignal.timeout(UPLOAD_SECONDS * 1000), body: bytes,
+            headers: { "Authorization": `Bearer ${offer.key}`, "Content-Type": "application/octet-stream", "project_key": offer.game.project,
+                "build": offer.game.build, "x-purr-platform": "web", "x-purr-format": "wasm-v1", "x-purr-upload": offer.token, "x-purr-sha256": digest },
+        });
+        return answer.status === 201 && await answer.text() === digest ? "" : `purrnet.dev didn't take the replay file (HTTP ${answer.status}).`;
+    }
+    catch {
+        return "Couldn't reach purrnet.dev to send the replay file. Check the connection.";
     }
 }
 /**

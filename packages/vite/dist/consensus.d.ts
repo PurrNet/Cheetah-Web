@@ -11,8 +11,20 @@ export interface GameBuild {
     readonly build: string;
     readonly players: number;
 }
-/** Registers a build with its project. "" or why it isn't registered, with what to do; `signIn` says how to sign in. */
-export declare function register(game: GameBuild, signIn: () => string | Promise<string>, publisher?: string): Promise<string>;
+/** purrnet.dev wants a build's replay file (sendReplay): for whom, and up to how many bytes. */
+export interface ReplayOffer {
+    readonly game: GameBuild;
+    readonly key: string;
+    readonly token: string;
+    readonly limit: number;
+}
+/**
+ * Registers a build with its project. "" or why it isn't registered, with what to do; `signIn` says how to sign in.
+ * `vite build` gives `offered`, which hears that purrnet.dev wants the build's replay file.
+ */
+export declare function register(game: GameBuild, signIn: () => string | Promise<string>, publisher?: string, offered?: (offer: ReplayOffer) => void): Promise<string>;
+/** Sends the file purrnet.dev plays a build's Consensus matches again with (`purr replay`). "" or why it isn't there. */
+export declare function sendReplay(offer: ReplayOffer, file: string): Promise<string>;
 /**
  * Signing in from a dev server, which opens no browser by itself: a link to purrnet.dev, whose page hands the account's
  * key to a listener on this machine once the person signed in there. One link at a time, which lasts ten minutes.
