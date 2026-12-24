@@ -3,7 +3,7 @@
 import ts from "@typescript/typescript6";
 import { parseAnimatorController, } from "./animator.js";
 import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, articled, CARRIED, docOf, problemAt, purrType, purrWord, sameType, spoken, holdsText, holdsWheel, WHEEL, } from "./model.js";
-import { PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, } from "./physics.js";
+import { PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, physicsComponentSpec, } from "./physics.js";
 import { isWheel, WHEEL_STRUCTS, wheelsOf, wheelStruct } from "./wheels.js";
 // The page binds these types by their original names. Unlike field names they cannot be escaped.
 const reservedTypes = new Set([
@@ -108,6 +108,12 @@ export class Classes {
     usesNavigation = false;
     usesChunks = false;
     parenting = false;
+    /** The game names a Body's `layer`, `mask` or `group` anywhere, so every body says what its are (CollisionFilter). */
+    usesLayers = false;
+    /** ...and one is set as the game runs or by a spawn, which every collider of the body then follows (FiltersAsBody). */
+    setsLayers = false;
+    /** A Body's member that is BodySettings' is named (`body.force`, `body.lockRotationX`), so every 3D body has them. */
+    usesBodySettings = false;
     usesBehaviorTrees = false;
     usesAnimator = false;
     /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
@@ -194,6 +200,8 @@ export class Classes {
         // Scan files for Physics3D/Physics2D usage (e.g. queries/joints/gravity in methods) before ordering checks
         for (const file of files)
             this.scanPhysics(file);
+        for (const file of files)
+            this.scanBodies(file);
         // Those above a class first, so an override knows what it replaces
         const depth = (c) => { let n = 0; for (let at = c.base; at; at = at.base)
             n++; return n; };
@@ -525,6 +533,41 @@ export class Classes {
                 this.usePhysics(2, node);
         }
         node.forEachChild(child => this.scanPhysics(child));
+    }
+    /** What the simulated files name of a Body that isn't its Body component's: a component the body must have to say it. */
+    scanBodies(node) {
+        const ofBody = (name, member) => {
+            const at = member?.declarations?.[0];
+            const owner = at?.parent && (ts.isClassDeclaration(at.parent) || ts.isInterfaceDeclaration(at.parent)) ? at.parent.name?.text : undefined;
+            if (owner !== "Body" && owner !== "BodyOptions" || !ownName(this.checker, member))
+                return null;
+            const target = physicsComponentSpec(3, "Body").fields[name.getText()]?.target;
+            return target === "filter" || target === "settings" ? target : null;
+        };
+        if (ts.isPropertyAccessExpression(node)) {
+            const target = ofBody(node.name, this.checker.getSymbolAtLocation(node.name));
+            if (target === "settings")
+                this.usesBodySettings = true;
+            if (target === "filter") {
+                this.usesLayers = true;
+                const at = node.parent;
+                if (ts.isBinaryExpression(at) && at.left === node && at.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+                    && at.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+                    || ts.isPrefixUnaryExpression(at) || ts.isPostfixUnaryExpression(at))
+                    this.setsLayers = true;
+            }
+        }
+        else if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isObjectLiteralExpression(node.parent)) {
+            const type = this.checker.getContextualType(node.parent);
+            const target = type && ofBody(node.name, this.checker.getPropertyOfType(this.checker.getNonNullableType(type), node.name.getText()));
+            if (target === "filter") {
+                this.usesLayers = true;
+                // Unit.spawn({ body: { layer: 2 } }), where new Physics3D.Body({ layer: 2 }) is the definition's own
+                if (!ts.isNewExpression(node.parent.parent))
+                    this.setsLayers = true;
+            }
+        }
+        node.forEachChild(child => this.scanBodies(child));
     }
     /** Keep the direct local pose fast path when no simulated method can parent an entity. */
     scanMatchFeatures() {

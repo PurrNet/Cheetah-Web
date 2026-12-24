@@ -77,6 +77,7 @@ export var Physics2D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.size = options.size ?? Vec2.one;
             this.offset = options.offset ?? Vec2.zero;
@@ -84,6 +85,7 @@ export var Physics2D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics2D.BoxCollider = BoxCollider;
@@ -96,6 +98,7 @@ export var Physics2D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.radius = options.radius ?? 0.5;
             this.offset = options.offset ?? Vec2.zero;
@@ -103,6 +106,7 @@ export var Physics2D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics2D.CircleCollider = CircleCollider;
@@ -116,6 +120,7 @@ export var Physics2D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.a = options.a ?? new Vec2(0, -0.5);
             this.b = options.b ?? new Vec2(0, 0.5);
@@ -124,6 +129,7 @@ export var Physics2D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics2D.CapsuleCollider = CapsuleCollider;
@@ -136,6 +142,7 @@ export var Physics2D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.points = [...(options.points ?? [])];
             this.radius = options.radius ?? 0;
@@ -143,6 +150,7 @@ export var Physics2D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics2D.PolygonCollider = PolygonCollider;
@@ -154,12 +162,14 @@ export var Physics2D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.a = options.a ?? new Vec2(-0.5, 0);
             this.b = options.b ?? new Vec2(0.5, 0);
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics2D.SegmentCollider = SegmentCollider;
@@ -170,11 +180,13 @@ export var Physics2D;
         friction;
         bounce;
         loop;
+        enabled;
         constructor(options = {}) {
             this.points = [...(options.points ?? [])];
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.loop = options.loop ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics2D.ChainCollider = ChainCollider;

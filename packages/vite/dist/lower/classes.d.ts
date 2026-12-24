@@ -44,6 +44,12 @@ export declare class Classes {
     usesNavigation: boolean;
     usesChunks: boolean;
     parenting: boolean;
+    /** The game names a Body's `layer`, `mask` or `group` anywhere, so every body says what its are (CollisionFilter). */
+    usesLayers: boolean;
+    /** ...and one is set as the game runs or by a spawn, which every collider of the body then follows (FiltersAsBody). */
+    setsLayers: boolean;
+    /** A Body's member that is BodySettings' is named (`body.force`, `body.lockRotationX`), so every 3D body has them. */
+    usesBodySettings: boolean;
     usesBehaviorTrees: boolean;
     usesAnimator: boolean;
     /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
@@ -109,6 +115,8 @@ export declare class Classes {
     /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
     bodyDimFor(cls: SimClass): PhysicsDim | null;
     private scanPhysics;
+    /** What the simulated files name of a Body that isn't its Body component's: a component the body must have to say it. */
+    private scanBodies;
     /** Keep the direct local pose fast path when no simulated method can parent an entity. */
     private scanMatchFeatures;
     private findEntity;

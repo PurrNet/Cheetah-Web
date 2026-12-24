@@ -13,7 +13,7 @@ import type { Out } from "./out.js";
 import {
     bodyTypePurr, jointCommonFields, jointSpec, mergeTilemapCells, physicsComponentFromOwn,
     physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS,
-    type PhysicsDim,
+    type PhysicsDim, type PhysicsFieldSpec,
 } from "./physics.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 import {
@@ -158,6 +158,16 @@ interface Value {
     readonly optional?: boolean | "null";
 }
 
+/** `!code`, as short as it's said. */
+function opposite(code: string): string {
+    return code === "true" ? "false" : code === "false" ? "true" : /^[\w.]+$/.test(code) ? `!${code}` : `!(${code})`;
+}
+
+/** A physics component's own field, read of `base`. */
+function fieldOf(base: string, field: PhysicsFieldSpec): string {
+    return field.not ? `(!${base}.${field.purr})` : `${base}.${field.purr}`;
+}
+
 function isWhole(value: Value): boolean {
     return value.type.k === "int" || value.whole !== undefined || value.rounded === true;
 }
@@ -166,6 +176,8 @@ function isWhole(value: Value): boolean {
 type Target = ({ kind: "plain"; code: string } | { kind: "edit"; component: string; entity: string; field: string }) & {
     type: PType;
     asLong?: boolean;
+    /** What's kept is the opposite (PhysicsFieldSpec.not). */
+    not?: boolean;
     /** A list's element (`items[i]`), or a place in one (`items[i].at.x`), which purr changes one plain field at a time. */
     element?: "is" | "in";
 };
@@ -1532,7 +1544,7 @@ export class Code {
                 `${left.getText()} = Math.trunc(${left.getText()} / ${right.getText()}).`);
         }
         const code = operator === "=" ? this.coerce(value, target.type, right) : this.operand(value, target.type, right);
-        let finalCode = target.asLong && !/^-?\d+$/.test(code) ? `long(${code})` : code;
+        let finalCode = target.asLong && !/^-?\d+$/.test(code) ? `long(${code})` : target.not ? opposite(code) : code;
         if (this.classes.parenting && ts.isPropertyAccessExpression(cleanLeft) && cleanLeft.name.text === "rotation"
             && (target.kind === "plain" ? target.code === "purrTransform.localRotation" : target.component === "Transform")) {
             if (target.kind === "edit" && !/^[\w.]+$/.test(target.entity)) {
@@ -1669,7 +1681,7 @@ export class Code {
                     }
                     if (field.target === "self") {
                         this.needs.param(local.componentParam.tsName, 2);
-                        return { kind: "plain", code: `${local.purr}.${field.purr}`, type: field.type };
+                        return { kind: "plain", code: `${local.purr}.${field.purr}`, type: field.type, ...(field.not ? { not: true } : {}) };
                     }
                     if (field.target === "capsule") {
                         if (this.capsuleParamName) {
@@ -1743,6 +1755,7 @@ export class Code {
                     field: field.purr,
                     type: field.type,
                     ...(field.asLong ? { asLong: true } : {}),
+                    ...(field.not ? { not: true } : {}),
                 };
             }
         }
@@ -2031,7 +2044,7 @@ export class Code {
         const field = spec.fields[node.name.text];
         if (!field) throw this.refuse("PTS0002", node.name, `Physics${dim}D.${tsName} has no field ${node.name.text}`);
         this.needs.world = 2;
-        return { kind: "edit", component: spec.purr, entity: part, field: field.purr, type: field.type };
+        return { kind: "edit", component: spec.purr, entity: part, field: field.purr, type: field.type, ...(field.not ? { not: true } : {}) };
     }
 
     /** Whether TypeScript has `node` as a wheel. */
@@ -3184,7 +3197,7 @@ export class Code {
                     }
                     if (field.target === "self") {
                         this.needs.param(local.componentParam.tsName, 1);
-                        return { code: `${local.purr}.${field.purr}`, type: field.type };
+                        return { code: fieldOf(local.purr, field), type: field.type };
                     }
                     if (field.target === "capsule") {
                         if (this.capsuleParamName) {
@@ -3288,7 +3301,7 @@ export class Code {
             const spec = physicsComponentSpec(value.type.dim, value.type.name);
             const field = spec?.fields[name];
             if (!field) break;
-            if (field.target === "self") return { code: `${value.code}.${field.purr}`, type: field.type };
+            if (field.target === "self") return { code: fieldOf(value.code, field), type: field.type };
             if (value.ownerEntity) {
                 this.needs.world = Math.max(this.needs.world, 1) as Access;
                 const comp = field.target === "capsule" ? "Capsule"
@@ -4409,14 +4422,16 @@ export class Code {
             for (const [k, expr] of merged) {
                 const f = spec.fields[k];
                 if (!f) throw this.refuse("PTS0002", expr, `Physics${bodySlot.dim}D.Body has no option ${k}`);
-                const rendered = this.renderPhysicsOption(expr, f.type, f.asLong);
+                const rendered = this.renderPhysicsField(expr, f);
                 if (f.target === "self") bodyFields.push(`${f.purr} = ${rendered}`);
                 else if (f.target === "filter") filterFields.push(`${f.purr} = ${rendered}`);
                 else settingsFields.push(`${f.purr} = ${rendered}`);
             }
             parts.push(bodyFields.length ? `Body { ${bodyFields.join(", ")} }` : "Body");
             if (filterFields.length) parts.push(`CollisionFilter { ${filterFields.join(", ")} }`);
+            else if (this.classes.usesLayers) parts.push("CollisionFilter");
             if (settingsFields.length) parts.push(`BodySettings { ${settingsFields.join(", ")} }`);
+            else if (this.classes.usesBodySettings && bodySlot.dim === 3) parts.push("BodySettings");
         } else if (controllerSlot) {
             const bodyFields: string[] = ["type = BodyType.Kinematic"];
             if (positionExpr) bodyFields.push(`position = ${this.typed(positionExpr, VEC3)}`);
@@ -4431,7 +4446,7 @@ export class Code {
             for (const [k, expr] of merged) {
                 const f = spec.fields[k];
                 if (!f) throw this.refuse("PTS0002", expr, `Physics3D.CharacterController has no option ${k}`);
-                const rendered = this.renderPhysicsOption(expr, f.type, f.asLong);
+                const rendered = this.renderPhysicsField(expr, f);
                 if (f.target === "capsule") capsuleFields.push(`${f.purr} = ${rendered}`);
                 else ctrlFields.push(`${f.purr} = ${rendered}`);
             }
@@ -4534,9 +4549,14 @@ export class Code {
 
     /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
     private renderPhysicsOption(expr: ts.Expression, type: PType, asLong?: boolean): string {
-        const val = this.expression(expr, type);
-        const code = this.coerce(val, type, expr);
+        const code = this.coerce(this.expression(expr, type), type, expr);
         return asLong && !/^-?\d+$/.test(code) ? `long(${code})` : code;
+    }
+
+    /** ...as the field of a physics component keeps it. */
+    private renderPhysicsField(expr: ts.Expression, field: PhysicsFieldSpec): string {
+        const code = this.renderPhysicsOption(expr, field.type, field.asLong);
+        return field.not ? opposite(code) : code;
     }
 
     private renderPhysicsComponent(dim: PhysicsDim, tsName: string, purrName: string, options: ReadonlyMap<string, ts.Expression>): string {
@@ -4545,7 +4565,7 @@ export class Code {
         for (const [k, expr] of options) {
             const f = spec.fields[k];
             if (!f) throw this.refuse("PTS0002", expr, `Physics${dim}D.${tsName} has no option ${k}`);
-            if (f.target === "self") fields.push(`${f.purr} = ${this.renderPhysicsOption(expr, f.type, f.asLong)}`);
+            if (f.target === "self") fields.push(`${f.purr} = ${this.renderPhysicsField(expr, f)}`);
         }
         return fields.length ? `${purrName} { ${fields.join(", ")} }` : purrName;
     }
@@ -4910,9 +4930,11 @@ export class Code {
             const filterFields: string[] = [];
             for (const [k, expr] of bodySlot.options) {
                 const f = spec.fields[k];
-                if (f?.target === "filter") filterFields.push(`${f.purr} = ${this.renderPhysicsOption(expr, f.type, f.asLong)}`);
+                if (f?.target === "filter") filterFields.push(`${f.purr} = ${this.renderPhysicsField(expr, f)}`);
             }
             if (filterFields.length) filterStr = `, CollisionFilter { ${filterFields.join(", ")} }`;
+            else if (this.classes.usesLayers) filterStr = ", CollisionFilter";
+            if (this.classes.setsLayers) filterStr += ", FiltersAsBody";
         }
         const attached = new Set<string>();
         const params: string[] = [];
@@ -4933,7 +4955,7 @@ export class Code {
                 const part = purrLocal(slot.key, this.classes.all);
                 params.push(`Entity<${isWheel(slot) ? WHEEL_COMPONENT : slot.purr}> ${part}`);
                 lines.push(`${part}.Add(Part { of = owner });`);
-                if (filterStr && !isWheel(slot)) lines.push(`${part}.Add(${filterStr.slice(2)});`);
+                if (filterStr && !isWheel(slot)) for (const comp of filterStr.slice(2).split(/, (?=CollisionFilter|FiltersAsBody)/)) lines.push(`${part}.Add(${comp});`);
             } else {
                 const comp = this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, slot.options);
                 lines.push(`Spawn(Part { of = owner }, ${comp}${filterStr});`);

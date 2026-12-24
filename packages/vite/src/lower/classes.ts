@@ -15,7 +15,7 @@ import {
     type SimField, type SimMethod, type SimParam, type SimState,
 } from "./model.js";
 import {
-    PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, type PhysicsDim,
+    PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, physicsComponentSpec, type PhysicsDim,
 } from "./physics.js";
 import { isWheel, WHEEL_STRUCTS, wheelsOf, wheelStruct, type PhysicsSlot } from "./wheels.js";
 
@@ -125,6 +125,12 @@ export class Classes {
     usesNavigation = false;
     usesChunks = false;
     parenting = false;
+    /** The game names a Body's `layer`, `mask` or `group` anywhere, so every body says what its are (CollisionFilter). */
+    usesLayers = false;
+    /** ...and one is set as the game runs or by a spawn, which every collider of the body then follows (FiltersAsBody). */
+    setsLayers = false;
+    /** A Body's member that is BodySettings' is named (`body.force`, `body.lockRotationX`), so every 3D body has them. */
+    usesBodySettings = false;
     usesBehaviorTrees = false;
     usesAnimator = false;
     /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
@@ -202,6 +208,7 @@ export class Classes {
         for (const file of files) ts.forEachChild(file, node => this.findEntity(file, node));
         // Scan files for Physics3D/Physics2D usage (e.g. queries/joints/gravity in methods) before ordering checks
         for (const file of files) this.scanPhysics(file);
+        for (const file of files) this.scanBodies(file);
         // Those above a class first, so an override knows what it replaces
         const depth = (c: SimClass) => { let n = 0; for (let at = c.base; at; at = at.base) n++; return n; };
         for (const cls of [...this.all].sort((a, b) => depth(a) - depth(b))) this.read(cls);
@@ -514,6 +521,37 @@ export class Classes {
             else if (own === "Physics2D") this.usePhysics(2, node);
         }
         node.forEachChild(child => this.scanPhysics(child));
+    }
+
+    /** What the simulated files name of a Body that isn't its Body component's: a component the body must have to say it. */
+    private scanBodies(node: ts.Node): void {
+        const ofBody = (name: ts.Node, member: ts.Symbol | undefined): "filter" | "settings" | null => {
+            const at = member?.declarations?.[0];
+            const owner = at?.parent && (ts.isClassDeclaration(at.parent) || ts.isInterfaceDeclaration(at.parent)) ? at.parent.name?.text : undefined;
+            if (owner !== "Body" && owner !== "BodyOptions" || !ownName(this.checker, member)) return null;
+            const target = physicsComponentSpec(3, "Body")!.fields[name.getText()]?.target;
+            return target === "filter" || target === "settings" ? target : null;
+        };
+        if (ts.isPropertyAccessExpression(node)) {
+            const target = ofBody(node.name, this.checker.getSymbolAtLocation(node.name));
+            if (target === "settings") this.usesBodySettings = true;
+            if (target === "filter") {
+                this.usesLayers = true;
+                const at = node.parent;
+                if (ts.isBinaryExpression(at) && at.left === node && at.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+                    && at.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+                    || ts.isPrefixUnaryExpression(at) || ts.isPostfixUnaryExpression(at)) this.setsLayers = true;
+            }
+        } else if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isObjectLiteralExpression(node.parent)) {
+            const type = this.checker.getContextualType(node.parent);
+            const target = type && ofBody(node.name, this.checker.getPropertyOfType(this.checker.getNonNullableType(type), node.name.getText()));
+            if (target === "filter") {
+                this.usesLayers = true;
+                // Unit.spawn({ body: { layer: 2 } }), where new Physics3D.Body({ layer: 2 }) is the definition's own
+                if (!ts.isNewExpression(node.parent.parent)) this.setsLayers = true;
+            }
+        }
+        node.forEachChild(child => this.scanBodies(child));
     }
 
     /** Keep the direct local pose fast path when no simulated method can parent an entity. */

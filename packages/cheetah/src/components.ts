@@ -45,12 +45,13 @@ export function componentView(host: SimulatedHost, entity: object, componentName
     const row = host.valuesByName(entity, componentName);
     if (!row) return componentName.endsWith("D.Body") ? Object.freeze({}) : undefined;
     const besides = BESIDE[componentName];
-    if (!besides && !("sensor" in row)) return row;
+    if (!besides && !("off" in row)) return row;
     let view = views.get(row);
     if (view) return view;
     const out: Record<string, unknown> = { ...row };
     if (typeof out.type === "string") out.type = out.type.toLowerCase(); // BodyType
     if ("sensor" in row) out.trigger = row.sensor;
+    if ("off" in row) out.enabled = !row.off; // A collider's
     if ("collisionFlags" in row) out.isGrounded = (Number(row.collisionFlags) & 4) !== 0;
     for (const { component, members } of besides ?? []) {
         const beside = host.valuesByName(entity, component);

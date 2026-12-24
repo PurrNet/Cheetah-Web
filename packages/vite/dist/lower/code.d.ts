@@ -347,6 +347,8 @@ export declare class Code {
     private partMaker;
     /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
     private renderPhysicsOption;
+    /** ...as the field of a physics component keeps it. */
+    private renderPhysicsField;
     private renderPhysicsComponent;
     /** Evaluates a compile-time constant TilemapCollider into greedy-merged `Box { ... }` Purr strings. */
     private tilemapBoxes;

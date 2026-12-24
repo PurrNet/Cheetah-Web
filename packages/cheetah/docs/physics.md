@@ -192,8 +192,46 @@ export const Spirit = defineEntity({
 });
 ```
 
-A body's `layer` is its bits, and its `mask` the layers it meets (`-1`, the default, meets every layer); two bodies
-meet where each one's mask has the other's layer. A query's `mask` says which layers it meets.
+A body's `layer` is its bits (`1`, unless you say), and its `mask` the layers it meets (`-1`, the default, meets every
+layer); two bodies meet where each one's mask has the other's layer. A query's `mask` says which layers it meets.
+Simulated code reads and sets them as the match runs (`body.layer = 2`), for every collider of the body.
+
+## A collider turned off
+
+**`collider.enabled`**, read and set in simulated code, of any collider: the entity's own, asked for by its type or its
+name, and another entity's. Off, nothing meets it and no query finds it; on again, it meets what its body's layer meets.
+It changes in the step of the tick that sets it. Each collider has a switch of its own.
+
+```ts
+import { defineEntity, Physics3D, simulate, Simulated, Vec3 } from "@purrnet/cheetah";
+
+export class Vault extends Simulated {
+    locked = true;
+
+    @simulate watch(door: Physics3D.BoxCollider, laser: Physics3D.CapsuleCollider) {
+        door.enabled = this.locked;
+        laser.enabled = this.locked;
+    }
+}
+
+export const BankVault = defineEntity({
+    vault: Vault,
+    body: new Physics3D.Body({ type: "static" }),
+    door: new Physics3D.BoxCollider({ size: new Vec3(2, 3, 0.2) }),
+    laser: new Physics3D.CapsuleCollider({ radius: 0.05, height: 4 }),
+    grate: new Physics3D.BoxCollider({ size: new Vec3(1, 1, 0.1), offset: new Vec3(3, 0, 0), enabled: false }), // starts off
+});
+
+export class Alarm extends Simulated {
+    @simulate static openAll() {
+        for (const vault of BankVault.findAll()) vault.grate.enabled = true; // another entity's
+    }
+}
+```
+
+A collider that is off, or a trigger, weighs nothing while another of the body's is on: the body's center of mass, how
+it turns, and its mass where you gave none are those of its solid colliders. A `CharacterController` has its own
+`enabled`.
 
 ## Touches
 

@@ -8,6 +8,8 @@ const ANY_ENTITY = { k: "entity", of: null };
 function self(purr, type) {
     return { purr, type, target: "self" };
 }
+/** A collider's `enabled`. */
+const ENABLED = { purr: "off", type: BOOL, target: "self", not: true };
 function filter(purr, asLong = false) {
     return { purr, type: INT, target: "filter", ...(asLong ? { asLong: true } : {}) };
 }
@@ -61,6 +63,7 @@ export const PHYSICS3D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     SphereCollider: {
@@ -72,6 +75,7 @@ export const PHYSICS3D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     CapsuleCollider: {
@@ -85,6 +89,7 @@ export const PHYSICS3D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     HullCollider: {
@@ -98,6 +103,7 @@ export const PHYSICS3D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     MeshCollider: {
@@ -110,6 +116,7 @@ export const PHYSICS3D_COMPONENTS = {
             rotation: self("rotation", QUAT),
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
+            enabled: ENABLED,
         },
     },
     // Its members are wheels.ts's: several aren't a field of the package's Wheel as it is
@@ -167,6 +174,7 @@ export const PHYSICS2D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     CircleCollider: {
@@ -178,6 +186,7 @@ export const PHYSICS2D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     CapsuleCollider: {
@@ -190,6 +199,7 @@ export const PHYSICS2D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     PolygonCollider: {
@@ -201,6 +211,7 @@ export const PHYSICS2D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     SegmentCollider: {
@@ -211,6 +222,7 @@ export const PHYSICS2D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             trigger: self("sensor", BOOL),
+            enabled: ENABLED,
         },
     },
     ChainCollider: {
@@ -220,6 +232,7 @@ export const PHYSICS2D_COMPONENTS = {
             friction: self("friction", FLOAT),
             bounce: self("bounce", FLOAT),
             loop: self("loop", BOOL),
+            enabled: ENABLED,
         },
     },
     TilemapCollider: {

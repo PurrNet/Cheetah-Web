@@ -112,6 +112,8 @@ export namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 2D box collider (`Box2D.Box`). */
@@ -124,6 +126,7 @@ export namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: BoxColliderOptions = {}) {
             this.size = options.size ?? Vec2.one;
@@ -132,6 +135,7 @@ export namespace Physics2D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -142,6 +146,8 @@ export namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 2D circle collider (`Box2D.Circle`). */
@@ -154,6 +160,7 @@ export namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: CircleColliderOptions = {}) {
             this.radius = options.radius ?? 0.5;
@@ -162,6 +169,7 @@ export namespace Physics2D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -173,6 +181,8 @@ export namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 2D capsule collider (`Box2D.Capsule`). */
@@ -186,6 +196,7 @@ export namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: CapsuleColliderOptions = {}) {
             this.a = options.a ?? new Vec2(0, -0.5);
@@ -195,6 +206,7 @@ export namespace Physics2D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -205,6 +217,8 @@ export namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 2D convex polygon collider (`Box2D.Polygon`, up to 8 vertices). */
@@ -217,6 +231,7 @@ export namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: PolygonColliderOptions = {}) {
             this.points = [...(options.points ?? [])];
@@ -225,6 +240,7 @@ export namespace Physics2D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -234,6 +250,8 @@ export namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 2D line segment collider (`Box2D.Segment`). */
@@ -245,6 +263,7 @@ export namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: SegmentColliderOptions = {}) {
             this.a = options.a ?? new Vec2(-0.5, 0);
@@ -252,6 +271,7 @@ export namespace Physics2D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -260,6 +280,8 @@ export namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly loop?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 2D one-sided chain collider (`Box2D.Chain`). */
@@ -270,12 +292,14 @@ export namespace Physics2D {
         friction: f32;
         bounce: f32;
         loop: boolean;
+        enabled: boolean;
 
         constructor(options: ChainColliderOptions = {}) {
             this.points = [...(options.points ?? [])];
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.loop = options.loop ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 

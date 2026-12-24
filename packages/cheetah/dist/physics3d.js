@@ -94,6 +94,7 @@ export var Physics3D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.size = options.size ?? Vec3.one;
             this.offset = options.offset ?? Vec3.zero;
@@ -102,6 +103,7 @@ export var Physics3D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics3D.BoxCollider = BoxCollider;
@@ -114,6 +116,7 @@ export var Physics3D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.radius = options.radius ?? 0.5;
             this.offset = options.offset ?? Vec3.zero;
@@ -121,6 +124,7 @@ export var Physics3D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics3D.SphereCollider = SphereCollider;
@@ -135,6 +139,7 @@ export var Physics3D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.radius = options.radius ?? 0.5;
             this.height = options.height ?? 2;
@@ -144,6 +149,7 @@ export var Physics3D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics3D.CapsuleCollider = CapsuleCollider;
@@ -158,6 +164,7 @@ export var Physics3D;
         friction;
         bounce;
         trigger;
+        enabled;
         constructor(options = {}) {
             this.vertices = [...(options.vertices ?? [])];
             this.scale = options.scale ?? Vec3.one;
@@ -167,6 +174,7 @@ export var Physics3D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics3D.HullCollider = HullCollider;
@@ -180,6 +188,7 @@ export var Physics3D;
         rotation;
         friction;
         bounce;
+        enabled;
         constructor(options = {}) {
             this.vertices = [...(options.vertices ?? [])];
             this.indices = [...(options.indices ?? [])];
@@ -188,6 +197,7 @@ export var Physics3D;
             this.rotation = options.rotation ?? Quat.identity;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics3D.MeshCollider = MeshCollider;

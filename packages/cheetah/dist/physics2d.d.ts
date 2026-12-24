@@ -71,6 +71,8 @@ export declare namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 2D box collider (`Box2D.Box`). */
     class BoxCollider implements PhysicsComponent<BoxColliderOptions> {
@@ -82,6 +84,7 @@ export declare namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: BoxColliderOptions);
     }
     interface CircleColliderOptions {
@@ -91,6 +94,8 @@ export declare namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 2D circle collider (`Box2D.Circle`). */
     class CircleCollider implements PhysicsComponent<CircleColliderOptions> {
@@ -102,6 +107,7 @@ export declare namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: CircleColliderOptions);
     }
     interface CapsuleColliderOptions {
@@ -112,6 +118,8 @@ export declare namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 2D capsule collider (`Box2D.Capsule`). */
     class CapsuleCollider implements PhysicsComponent<CapsuleColliderOptions> {
@@ -124,6 +132,7 @@ export declare namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: CapsuleColliderOptions);
     }
     interface PolygonColliderOptions {
@@ -133,6 +142,8 @@ export declare namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 2D convex polygon collider (`Box2D.Polygon`, up to 8 vertices). */
     class PolygonCollider implements PhysicsComponent<PolygonColliderOptions> {
@@ -144,6 +155,7 @@ export declare namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: PolygonColliderOptions);
     }
     interface SegmentColliderOptions {
@@ -152,6 +164,8 @@ export declare namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 2D line segment collider (`Box2D.Segment`). */
     class SegmentCollider implements PhysicsComponent<SegmentColliderOptions> {
@@ -162,6 +176,7 @@ export declare namespace Physics2D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: SegmentColliderOptions);
     }
     interface ChainColliderOptions {
@@ -169,6 +184,8 @@ export declare namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly loop?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 2D one-sided chain collider (`Box2D.Chain`). */
     class ChainCollider implements PhysicsComponent<ChainColliderOptions> {
@@ -178,6 +195,7 @@ export declare namespace Physics2D {
         friction: f32;
         bounce: f32;
         loop: boolean;
+        enabled: boolean;
         constructor(options?: ChainColliderOptions);
     }
     interface TilemapColliderOptions {

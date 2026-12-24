@@ -134,6 +134,8 @@ export namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 3D box collider (`Box3D.Box`). */
@@ -147,6 +149,7 @@ export namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: BoxColliderOptions = {}) {
             this.size = options.size ?? Vec3.one;
@@ -156,6 +159,7 @@ export namespace Physics3D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -166,6 +170,8 @@ export namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 3D sphere collider (`Box3D.Sphere`). */
@@ -178,6 +184,7 @@ export namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: SphereColliderOptions = {}) {
             this.radius = options.radius ?? 0.5;
@@ -186,6 +193,7 @@ export namespace Physics3D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -198,6 +206,8 @@ export namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 3D capsule collider (`Box3D.Capsule`), standing along local Y. */
@@ -212,6 +222,7 @@ export namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: CapsuleColliderOptions = {}) {
             this.radius = options.radius ?? 0.5;
@@ -222,6 +233,7 @@ export namespace Physics3D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -234,6 +246,8 @@ export namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 3D convex hull collider (`Box3D.HullCollider`). */
@@ -248,6 +262,7 @@ export namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
 
         constructor(options: HullColliderOptions = {}) {
             this.vertices = [...(options.vertices ?? [])];
@@ -258,6 +273,7 @@ export namespace Physics3D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 
@@ -269,6 +285,8 @@ export namespace Physics3D {
         readonly rotation?: Quat;
         readonly friction?: f32;
         readonly bounce?: f32;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
 
     /** A 3D static triangle mesh collider (`Box3D.MeshCollider`). */
@@ -282,6 +300,7 @@ export namespace Physics3D {
         rotation: Quat;
         friction: f32;
         bounce: f32;
+        enabled: boolean;
 
         constructor(options: MeshColliderOptions = {}) {
             this.vertices = [...(options.vertices ?? [])];
@@ -291,6 +310,7 @@ export namespace Physics3D {
             this.rotation = options.rotation ?? Quat.identity;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
+            this.enabled = options.enabled ?? true;
         }
     }
 

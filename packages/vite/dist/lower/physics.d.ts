@@ -9,6 +9,8 @@ export interface PhysicsFieldSpec {
     readonly target: "self" | "filter" | "settings" | "capsule";
     /** True when Purr stores this field as `long` (CollisionFilter.category / mask). */
     readonly asLong?: boolean;
+    /** True when Purr stores the opposite: a collider's `enabled` is its shape's `off`. */
+    readonly not?: boolean;
 }
 export interface PhysicsCompSpec {
     readonly dim: PhysicsDim;

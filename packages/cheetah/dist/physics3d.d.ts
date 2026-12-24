@@ -83,6 +83,8 @@ export declare namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 3D box collider (`Box3D.Box`). */
     class BoxCollider implements PhysicsComponent<BoxColliderOptions> {
@@ -95,6 +97,7 @@ export declare namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: BoxColliderOptions);
     }
     interface SphereColliderOptions {
@@ -104,6 +107,8 @@ export declare namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 3D sphere collider (`Box3D.Sphere`). */
     class SphereCollider implements PhysicsComponent<SphereColliderOptions> {
@@ -115,6 +120,7 @@ export declare namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: SphereColliderOptions);
     }
     interface CapsuleColliderOptions {
@@ -126,6 +132,8 @@ export declare namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 3D capsule collider (`Box3D.Capsule`), standing along local Y. */
     class CapsuleCollider implements PhysicsComponent<CapsuleColliderOptions> {
@@ -139,6 +147,7 @@ export declare namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: CapsuleColliderOptions);
     }
     interface HullColliderOptions {
@@ -150,6 +159,8 @@ export declare namespace Physics3D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 3D convex hull collider (`Box3D.HullCollider`). */
     class HullCollider implements PhysicsComponent<HullColliderOptions> {
@@ -163,6 +174,7 @@ export declare namespace Physics3D {
         friction: f32;
         bounce: f32;
         trigger: boolean;
+        enabled: boolean;
         constructor(options?: HullColliderOptions);
     }
     interface MeshColliderOptions {
@@ -173,6 +185,8 @@ export declare namespace Physics3D {
         readonly rotation?: Quat;
         readonly friction?: f32;
         readonly bounce?: f32;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight (default `true`). */
+        readonly enabled?: boolean;
     }
     /** A 3D static triangle mesh collider (`Box3D.MeshCollider`). */
     class MeshCollider implements PhysicsComponent<MeshColliderOptions> {
@@ -185,6 +199,7 @@ export declare namespace Physics3D {
         rotation: Quat;
         friction: f32;
         bounce: f32;
+        enabled: boolean;
         constructor(options?: MeshColliderOptions);
     }
     interface CharacterControllerOptions {
