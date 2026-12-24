@@ -21,10 +21,10 @@ const base64 = bytes => {
     for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
     return btoa(text);
 };
-const joined = (identity, bytes) => {
-    const all = new Uint8Array(IDENTITY + bytes.length);
-    all.set(encoder.encode(identity));
-    all.set(bytes, IDENTITY);
+const joined = (text, bytes) => {
+    const all = new Uint8Array(text.length + bytes.length);
+    all.set(encoder.encode(text));
+    all.set(bytes, text.length);
     return all;
 };
 
@@ -61,7 +61,7 @@ function heard(event, bytes) {
     if (event === HOLD) {
         clearTimeout(settled);
         held = true;
-        running = text;
+        running = text.slice(0, IDENTITY);
         if (sim.status.server) send({ op: 'edit', running }); // One saved before anyone came, or as the last went in
     } else if (event === RELEASE) {
         release();
@@ -122,7 +122,7 @@ hot.on('purr:edits', async said => {
         try {
             if (!held || !await start(said.identity, said.url)) return;
             drop(2); // The one going in now, and this
-            sim.shareSay(OFFER, joined(said.identity, Uint8Array.from(atob(said.bytes), c => c.charCodeAt(0))));
+            sim.shareSay(OFFER, joined(said.identity + said.running, Uint8Array.from(atob(said.bytes), c => c.charCodeAt(0))));
         } catch (error) {
             warn(`your edit can't be started in this page: ${error?.message ?? error}`);
         }

@@ -69,7 +69,7 @@ export class Edits {
                     try {
                         const bytes = this.edit(asked.running);
                         if (bytes)
-                            answer({ op: "edit", ...this.place(this.newest), bytes: bytes.toString("base64") });
+                            answer({ op: "edit", ...this.place(this.newest), running: asked.running, bytes: bytes.toString("base64") });
                     }
                     catch (error) {
                         answer({ op: "held", why: error.message });
