@@ -99,8 +99,40 @@ leaving, bodies touching.
 | `Events.Spawned` | Then, once every `EarlySpawned` of what was made with it has run |
 | `Events.Destroyed` | The entity is destroyed |
 | `Events.Shown`, `Events.Hidden` | This machine starts showing it (made, or there as it joined) / stops without its destruction (a rollback took it back). `@local` only |
-| `Events.PlayerJoined`, `Events.PlayerLeft` | A player (`e.player`) joined or left. A `static` method |
+| `Events.PlayerJoined`, `Events.PlayerLeft` | A player (`e.player`) joined or left. A join says whether they [were here before](#a-player-who-comes-back): `e.rejoined`. A `static` method |
 | `Physics3D.Touched`, `Physics3D.Parted`, `Physics3D.Hit`; `Physics2D.Touched`, `Physics2D.Parted`, `Physics2D.Hit` | Bodies start touching, stop, meet fast (see [Physics](physics.md)) |
+
+### A player who comes back
+
+A player who left, or whose connection was lost, joins again when they come back. `e.rejoined` says so:
+
+- **True**: this player was in this match before. After a [checkpoint](saved.md#who-comes-back-to-a-saved-match) is loaded,
+  it's true for every player number the saved match had seen.
+- **False**: someone new, also where a full match gave them the number of a player who left long ago. Start over what
+  you keep for each player, such as a score.
+- **False** as a scene opens and its objects hear the players already in the match: nobody left.
+
+Whether they still have a body is another question, since your game may have removed it as they left. Look for it:
+
+```ts
+import { Events, on, Simulated, type i32, type PlayerID } from "@purrnet/cheetah";
+import { Player } from "./player.js";
+
+export class Lobby extends Simulated {
+    static scores = new Map<PlayerID, i32>();
+
+    @on(Events.PlayerJoined) static joined(e: Events.PlayerJoined) {
+        if (!e.rejoined) Lobby.scores.set(e.player, 0);      // someone new
+        for (const body of Player.findAll())
+            if (body.owner === e.player) return;             // they still have their body
+
+        Player.spawn({ owner: e.player });
+    }
+}
+```
+
+A player is known by the run of the game they joined with. One who closes the game and starts it again comes back as
+someone new, unless your game [checks who joins](who-joins.md): the same account is the same player.
 
 ## On this machine
 
@@ -119,6 +151,9 @@ that a remote musician pressed no keys, then hear the chord only when the server
 If you want immediate feedback for your own notes and one sound for each remote chord, play
 your own notes on prediction and other players' chords on confirmation. Include the player
 in the event so each handler can tell which sounds to play.
+
+A handler finds its object's model with `sim.modelOf(this)`, that of an object made in the same tick too: the frame's
+models are in their places before its handlers run. An object the match destroyed keeps its model until they have.
 
 **Inspecting a tick can play its effects again.** Verification protects against prediction errors. When
 `sim.frame()` displays an earlier tick selected with `sim.showTick(tick)`, the page can hear its local and

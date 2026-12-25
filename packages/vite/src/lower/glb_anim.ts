@@ -26,18 +26,25 @@ interface GlbClipData {
     readonly scale: Map<number, ChannelData>;
 }
 
+type Vec3 = readonly [number, number, number];
+type Quat = readonly [number, number, number, number];
+
 export interface GlbRig {
     readonly sources: readonly string[];
+    /** Where what's above its first bone puts it in the model: the bone's parents aren't bones. */
+    readonly above: { readonly pos: Vec3; readonly rot: Quat; readonly scale: Vec3 };
     readonly bones: readonly GlbBone[];
     readonly clips: ReadonlyMap<string, GlbClipData>;
 }
 
+/** A clip's samples, the first at its start and the last at its end. */
 export interface SampledClip {
     readonly length: number;
-    readonly rate: number;
     readonly frames: number;
     readonly tracks: number;
     readonly trackOf: readonly number[];
+    /** Whether how far the object goes follows the poses: its root motion. */
+    readonly rooted: boolean;
     readonly bytes: Uint8Array;
 }
 
@@ -108,6 +115,20 @@ function normalizeQuat(x: number, y: number, z: number, w: number): [number, num
     const len = Math.hypot(x, y, z, w);
     if (len > 1e-12) return [x / len, y / len, z / len, w / len];
     return [0, 0, 0, 1];
+}
+
+function mul(a: Quat, b: Quat): Quat {
+    return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+}
+
+function inverse(q: Quat): Quat {
+    return [-q[0], -q[1], -q[2], q[3]];
+}
+
+function rotate(q: Quat, v: Vec3): Vec3 {
+    const [x, y, z] = mul(mul(q, [v[0], v[1], v[2], 0]), inverse(q));
+    return [x, y, z];
 }
 
 function decomposeMat4(m: readonly number[]): {
@@ -259,6 +280,16 @@ export function loadGlbRig(filePath: string): GlbRig | { error: string } {
         }
     }
 
+    const placeOf = (nd: GltfNode): { pos: Vec3; rot: Quat; scale: Vec3 } => {
+        if (nd.matrix?.length === 16) return decomposeMat4(nd.matrix);
+        const { translation: t, rotation: r, scale: s } = nd;
+        return {
+            pos: t && t.length >= 3 ? [t[0]!, t[1]!, t[2]!] : [0, 0, 0],
+            rot: r && r.length >= 4 ? normalizeQuat(r[0]!, r[1]!, r[2]!, r[3]!) : [0, 0, 0, 1],
+            scale: s && s.length >= 3 ? [s[0]!, s[1]!, s[2]!] : [1, 1, 1],
+        };
+    };
+
     // Order bones parent-first (required by packages/animator)
     const nodeToBone = new Map<number, number>();
     const bones: GlbBone[] = [];
@@ -271,30 +302,11 @@ export function loadGlbRig(filePath: string): GlbRig | { error: string } {
             const pInRig = p !== undefined && boneSet.has(p);
             if (!pInRig || nodeToBone.has(p!)) {
                 const nd = nodes[ni] ?? {};
-                let pos: [number, number, number] = [0, 0, 0];
-                let rot: [number, number, number, number] = [0, 0, 0, 1];
-                let scale: [number, number, number] = [1, 1, 1];
-                if (nd.matrix && nd.matrix.length === 16) {
-                    const dec = decomposeMat4(nd.matrix);
-                    pos = dec.pos; rot = dec.rot; scale = dec.scale;
-                } else {
-                    if (nd.translation && nd.translation.length >= 3) {
-                        pos = [nd.translation[0]!, nd.translation[1]!, nd.translation[2]!];
-                    }
-                    if (nd.rotation && nd.rotation.length >= 4) {
-                        rot = normalizeQuat(nd.rotation[0]!, nd.rotation[1]!, nd.rotation[2]!, nd.rotation[3]!);
-                    }
-                    if (nd.scale && nd.scale.length >= 3) {
-                        scale = [nd.scale[0]!, nd.scale[1]!, nd.scale[2]!];
-                    }
-                }
                 nodeToBone.set(ni, bones.length);
                 bones.push({
                     parent: pInRig ? nodeToBone.get(p!)! : -1,
                     name: nd.name && nd.name.length > 0 ? nd.name : `Bone_${ni}`,
-                    pos,
-                    rot,
-                    scale,
+                    ...placeOf(nd),
                 });
             } else {
                 next.push(ni);
@@ -302,6 +314,19 @@ export function loadGlbRig(filePath: string): GlbRig | { error: string } {
         }
         if (next.length === remaining.length) return { error: `cyclic bone hierarchy in ${filePath}` };
         remaining = next;
+    }
+
+    // What the first bone's parents that aren't bones do to where it is
+    let above: GlbRig["above"] = { pos: [0, 0, 0], rot: [0, 0, 0, 1], scale: [1, 1, 1] };
+    const first = [...nodeToBone].find(([, bone]) => bone === 0)?.[0];
+    for (let up = first === undefined ? undefined : parentOf.get(first), left = nodes.length; up !== undefined && left > 0; up = parentOf.get(up), left--) {
+        const { pos, rot, scale } = placeOf(nodes[up] ?? {});
+        const turned = rotate(rot, [scale[0] * above.pos[0], scale[1] * above.pos[1], scale[2] * above.pos[2]]);
+        above = {
+            pos: [pos[0] + turned[0], pos[1] + turned[1], pos[2] + turned[2]],
+            rot: mul(rot, above.rot),
+            scale: [scale[0] * above.scale[0], scale[1] * above.scale[1], scale[2] * above.scale[2]],
+        };
     }
 
     // Parse animation clips
@@ -346,7 +371,7 @@ export function loadGlbRig(filePath: string): GlbRig | { error: string } {
         clips.set(name, { name, length: maxTime > 0 ? maxTime : 0.001, pos, rot, scale });
     }
 
-    return { bones, clips, sources };
+    return { bones, clips, sources, above };
 }
 
 function sampleChannel(ch: ChannelData, t: number, out: number[]): void {
@@ -417,9 +442,17 @@ function sampleChannel(ch: ChannelData, t: number, out: number[]): void {
     }
 }
 
-export function sampleGlbClip(rig: GlbRig, clipName: string, rate = 60): SampledClip | null {
+/**
+ * An animation's poses, `rate` a second or more: evenly from its start to its end, which the last is at however long it
+ * is. `length` seconds of it where given: past its own end it stays in its last pose.
+ *
+ * With `moves`, how the first bone goes along the ground and turns about up is the object's root motion, and is taken out
+ * of its pose: the bone stays over its object, which goes as the bone did. How it bobs and leans stays the pose's.
+ */
+export function sampleGlbClip(rig: GlbRig, clipName: string, rate = 60, length?: number, moves = false): SampledClip | null {
     const clip = rig.clips.get(clipName);
     if (!clip) return null;
+    const seconds = length ?? clip.length;
     const trackOf: number[] = [];
     const movedBones: number[] = [];
     for (let bi = 0; bi < rig.bones.length; bi++) {
@@ -431,25 +464,48 @@ export function sampleGlbClip(rig: GlbRig, clipName: string, rate = 60): Sampled
         }
     }
     if (movedBones.length === 0) {
-        return { length: clip.length, rate, frames: 0, tracks: 0, trackOf: [], bytes: new Uint8Array(0) };
+        return { length: seconds, frames: 0, tracks: 0, trackOf: [], rooted: false, bytes: new Uint8Array(0) };
     }
-    const frames = Math.max(2, Math.ceil(clip.length * rate) + 1);
+    const rooted = moves && (clip.pos.has(0) || clip.rot.has(0));
+    const frames = Math.max(2, Math.ceil(seconds * rate - 1e-6) + 1);
     const tracks = movedBones.length;
-    const buf = new Uint8Array(24 + frames * tracks * 10 * 4);
+    const buf = new Uint8Array(24 + frames * (tracks * 10 + (rooted ? 7 : 0)) * 4);
     const dv = new DataView(buf.buffer);
     const magic = "PURRCLIP";
     for (let i = 0; i < 8; i++) buf[i] = magic.charCodeAt(i);
     dv.setUint32(8, 1, true);
     dv.setUint32(12, tracks, true);
     dv.setUint32(16, frames, true);
-    dv.setUint32(20, 0, true);
+    dv.setUint32(20, rooted ? 1 : 0, true);
+
+    // How far the object has gone at a frame, from the clip's start
+    const { above } = rig;
+    let gone = 24 + frames * tracks * 40;
+    let from: { at: Vec3; back: Quat } | null = null;
+    const goes = (pos: number[], rot: number[]): void => {
+        const turn = rotate(above.rot, [above.scale[0] * pos[0]!, above.scale[1] * pos[1]!, above.scale[2] * pos[2]!]);
+        const at: Vec3 = [above.pos[0] + turn[0], above.pos[1] + turn[1], above.pos[2] + turn[2]];
+        const its = mul(above.rot, [rot[0]!, rot[1]!, rot[2]!, rot[3]!]);
+        from ??= { at, back: inverse(its) };
+        const turned = mul(its, from.back);
+        const yaw = normalizeQuat(0, turned[1], 0, turned[3]);
+        const start = rotate(yaw, from.at);
+        const x = at[0] - start[0], z = at[2] - start[2];
+        for (const v of [x, 0, z, ...yaw]) { dv.setFloat32(gone, v, true); gone += 4; }
+        // The bone as it is over an object that went there: under its parents, which the object carries
+        const over = rotate(inverse(yaw), [at[0] - x, at[1], at[2] - z]);
+        const under = rotate(inverse(above.rot), [over[0] - above.pos[0], over[1] - above.pos[1], over[2] - above.pos[2]]);
+        const left = mul(inverse(above.rot), mul(inverse(yaw), its));
+        for (let c = 0; c < 3; c++) pos[c] = above.scale[c] ? under[c]! / above.scale[c]! : 0;
+        for (let c = 0; c < 4; c++) rot[c] = left[c]!;
+    };
 
     const pBuf = [0, 0, 0];
     const rBuf = [0, 0, 0, 1];
     const sBuf = [1, 1, 1];
     let off = 24;
     for (let f = 0; f < frames; f++) {
-        const tm = f === frames - 1 ? clip.length : Math.min(f / rate, clip.length);
+        const tm = Math.min(seconds * f / (frames - 1), clip.length);
         for (const bi of movedBones) {
             const rest = rig.bones[bi]!;
             const pc = clip.pos.get(bi);
@@ -469,6 +525,7 @@ export function sampleGlbClip(rig: GlbRig, clipName: string, rate = 60): Sampled
             if (sc) sampleChannel(sc, tm, sBuf);
             else { sBuf[0] = rest.scale[0]; sBuf[1] = rest.scale[1]; sBuf[2] = rest.scale[2]; }
 
+            if (rooted && bi === 0) goes(pBuf, rBuf);
             dv.setFloat32(off, pBuf[0]!, true); off += 4;
             dv.setFloat32(off, pBuf[1]!, true); off += 4;
             dv.setFloat32(off, pBuf[2]!, true); off += 4;
@@ -481,5 +538,5 @@ export function sampleGlbClip(rig: GlbRig, clipName: string, rate = 60): Sampled
             dv.setFloat32(off, sBuf[2]!, true); off += 4;
         }
     }
-    return { length: clip.length, rate, frames, tracks, trackOf, bytes: buf };
+    return { length: seconds, frames, tracks, trackOf, rooted, bytes: buf };
 }

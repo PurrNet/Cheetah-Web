@@ -1,7 +1,7 @@
 import type { Shared } from "../shared.js";
 import ts from "@typescript/typescript6";
-import { type SimAnimatorController } from "./animator.js";
-import { type PType, type Problem, type SimClass, type SimEntity, type SimStruct } from "./model.js";
+import { type AnimatorUse, type SimAnimatorController } from "./animator.js";
+import { type PType, type Problem, type SimClass, type SimEntity, type SimStruct, type SimField } from "./model.js";
 import { type PhysicsDim } from "./physics.js";
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined;
@@ -15,6 +15,7 @@ export declare function holdsSimulated(checker: ts.TypeChecker, file: ts.SourceF
 export declare const EVENTS: readonly ["Started", "EarlySpawned", "Spawned", "Destroyed", "PlayerJoined", "PlayerLeft"];
 export declare class Classes {
     private readonly checker;
+    private readonly files;
     readonly shared: Shared;
     private readonly sources;
     readonly all: SimClass[];
@@ -30,19 +31,15 @@ export declare class Classes {
     readonly byEntityNode: Map<ts.VariableDeclaration, SimEntity>;
     readonly animatorControllers: SimAnimatorController[];
     readonly byAnimatorControllerNode: Map<ts.VariableDeclaration, SimAnimatorController>;
+    /** Each controller an entity of the match plays, by its Purr name: the classes on those entities. */
+    private readonly animatorPlayers;
+    /** The names the match's code uses of an animator, each once where it's written. */
+    readonly animatorUses: Map<string, AnimatorUse>;
     readonly problems: Problem[];
     /** Which physics package the game uses (3 = Box3D, 2 = Box2D), or null when none. */
     physics: PhysicsDim | null;
     /** First AST node that referenced Physics3D / Physics2D, used as origin for `using Box3D;` / `using Box2D;`. */
     physicsOrigin: ts.Node | null;
-    /** Whether any simulated method writes `Match.timeScale` (zero-cost when false). */
-    timeScaled: boolean;
-    /** First AST node that wrote `Match.timeScale`, used as origin for `PurrMatchTime` declarations. */
-    timeScaleOrigin: ts.Node | null;
-    /** Built-in packages detected in simulated TypeScript. */
-    usesGeometry: boolean;
-    usesNavigation: boolean;
-    usesChunks: boolean;
     parenting: boolean;
     /** The game names a Body's `layer`, `mask` or `group` anywhere, so every body says what its are (CollisionFilter). */
     usesLayers: boolean;
@@ -50,13 +47,13 @@ export declare class Classes {
     setsLayers: boolean;
     /** A Body's member that is BodySettings' is named (`body.force`, `body.lockRotationX`), so every 3D body has them. */
     usesBodySettings: boolean;
-    usesBehaviorTrees: boolean;
     usesAnimator: boolean;
-    /** Simulated classes that declare a BehaviorTree and carry BehaviorTrees.Agent. */
-    readonly behaviorAgentClasses: Set<SimClass>;
     private readonly pendingBehaviorTrees;
-    usesStateMachines: boolean;
     private readonly pendingStateMachines;
+    /** The static marked @matchResult, whose class declares it, and whether the lowered code sets it. */
+    matchResult: SimField | null;
+    private matchResultOf;
+    matchResultSet: boolean;
     /** The methods marked @after or @before, said once every class is read. */
     private readonly orders;
     /** Each override of a @simulate or @on method, and what it replaces: an unmarked one runs where that does. */
@@ -111,6 +108,13 @@ export declare class Classes {
     entityOf(symbol: ts.Symbol | undefined): SimEntity | undefined;
     /** The defined AnimatorController of a variable symbol's declaration. */
     animatorControllerOf(symbol: ts.Symbol | undefined): SimAnimatorController | undefined;
+    /** An entity of `ent` plays a controller: its classes' names are the controller's. */
+    animatorPlays(ctrl: SimAnimatorController, ent: SimEntity): void;
+    /** The controllers the entities play, those spawned with another than their definition's as well. */
+    playedAnimators(): ReadonlyMap<string, ReadonlySet<string>>;
+    /** What applies root motion: the controllers named beside an applyRootMotion that isn't `false`, and whether a line sets it for any. */
+    private rootMotion;
+    private movesByRoot;
     private findAnimatorController;
     /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
     bodyDimFor(cls: SimClass): PhysicsDim | null;
@@ -169,6 +173,12 @@ export declare class Classes {
     private readEvent;
     private decorators;
     private field;
+    /** Why a static marked @matchResult can be no result, with what to write instead; null where it can. */
+    private whyNoResult;
+    /** The first field in a result that holds an entity, and what it holds. */
+    private objectIn;
+    /** Once every method is lowered: a result nothing sets would be its default in every match. */
+    resultUnset(): Problem | null;
     /** The type of a field: its annotation, or its initializer's. */
     private fieldType;
     /** Reads explicit type arguments on `new Map<K, V>()` / `new Set<T>()` so `i32` is preserved instead of erasing to `number`. */
@@ -179,15 +189,24 @@ export declare class Classes {
     private typeOfType;
     /** A list of `element`: of a value, not of another list. */
     private listOf;
+    private isKey;
     /** A Map<K, V>: K is an i32, enum, string, PlayerID or entity. V is a value or list. */
     mapOf(key: PType | null, value: PType | null, node: ts.Node): PType | null;
     /** A Set<K>: K is an i32, enum, string, PlayerID or entity. */
     setOf(key: PType | null, node: ts.Node): PType | null;
     private refuseType;
     private method;
-    private isBehaviorTreeField;
     private parseBehaviorTrees;
-    private parseBtNode;
+    /**
+     * A tree's node and those under it; null after saying what's wrong. What's wrong with the tree's shape (a composite
+     * with no child) is purrc's to say.
+     */
+    private treeNode;
+    /**
+     * What a tree or a machine of `cls` runs is its class's own methods: an override under it wouldn't run, so it's
+     * refused. So is a method with the name of its Run, which is the class's in the match and would be written twice.
+     */
+    private formMethods;
     /** A field of @purrnet/cheetah's `own` type, by its type or its value's. */
     private isOwnTyped;
     /**

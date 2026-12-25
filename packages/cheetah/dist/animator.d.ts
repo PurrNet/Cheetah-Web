@@ -17,6 +17,8 @@ export interface AnimatorStateInfo {
 export interface AnimatorTransitionInfo {
     readonly userNameHash: i32;
     readonly normalizedTime: f32;
+    /** How long it takes, in seconds. */
+    readonly duration: f32;
     readonly anyState: boolean;
     isUserName(name: string): boolean;
 }

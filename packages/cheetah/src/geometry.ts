@@ -3,10 +3,7 @@
 import type { EntityTarget } from "./authoring.js";
 import type { f32, i32 } from "./math.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
-
-function simulatedOnly(what: string): Error {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 export namespace Geometry {
     /** Axis-aligned bounding box of a Geometry.Mesh. */
@@ -50,7 +47,7 @@ export namespace Geometry {
         recalculateTangents(): void { throw simulatedOnly("Geometry.Mesh.recalculateTangents"); }
         transform(_offset: Vec3, _rotation: Quat, _scale: Vec3): void { throw simulatedOnly("Geometry.Mesh.transform"); }
         flipWinding(): void { throw simulatedOnly("Geometry.Mesh.flipWinding"); }
-        triangleCount(): i32 { throw simulatedOnly("Geometry.Mesh.triangleCount"); }
+        triangleCount(): i32 { return Math.floor(this.indices.length / 3); }
         getBounds(): Bounds { throw simulatedOnly("Geometry.Mesh.getBounds"); }
         valid(): boolean { throw simulatedOnly("Geometry.Mesh.valid"); }
     }

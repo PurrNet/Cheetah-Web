@@ -265,7 +265,7 @@ export function createRelay({ iceServers = DEFAULT_ICE, trustProxy = false, limi
 
     function host(peer, code, key) {
         totals.roomsCreated++;
-        peer.room = { code, host: peer, joining: new Map(), next: 1, key, since: clock.now(), claims: null };
+        peer.room = { code, host: peer, joining: new Map(), next: 1, key, claims: null };
         rooms.set(code, peer.room);
         peer.ws.send({ hosting: code });
     }
@@ -286,9 +286,10 @@ export function createRelay({ iceServers = DEFAULT_ICE, trustProxy = false, limi
 
     // Host migration: a player of the match in room `code` comes back to it,
     // with its key. If the room is gone, the player hosts it. If its host is
-    // there, the player joins: one that answers a ping in time, or one who
-    // took the room over a moment ago. Otherwise the host is dropped, and the
-    // first of the players asking hosts the room, which the others join.
+    // there, answering a ping in time, the player joins it. Otherwise the host
+    // is dropped, and the first of the players asking hosts the room, which
+    // the others join. The host is asked however new the room is: its players
+    // can hear that it left before this does.
     function migrate(peer, code, key) {
         const room = rooms.get(code);
         const gone = endedRoom(code);
@@ -306,8 +307,6 @@ export function createRelay({ iceServers = DEFAULT_ICE, trustProxy = false, limi
         } else if (room.claims) { // Its host was pinged already
             room.claims.push(peer);
             peer.claiming = room;
-        } else if (clock.now() - room.since < limit.probeSeconds * 1000) {
-            join(peer, room);
         } else {
             room.claims = [peer];
             peer.claiming = room;
@@ -330,7 +329,12 @@ export function createRelay({ iceServers = DEFAULT_ICE, trustProxy = false, limi
             old.ws.send({ lost: room.code });
             closeJoiners(room);
         }
-        for (const p of claims) migrate(p, room.code, room.key); // The first hosts it again, the others join
+        // The first hosts it again, and the others join it there
+        for (const p of claims) {
+            const now = rooms.get(room.code);
+            if (now && now.key === room.key) join(p, now);
+            else migrate(p, room.code, room.key);
+        }
     }
 
     // A room whose match ended a moment ago, or null
@@ -513,6 +517,7 @@ function accept(request, socket, maxMessage, sockets, clock) {
             }
         }
     });
+    socket.on('end', end); // Without a goodbye, like a program that was stopped: Node leaves our half open
     socket.on('close', end);
     socket.on('error', end);
     sockets.add(ws);

@@ -1,4 +1,5 @@
-import { type PType } from "./model.js";
+import type { PType } from "./model.js";
+export { PHYSICS2D_COMPONENTS, PHYSICS2D_EVENTS, PHYSICS2D_JOINTS, PHYSICS3D_COMPONENTS, PHYSICS3D_EVENTS, PHYSICS3D_JOINTS, PHYSICS_WORLD_SETTINGS, } from "./physics_tables.js";
 export type PhysicsDim = 2 | 3;
 export interface PhysicsFieldSpec {
     /** Purr field name on the target component. */
@@ -16,7 +17,7 @@ export interface PhysicsCompSpec {
     readonly dim: PhysicsDim;
     /** TypeScript class name inside Physics3D / Physics2D (e.g. "Body", "BoxCollider"). */
     readonly tsName: string;
-    /** Unqualified Purr component name under `using Box3D;` / `using Box2D;` (e.g. "Body", "Box", "Tilemap"). */
+    /** Unqualified Purr component name under `using Box3D;` / `using Box2D;` (e.g. "Body", "Box", "PurrTiles"). */
     readonly purr: string;
     /** Qualified schema name for runtime binding (e.g. "Box3D.Body"). */
     readonly schemaName: string;
@@ -25,24 +26,22 @@ export interface PhysicsCompSpec {
     /** Field map: TS property/option name -> Purr field spec. */
     readonly fields: Readonly<Record<string, PhysicsFieldSpec>>;
 }
-export declare const PHYSICS3D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>>;
-export declare const PHYSICS2D_COMPONENTS: Readonly<Record<string, PhysicsCompSpec>>;
+/**
+ * A TilemapCollider the code names, and each of the boxes it was merged into: a part of its own, off together. The boxes
+ * are written through the World where that changes, so that the shapes of a tick in which none did are as they were.
+ */
+export declare const TILES: string[];
 export declare function physicsComponentSpec(dim: PhysicsDim, tsName: string): PhysicsCompSpec | undefined;
 export declare function physicsComponentFromOwn(own: string | undefined): PhysicsCompSpec | undefined;
 export interface PhysicsEventField {
     readonly purr: string;
     readonly type: PType;
 }
-export declare const PHYSICS3D_EVENTS: Readonly<Record<string, Readonly<Record<string, PhysicsEventField>>>>;
-export declare const PHYSICS2D_EVENTS: Readonly<Record<string, Readonly<Record<string, PhysicsEventField>>>>;
 export declare function physicsEventFields(dim: PhysicsDim, name: string): Readonly<Record<string, PhysicsEventField>> | undefined;
-export declare const PHYSICS_WORLD_SETTINGS: Readonly<Record<PhysicsDim, Readonly<Record<string, PType>>>>;
 export interface JointSpec {
     readonly purr: string;
     readonly fields: Readonly<Record<string, PType>>;
 }
-export declare const PHYSICS3D_JOINTS: Readonly<Record<string, JointSpec>>;
-export declare const PHYSICS2D_JOINTS: Readonly<Record<string, JointSpec>>;
 export declare function jointCommonFields(dim: PhysicsDim): Readonly<Record<string, PType>>;
 export declare function jointSpec(dim: PhysicsDim, name: string): JointSpec | undefined;
 export declare function bodyTypePurr(literal: string): string | null;

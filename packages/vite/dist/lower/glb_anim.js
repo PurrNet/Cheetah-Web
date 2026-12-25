@@ -18,6 +18,17 @@ function normalizeQuat(x, y, z, w) {
         return [x / len, y / len, z / len, w / len];
     return [0, 0, 0, 1];
 }
+function mul(a, b) {
+    return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+}
+function inverse(q) {
+    return [-q[0], -q[1], -q[2], q[3]];
+}
+function rotate(q, v) {
+    const [x, y, z] = mul(mul(q, [v[0], v[1], v[2], 0]), inverse(q));
+    return [x, y, z];
+}
 function decomposeMat4(m) {
     const tx = m[12] ?? 0, ty = m[13] ?? 0, tz = m[14] ?? 0;
     let sx = Math.hypot(m[0] ?? 1, m[1] ?? 0, m[2] ?? 0);
@@ -189,6 +200,16 @@ export function loadGlbRig(filePath) {
             }
         }
     }
+    const placeOf = (nd) => {
+        if (nd.matrix?.length === 16)
+            return decomposeMat4(nd.matrix);
+        const { translation: t, rotation: r, scale: s } = nd;
+        return {
+            pos: t && t.length >= 3 ? [t[0], t[1], t[2]] : [0, 0, 0],
+            rot: r && r.length >= 4 ? normalizeQuat(r[0], r[1], r[2], r[3]) : [0, 0, 0, 1],
+            scale: s && s.length >= 3 ? [s[0], s[1], s[2]] : [1, 1, 1],
+        };
+    };
     // Order bones parent-first (required by packages/animator)
     const nodeToBone = new Map();
     const bones = [];
@@ -201,33 +222,11 @@ export function loadGlbRig(filePath) {
             const pInRig = p !== undefined && boneSet.has(p);
             if (!pInRig || nodeToBone.has(p)) {
                 const nd = nodes[ni] ?? {};
-                let pos = [0, 0, 0];
-                let rot = [0, 0, 0, 1];
-                let scale = [1, 1, 1];
-                if (nd.matrix && nd.matrix.length === 16) {
-                    const dec = decomposeMat4(nd.matrix);
-                    pos = dec.pos;
-                    rot = dec.rot;
-                    scale = dec.scale;
-                }
-                else {
-                    if (nd.translation && nd.translation.length >= 3) {
-                        pos = [nd.translation[0], nd.translation[1], nd.translation[2]];
-                    }
-                    if (nd.rotation && nd.rotation.length >= 4) {
-                        rot = normalizeQuat(nd.rotation[0], nd.rotation[1], nd.rotation[2], nd.rotation[3]);
-                    }
-                    if (nd.scale && nd.scale.length >= 3) {
-                        scale = [nd.scale[0], nd.scale[1], nd.scale[2]];
-                    }
-                }
                 nodeToBone.set(ni, bones.length);
                 bones.push({
                     parent: pInRig ? nodeToBone.get(p) : -1,
                     name: nd.name && nd.name.length > 0 ? nd.name : `Bone_${ni}`,
-                    pos,
-                    rot,
-                    scale,
+                    ...placeOf(nd),
                 });
             }
             else {
@@ -237,6 +236,18 @@ export function loadGlbRig(filePath) {
         if (next.length === remaining.length)
             return { error: `cyclic bone hierarchy in ${filePath}` };
         remaining = next;
+    }
+    // What the first bone's parents that aren't bones do to where it is
+    let above = { pos: [0, 0, 0], rot: [0, 0, 0, 1], scale: [1, 1, 1] };
+    const first = [...nodeToBone].find(([, bone]) => bone === 0)?.[0];
+    for (let up = first === undefined ? undefined : parentOf.get(first), left = nodes.length; up !== undefined && left > 0; up = parentOf.get(up), left--) {
+        const { pos, rot, scale } = placeOf(nodes[up] ?? {});
+        const turned = rotate(rot, [scale[0] * above.pos[0], scale[1] * above.pos[1], scale[2] * above.pos[2]]);
+        above = {
+            pos: [pos[0] + turned[0], pos[1] + turned[1], pos[2] + turned[2]],
+            rot: mul(rot, above.rot),
+            scale: [scale[0] * above.scale[0], scale[1] * above.scale[1], scale[2] * above.scale[2]],
+        };
     }
     // Parse animation clips
     const clips = new Map();
@@ -286,7 +297,7 @@ export function loadGlbRig(filePath) {
         }
         clips.set(name, { name, length: maxTime > 0 ? maxTime : 0.001, pos, rot, scale });
     }
-    return { bones, clips, sources };
+    return { bones, clips, sources, above };
 }
 function sampleChannel(ch, t, out) {
     const { times, values, stride, interpolation } = ch;
@@ -367,10 +378,18 @@ function sampleChannel(ch, t, out) {
         out[c] = values[o0 + c] * (1 - u) + values[o1 + c] * u;
     }
 }
-export function sampleGlbClip(rig, clipName, rate = 60) {
+/**
+ * An animation's poses, `rate` a second or more: evenly from its start to its end, which the last is at however long it
+ * is. `length` seconds of it where given: past its own end it stays in its last pose.
+ *
+ * With `moves`, how the first bone goes along the ground and turns about up is the object's root motion, and is taken out
+ * of its pose: the bone stays over its object, which goes as the bone did. How it bobs and leans stays the pose's.
+ */
+export function sampleGlbClip(rig, clipName, rate = 60, length, moves = false) {
     const clip = rig.clips.get(clipName);
     if (!clip)
         return null;
+    const seconds = length ?? clip.length;
     const trackOf = [];
     const movedBones = [];
     for (let bi = 0; bi < rig.bones.length; bi++) {
@@ -383,11 +402,12 @@ export function sampleGlbClip(rig, clipName, rate = 60) {
         }
     }
     if (movedBones.length === 0) {
-        return { length: clip.length, rate, frames: 0, tracks: 0, trackOf: [], bytes: new Uint8Array(0) };
+        return { length: seconds, frames: 0, tracks: 0, trackOf: [], rooted: false, bytes: new Uint8Array(0) };
     }
-    const frames = Math.max(2, Math.ceil(clip.length * rate) + 1);
+    const rooted = moves && (clip.pos.has(0) || clip.rot.has(0));
+    const frames = Math.max(2, Math.ceil(seconds * rate - 1e-6) + 1);
     const tracks = movedBones.length;
-    const buf = new Uint8Array(24 + frames * tracks * 10 * 4);
+    const buf = new Uint8Array(24 + frames * (tracks * 10 + (rooted ? 7 : 0)) * 4);
     const dv = new DataView(buf.buffer);
     const magic = "PURRCLIP";
     for (let i = 0; i < 8; i++)
@@ -395,13 +415,39 @@ export function sampleGlbClip(rig, clipName, rate = 60) {
     dv.setUint32(8, 1, true);
     dv.setUint32(12, tracks, true);
     dv.setUint32(16, frames, true);
-    dv.setUint32(20, 0, true);
+    dv.setUint32(20, rooted ? 1 : 0, true);
+    // How far the object has gone at a frame, from the clip's start
+    const { above } = rig;
+    let gone = 24 + frames * tracks * 40;
+    let from = null;
+    const goes = (pos, rot) => {
+        const turn = rotate(above.rot, [above.scale[0] * pos[0], above.scale[1] * pos[1], above.scale[2] * pos[2]]);
+        const at = [above.pos[0] + turn[0], above.pos[1] + turn[1], above.pos[2] + turn[2]];
+        const its = mul(above.rot, [rot[0], rot[1], rot[2], rot[3]]);
+        from ??= { at, back: inverse(its) };
+        const turned = mul(its, from.back);
+        const yaw = normalizeQuat(0, turned[1], 0, turned[3]);
+        const start = rotate(yaw, from.at);
+        const x = at[0] - start[0], z = at[2] - start[2];
+        for (const v of [x, 0, z, ...yaw]) {
+            dv.setFloat32(gone, v, true);
+            gone += 4;
+        }
+        // The bone as it is over an object that went there: under its parents, which the object carries
+        const over = rotate(inverse(yaw), [at[0] - x, at[1], at[2] - z]);
+        const under = rotate(inverse(above.rot), [over[0] - above.pos[0], over[1] - above.pos[1], over[2] - above.pos[2]]);
+        const left = mul(inverse(above.rot), mul(inverse(yaw), its));
+        for (let c = 0; c < 3; c++)
+            pos[c] = above.scale[c] ? under[c] / above.scale[c] : 0;
+        for (let c = 0; c < 4; c++)
+            rot[c] = left[c];
+    };
     const pBuf = [0, 0, 0];
     const rBuf = [0, 0, 0, 1];
     const sBuf = [1, 1, 1];
     let off = 24;
     for (let f = 0; f < frames; f++) {
-        const tm = f === frames - 1 ? clip.length : Math.min(f / rate, clip.length);
+        const tm = Math.min(seconds * f / (frames - 1), clip.length);
         for (const bi of movedBones) {
             const rest = rig.bones[bi];
             const pc = clip.pos.get(bi);
@@ -435,6 +481,8 @@ export function sampleGlbClip(rig, clipName, rate = 60) {
                 sBuf[1] = rest.scale[1];
                 sBuf[2] = rest.scale[2];
             }
+            if (rooted && bi === 0)
+                goes(pBuf, rBuf);
             dv.setFloat32(off, pBuf[0], true);
             off += 4;
             dv.setFloat32(off, pBuf[1], true);
@@ -457,6 +505,6 @@ export function sampleGlbClip(rig, clipName, rate = 60) {
             off += 4;
         }
     }
-    return { length: clip.length, rate, frames, tracks, trackOf, bytes: buf };
+    return { length: seconds, frames, tracks, trackOf, rooted, bytes: buf };
 }
 //# sourceMappingURL=glb_anim.js.map

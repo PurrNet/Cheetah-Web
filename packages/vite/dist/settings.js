@@ -23,13 +23,27 @@ async function pluginsOf(option) {
         return (await Promise.all(plugin.map(pluginsOf))).flat();
     return plugin ? [plugin] : [];
 }
-/** Only inspect the config on a compiler diagnostic. A computed setup can have no unique source. */
-export function settingOrigin(file, purr, line, overrides) {
-    if (!file)
-        return;
-    const key = /^\s*(title|tickRate|maxPlayers|maxRewind|hostMigration) = /.exec(purr.split("\n", line)[line - 1] ?? "")?.[1];
-    if (!key || overrides?.[key] !== undefined)
-        return;
+/** The config's own line of each of the simulation's settings. A computed setup can have no unique source. */
+export function settingOrigins(file, overrides) {
+    let setup;
+    return key => {
+        if (!file || !SETTINGS.has(key) || overrides?.[key] !== undefined)
+            return null;
+        if (setup === undefined)
+            setup = setupOf(file) ?? null;
+        // A later spread or computed property could replace the value.
+        for (const prop of setup ? [...setup.properties].reverse() : []) {
+            if (!prop.name || ts.isComputedPropertyName(prop.name))
+                return null;
+            if ((ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === key)
+                return originOf(prop.name);
+        }
+        return null;
+    };
+}
+const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "maxRewind", "hostMigration"]);
+/** The options the config's one call of purr() is written with. */
+function setupOf(file) {
     let text;
     try {
         text = readFileSync(file, "utf8");
@@ -55,16 +69,7 @@ export function settingOrigin(file, purr, line, overrides) {
     if (calls.length !== 1)
         return;
     const arg = calls[0].arguments[0];
-    if (!arg || !ts.isObjectLiteralExpression(arg))
-        return;
-    // A later spread or computed property could replace the value.
-    for (let i = arg.properties.length - 1; i >= 0; i--) {
-        const prop = arg.properties[i];
-        if (!prop.name || ts.isComputedPropertyName(prop.name))
-            return;
-        if ((ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) && prop.name.text === key)
-            return originOf(prop.name);
-    }
+    return arg && ts.isObjectLiteralExpression(arg) ? arg : undefined;
 }
 /** Only settings shared by the browser and server belong in the simulation. */
 export function simulationSettings(root, options, defaults = {}) {

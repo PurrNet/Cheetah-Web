@@ -34,6 +34,9 @@ export class Race extends Simulated {
     static cars: i32 = 0;
 
     @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+        for (const car of Car.findAll())
+            if (car.owner === e.player) return;   // they came back, and still have it
+
         Car.spawn({ position: new Vec3(Race.cars * 4, 1, 0), owner: e.player });
         Race.cars += 1;
     }
@@ -183,4 +186,5 @@ The page can't change a wheel: that would change it on one machine only. The err
 - **A parked car sleeps.** It is held where it stops, on a slope too, and costs almost nothing until something wakes it: a
   motor, a wheel your code changes, or something that touches it.
 - **A wheel is a ray down to the ground.** Nothing touches it, and no raycast finds it. Give the car a collider for that.
-- **A wheel meets what its body meets**: the body's `layer` and `mask`, unless the wheel has its own.
+- **A wheel meets what its body meets**: the body's `layer` and `mask`, changed as the match runs too, unless the wheel has
+  its own.

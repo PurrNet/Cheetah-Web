@@ -176,6 +176,9 @@ export class Spawner extends Simulated {
     static joined: i32 = 0;
 
     @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+        for (const theirs of Player.findAll())
+            if (theirs.owner === e.player) return;   // They came back, and still have it
+
         const i: i32 = Spawner.joined;
         Player.spawn({ owner: e.player, position: new Vec3(i % 2 === 0 ? -6 : 6, 1, i % 4 < 2 ? -6 : 6) });
         Spawner.joined += 1;
@@ -189,7 +192,8 @@ export class Spawner extends Simulated {
 ```
 
 - **A player joining is an event of the match**: its handler runs on every machine as someone joins, the host too, as
-  Play starts.
+  Play starts. Someone who comes back joins again, so it looks for a player of theirs first: a match loaded from a
+  checkpoint still has it.
 - **`owner: player` in `spawn`** makes the new player theirs: the player's tick then runs with their input.
 - **`T.findAll()`** is every player in the match, in the same order on every machine.
 

@@ -4,10 +4,7 @@
 import type { Geometry } from "./geometry.js";
 import type { f32, i32 } from "./math.js";
 import { Vec3 } from "./math.js";
-
-function simulatedOnly(what: string): Error {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 /** Result status of a navigation pathfinding query. */
 enum NavPathStatus {
@@ -60,7 +57,7 @@ export namespace Navigation {
 
         /** Number of triangles in the mesh. */
         triangleCount(): i32 {
-            throw simulatedOnly("Navigation.NavMesh.triangleCount");
+            return Math.floor(this.indices.length / 3);
         }
 
         /** Builds triangle adjacency and spatial buckets. Returns false if invalid. */

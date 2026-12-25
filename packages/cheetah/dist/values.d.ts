@@ -1,19 +1,35 @@
 import type { FramePacket, PacketEntity, Section } from "./packet.js";
+/**
+ * @internal What a value is, whatever holds it: a field, a list's item, a map's key. The game's compiler says it
+ * (purr_embed_shape, purr/embed_game.h, which says how each kind's bytes are), so nothing here reads a type's name.
+ */
+export interface SchemaShape {
+    /** As the game writes it, to say to somebody: "Map<string, List<int>>". */
+    readonly type: string;
+    readonly kind: "other" | "bool" | "byte" | "char" | "int" | "long" | "float" | "double" | "quaternion" | "color" | "rect" | "matrix" | "doubleMatrix" | "enum" | "prefab" | "struct" | "optional" | "text" | "list" | "map" | "set" | "grid" | "array" | "entity" | "localEntity" | "player" | "object";
+    /** A number's or a vector's lanes, a matrix's columns, 0 for what isn't of numbers. */
+    readonly dim: number;
+    /** One value's bytes. */
+    readonly size: number;
+    /** An array's items. */
+    readonly count: number;
+    /** A struct's and an optional's type, an enum's place among the enums, or -1. */
+    readonly ref: number;
+    /** The shapes of what it holds, a map's keys and its values, or -1. */
+    readonly item: number;
+    readonly value: number;
+}
 /** @internal A field as the schema says it. */
 export interface SchemaField {
     readonly name: string;
     /** As the game writes it: "float3", "List<int>", "Team". */
     readonly type: string;
-    /** int, float, long, double, byte, bool, enum, struct, text, list, entity, map, grid or plain. */
-    readonly kind: string;
-    /** A vector's numbers (float3: 3). */
-    readonly dim: number;
-    /** A struct's type, or a list's element type (-1: a number or vector of its own). */
+    /** A struct's type, or -1. */
     readonly ref: number;
     readonly offset: number;
     readonly size: number;
-    /** A list's element size. */
-    readonly element: number;
+    /** What its value is: a place among the schema's shapes. */
+    readonly shape: number;
 }
 /** @internal A type as the schema says it. */
 export interface SchemaType {
@@ -44,7 +60,7 @@ interface Scalar {
     set(view: DataView, at: number, value: number | bigint | boolean): void;
 }
 /** @internal Only numeric storage, never a string, collection handle or entity masquerading as an integer. */
-export declare function numericField(type: SchemaType, name: string): {
+export declare function numericField(type: SchemaType, shapes: readonly SchemaShape[], name: string): {
     offset: number;
     width: number;
     scalar: Scalar;
@@ -95,6 +111,7 @@ export declare class FieldAt {
 /** @internal The game's values, read and written by the schema. */
 export declare class Values {
     private readonly types;
+    private readonly shapes;
     private readonly enums;
     private readonly flags;
     private readonly simulated;
@@ -104,24 +121,30 @@ export declare class Values {
     private readonly recordReaders;
     private readonly structReaders;
     private readonly compilingStructs;
-    constructor(types: readonly SchemaType[], enums: readonly SchemaEnum[], flags: readonly string[], options?: boolean | ValuesOptions);
+    /** What a record of a type with fields the page isn't given is made from: reading one of those says so. */
+    private readonly holders;
+    constructor(types: readonly SchemaType[], shapes: readonly SchemaShape[], enums: readonly SchemaEnum[], flags: readonly string[], options?: boolean | ValuesOptions);
     /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
     private typescriptEnum;
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet: FramePacket, type: number, at: number): Record<string, unknown>;
-    /** The names of `type`'s fields that are read on the page: a grid isn't. */
+    /** Whether the page is given a value: a grid's it isn't, nor a C library's, nor what holds one of those. */
+    private shown;
+    /** The names of `type`'s fields that are read on the page. */
     fieldNames(type: number): string[];
-    /** Type `type`'s field `name`, or null for one it hasn't or that isn't decoded. */
+    /** Type `type`'s field `name`, or null for one it hasn't or that the page isn't given. */
     field(type: number, name: string): FieldAt | null;
-    /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that isn't decoded. */
+    /** Throws where type `type` has a field `name` that the page isn't given. */
+    given(type: number, name: string): void;
+    /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that the page isn't given. */
     reader(type: number, name: string): FieldReader | null;
+    /** What a record of `type` is made from, where it has fields the page isn't given; else null. */
+    private holderOf;
     private structReader;
     private compileRecord;
-    private compileField;
-    /** A list's element of a number, vector, text, reference or container type, as a field of its own. */
-    private elementField;
-    /** A Purr type name (inside a Map or Set) as a synthetic SchemaField with its C byte size. */
-    private typeField;
+    /** A record of any fields, a Map or a Set of its own copied at each read. */
+    private recordOf;
+    private compileShape;
     /**
      * The bytes `values` are sent as for the command `type` (`name` in messages): its value, its declared defaults
      * where `values` leaves a field out, then its text and lists, as purr_embed_command takes them. `written` has
@@ -133,7 +156,14 @@ export declare class Values {
      * `values`, and the rest zero.
      */
     writeInput(type: number, name: string, values: Readonly<Record<string, unknown>>, fields: Readonly<Record<string, string>>, view: DataView): void;
-    private writeField;
+    /** What the page takes for `shape`, as a sentence says it. */
+    private label;
+    private unlike;
+    /** A number for `shape`, or the refusal: a finite one, and a whole one its bytes have room for where it isn't a float. */
+    private number;
+    private writeShape;
+    /** One of a container's: the `i`th, or of a map its key or its value. */
+    private writeItem;
 }
 export {};
 //# sourceMappingURL=values.d.ts.map

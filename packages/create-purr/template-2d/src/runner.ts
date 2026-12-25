@@ -51,8 +51,11 @@ export class RunnerState extends Simulated {
         Ledge.spawn({ position: new Vec2(5, 2) });
     }
 
-    /** Spawns a runner for each player who joins. */
+    /** Spawns a runner for each player who joins, unless they came back and still have theirs. */
     @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+        for (const theirs of RunnerState.findAll()) {
+            if (theirs.owner === e.player) return;
+        }
         Runner.spawn({ owner: e.player, position: new Vec2((RunnerState.joined % 4) * 1.5 - 2, 1) });
         RunnerState.joined += 1;
     }

@@ -72,6 +72,9 @@ export class Spawner extends Simulated {
     static joined: i32 = 0;
 
     @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+        for (const mover of Mover.findAll())
+            if (mover.owner === e.player) return;   // They came back, and still have theirs
+
         Mover.spawn({ position: new Vec3(Spawner.joined * 2, 0, 0), owner: e.player });   // Their input moves it
         Spawner.joined += 1;
     }

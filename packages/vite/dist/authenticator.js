@@ -36,15 +36,11 @@ export function hasAuthenticator(executable) {
 }
 /**
  * Puts the module's check beside the built server: `<server>.auth/` (Node, and the module with what it imports as one
- * file) and `<server>.authenticator`, which the server starts it by. Takes an older build's away where `file` is none.
- * A server for Linux names the purr that built it: elsewhere than on Linux, that has Linux' own Node of this one's version.
+ * file) and `<server>.authenticator`, which the server starts it by. `purr`, which built the server, took an older
+ * build's away, and tries this one. For a `linux` server built elsewhere it has Linux' own Node of this one's version.
  */
-export async function publishAuthenticator(executable, file, root, linux) {
+export async function publishAuthenticator(executable, file, root, purr, linux) {
     const stem = stemOf(executable);
-    rmSync(`${stem}.authenticator`, { force: true }); // Until this one is whole, the server lets no one in
-    rmSync(`${stem}.auth`, { recursive: true, force: true });
-    if (!file)
-        return;
     const folder = `${stem}.auth`;
     mkdirSync(folder, { recursive: true });
     // Beside the project's packages, so what the module imports is found as the page's build finds it
@@ -82,7 +78,7 @@ runAuthenticator(() => authenticatorOf(named, ${JSON.stringify(shown)}), validat
         throw new Error(`purr: ${shown} can't be added to the dedicated server to check who joins: ` +
             `${error instanceof Error ? error.message : String(error)}`);
     }
-    const fetched = linux !== undefined && !(process.platform === "linux" && process.arch === "x64") ? await linuxNode(linux) : undefined;
+    const fetched = linux && !(process.platform === "linux" && process.arch === "x64") ? await linuxNode(purr) : undefined;
     const node = process.platform === "win32" && !fetched ? "node.exe" : "node";
     copyFileSync(fetched ?? process.execPath, join(folder, node));
     if (process.platform !== "win32")
@@ -100,20 +96,21 @@ runAuthenticator(() => authenticatorOf(named, ${JSON.stringify(shown)}), validat
         console.warn(`purr: the server checks who joins with a copy of ${process.execPath}, which needs this ` +
             "machine's libraries. To run the server on another machine, build it with Node from https://nodejs.org");
     }
-    // Run once as the server will: the module loads where there's no page, and exports one authenticator
-    const own = fetched ? process.execPath : join(folder, node); // Linux' runs there alone: this one, of its version, tries it
-    const started = await run(own, ["--version"]);
-    if (started.code !== 0) {
+    const there = basename(folder);
+    writeFileSync(`${stem}.authenticator`, `./${there}/${node}\n${there}/authenticator.mjs\n`);
+    // Started as the server will: the module loads where there's no page, and exports one authenticator. Linux' Node runs
+    // there alone, so this one, of its version, tries it
+    const tried = await run(purr, ["server-check", executable, ...(fetched ? ["--with", process.execPath] : [])], 330000);
+    if (tried.code === 0)
+        return;
+    rmSync(`${stem}.authenticator`); // The server doesn't start with a check that can't run
+    const started = fetched ? tried : await run(join(folder, node), ["--version"]);
+    if (!fetched && started.code !== 0) {
         throw new Error(`purr: a copy of ${process.execPath} doesn't start, but the dedicated server needs one to check who joins. ` +
             `Run purr-server with Node from https://nodejs.org\n${started.output.trim()}`);
     }
-    const tried = await run(own, [join(folder, "authenticator.mjs"), "--check"]);
-    if (tried.code !== 0) {
-        throw new Error(`purr: ${shown} doesn't run in the dedicated server, which checks who joins without a page ` +
-            `(no window or document). Move code that needs the page into getClientPayload:\n${tried.output.trim() || `it ended with ${tried.code}`}`);
-    }
-    const there = basename(folder);
-    writeFileSync(`${stem}.authenticator`, `./${there}/${node}\n${there}/authenticator.mjs\n`);
+    throw new Error(`purr: ${shown} doesn't run in the dedicated server, which checks who joins without a page ` +
+        `(no window or document). Move code that needs the page into getClientPayload:\n${tried.output.trim() || `it ended with ${tried.code}`}`);
 }
 /** Linux' own Node of this one's version, fetched once a machine by purr. */
 async function linuxNode(purr) {

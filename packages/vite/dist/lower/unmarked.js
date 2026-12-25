@@ -1,12 +1,12 @@
 // A method with no mark runs where another calls it. One that changes the match and that nothing calls never runs, which
-// is most often a forgotten @simulate: the build says so, as a warning (PTS0015, notes/three/typescript.md).
+// is most often a forgotten @simulate: an error (PTS0015), as every engine's is (notes/frontends/plain-writes.md).
 import ts from "@typescript/typescript6";
 import { problemAt } from "./model.js";
-/** Calls that change the match, on an entity, a class or a list, map or set of the match. */
-const CHANGES = new Set(["spawn", "destroy", "send", "snap", "setParent", "giveOwnership", "removeOwnership", "move", "simpleMove",
-    "push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "set", "add", "delete", "clear"]);
-/** A warning for each unmarked method that changes the match and that nothing in `sources` calls. */
-export function unmarkedMethods(checker, all, tree, sources) {
+/** Calls on an entity or a class that the end of the tick does, which no field shows. */
+const PUT_OFF = new Set(["spawn", "destroy", "send", "snap", "setParent", "giveOwnership", "removeOwnership"]);
+/** An error for each unmarked method that changes the match and that nothing in `sources` calls. `writes`: whether one
+ *  changes what the match keeps, by what the lowering found it to reach. */
+export function unmarkedMethods(checker, all, tree, sources, writes) {
     const families = new Map();
     const byNode = new Map();
     const byName = new Map();
@@ -30,16 +30,34 @@ export function unmarkedMethods(checker, all, tree, sources) {
             byNode.set(m.node, family);
         }
     }
-    const silent = new Set([...families.values()].filter(f => couldBeMarked(f.top) && !promised(checker, f)
-        && f.methods.some(m => changes(m, tree, new Set()))));
+    const silent = new Set([...families.values()].filter(f => !f.top.isAbstract && !promised(checker, f)
+        && f.methods.some(m => !m.isAbstract && writes(m) || putsOff(m, tree, new Set()))));
     if (!silent.size)
         return [];
+    // What a state machine or a behavior tree that nothing runs calls never runs either
+    const unrun = new Map();
+    for (const cls of all) {
+        for (const form of [...cls.behaviorTrees, ...cls.stateMachines])
+            if (!form.used)
+                unrun.set(form.node, `${cls.name}.${form.name}`);
+    }
+    const waits = new Map();
+    let within;
     const called = (family, at) => {
+        if (family && within)
+            waits.set(family, within);
         // What only calls itself still never runs
-        if (family && !family.methods.some(m => m.node.getSourceFile() === at.getSourceFile() && m.node.pos <= at.pos && at.end <= m.node.end))
+        else if (family && !family.methods.some(m => m.node.getSourceFile() === at.getSourceFile() && m.node.pos <= at.pos && at.end <= m.node.end))
             silent.delete(family);
     };
     const visit = (node) => {
+        const form = unrun.get(node);
+        if (form) {
+            within = form;
+            ts.forEachChild(node, visit);
+            within = undefined;
+            return;
+        }
         if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
             const named = byName.get(node.text);
             if (named) {
@@ -61,43 +79,36 @@ export function unmarkedMethods(checker, all, tree, sources) {
     };
     for (const file of sources)
         visit(file);
-    return [...silent].map(({ top }) => problemAt("PTS0015", top.node.name, `Nothing calls ${top.name}, so it never runs. ` +
-        (top.isAsync ? "Call it from a @simulate, @on or @command method." : "Mark it @simulate to run it every tick.")));
+    return [...silent].map(family => {
+        const { top } = family, form = waits.get(family);
+        return problemAt("PTS0015", top.node.name, form ? `Nothing runs ${form}, which calls ${top.name}, so ${top.name} never runs. Call ${form}.run(this) in a @simulate method.`
+            : `Nothing calls ${top.name}, so it never runs. ` + (couldBeMarked(top) ? "Mark it @simulate to run it every tick."
+                : "Call it from a @simulate, @on or @command method" + (top.returns.k === "void" && !top.isStatic ? ", or mark it @command for a player to send." : ".")));
+    });
 }
-/** Only an entity's own parts are given to a marked method: one that asks for a value waits for a caller. */
+/** Only an entity's own parts are given to a method a tick runs: one that asks for a value waits for a caller. */
 function couldBeMarked(m) {
-    return !m.isAbstract && m.returns.k === "void" && m.params.every(p => p.component || p.type.k === "physicsComp" || p.type.k === "animator");
+    return !m.isAsync && m.returns.k === "void" && m.params.every(p => p.component || p.type.k === "physicsComp" || p.type.k === "animator");
 }
 /** An interface its class implements asks for it: the call may be on the interface. */
 function promised(checker, family) {
     return family.methods.some(m => m.owner.node.heritageClauses?.some(h => h.token === ts.SyntaxKind.ImplementsKeyword
         && h.types.some(t => checker.getTypeAtLocation(t).getProperty(m.name))));
 }
-/** The method, or one it calls on `this`, changes the match. */
-function changes(m, tree, seen) {
+/** The method, or one it calls on `this`, spawns, destroys, sends or hands something over. */
+function putsOff(m, tree, seen) {
     if (seen.has(m))
         return false;
     seen.add(m);
-    const field = (n) => ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n);
     const visit = (n) => {
-        if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
-            && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment && field(n.left))
-            return true;
-        if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && field(n.operand)
-            && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken))
-            return true;
         if (ts.isCallExpression(n)) {
             // What a View shows is the page's
             if (ts.isIdentifier(n.expression) && n.expression.text === "View")
                 return false;
             if (ts.isPropertyAccessExpression(n.expression)) {
                 const name = n.expression.name.text;
-                if (n.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
-                    const other = tree.method(name, m.owner, m.isStatic);
-                    if (other && changes(other, tree, seen))
-                        return true;
-                }
-                if (CHANGES.has(name))
+                const own = n.expression.expression.kind === ts.SyntaxKind.ThisKeyword ? tree.method(name, m.owner, m.isStatic) : undefined;
+                if (own ? putsOff(own, tree, seen) : PUT_OFF.has(name))
                     return true;
             }
         }

@@ -6,8 +6,8 @@ export declare function configuredOptions(root: string): Promise<{
     options: PurrOptions;
     file?: string;
 }>;
-/** Only inspect the config on a compiler diagnostic. A computed setup can have no unique source. */
-export declare function settingOrigin(file: string | false | undefined, purr: string, line: number, overrides?: Partial<Settings>): Origin | undefined;
+/** The config's own line of each of the simulation's settings. A computed setup can have no unique source. */
+export declare function settingOrigins(file: string | false | undefined, overrides?: Partial<Settings>): (key: string) => Origin | null;
 /** Only settings shared by the browser and server belong in the simulation. */
 export declare function simulationSettings(root: string, options: Partial<Settings>, defaults?: Partial<Settings>): Settings;
 //# sourceMappingURL=settings.d.ts.map

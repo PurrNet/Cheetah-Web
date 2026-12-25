@@ -1,6 +1,6 @@
 import { PurrError } from "./errors.js";
 import type { FramePacket } from "./packet.js";
-import { numericField, type SchemaType } from "./values.js";
+import { numericField, type SchemaShape, type SchemaType } from "./values.js";
 
 type Numbers = Float32Array | Float64Array | Int8Array | Int16Array | Int32Array | Uint8Array | Uint16Array | Uint32Array;
 type Name<V> = unknown extends V ? string : keyof V & string;
@@ -19,7 +19,7 @@ export class ComponentRows<V> {
     private readonly frame: number;
     /** @internal */
     constructor(private readonly packet: FramePacket, private readonly type: number, private readonly layout: SchemaType,
-                private readonly refresh: () => void) {
+                private readonly shapes: readonly SchemaShape[], private readonly refresh: () => void) {
         this.frame = packet.frame;
     }
 
@@ -40,7 +40,7 @@ export class ComponentRows<V> {
     /** Pack one scalar or vector per row into the start of destination. Returns the row count. */
     copyTo(destination: Numbers, name: Name<V>): number {
         const section = this.section();
-        const { offset, width, scalar } = numericField(this.layout, name);
+        const { offset, width, scalar } = numericField(this.layout, this.shapes, name);
         if (!section) return 0;
         const { count, stride, values } = section;
         if (destination.length < count * width)
@@ -74,7 +74,7 @@ export class ComponentRows<V> {
         let live = true;
         try {
             visit({ count, field: name => {
-                const { offset, width, scalar } = numericField(this.layout, name);
+                const { offset, width, scalar } = numericField(this.layout, this.shapes, name);
                 return (row, axis = 0) => {
                     if (!live || packet.view !== view || packet.sectionByType[type] !== section)
                         throw new PurrError("PWB0012", "Read these fields inside read(), before requesting another packet.");

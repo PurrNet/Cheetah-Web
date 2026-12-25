@@ -1,8 +1,6 @@
 // Procedural geometry & runtime mesh colliders for simulated TypeScript (packages/geometry, Box3D.MeshCollider).
 import { Quat, Vec2, Vec3 } from "./math.js";
-function simulatedOnly(what) {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 export var Geometry;
 (function (Geometry) {
     /** Axis-aligned bounding box of a Geometry.Mesh. */
@@ -40,7 +38,7 @@ export var Geometry;
         recalculateTangents() { throw simulatedOnly("Geometry.Mesh.recalculateTangents"); }
         transform(_offset, _rotation, _scale) { throw simulatedOnly("Geometry.Mesh.transform"); }
         flipWinding() { throw simulatedOnly("Geometry.Mesh.flipWinding"); }
-        triangleCount() { throw simulatedOnly("Geometry.Mesh.triangleCount"); }
+        triangleCount() { return Math.floor(this.indices.length / 3); }
         getBounds() { throw simulatedOnly("Geometry.Mesh.getBounds"); }
         valid() { throw simulatedOnly("Geometry.Mesh.valid"); }
     }

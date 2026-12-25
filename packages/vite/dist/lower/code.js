@@ -2,7 +2,9 @@
 // what it reaches, which says the parameters of the system, handler, command or function it becomes.
 import ts from "@typescript/typescript6";
 import { ownName } from "./classes.js";
-import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, WHEEL, articled, CARRIED, holdsText, problemAt, purrLocal, purrType, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, WHEEL, articled, CARRIED, heardByEach, holdsText, problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
+import { Out } from "./out.js";
+import { objects } from "../shared.js";
 import { bodyTypePurr, jointCommonFields, jointSpec, mergeTilemapCells, physicsComponentFromOwn, physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS, } from "./physics.js";
 import { FRICTION_DEFAULTS, isWheel, SPRING_FIELDS, WHEEL_CHANGES, WHEEL_COMPONENT, WHEEL_HIT_FIELDS, WHEEL_MEMBERS, WHEEL_METHODS, WHEEL_REFUSED, WHEEL_SUPPORT, } from "./wheels.js";
 function localPose(name) {
@@ -17,10 +19,8 @@ export class Needs {
     physics = 0;
     time = false;
     viewTime = false;
-    matchTime = 0;
+    timeScale = 0;
     chunksStreaming = 0;
-    behaviorAgent = 0;
-    behaviorTrees = new Set();
     world = 0;
     /** Components changed through World.Edit, including calls through other references. */
     edits = new Set();
@@ -68,22 +68,26 @@ export class Needs {
         const statics = this.statics.keys().next().value;
         if (statics)
             return `${statics.name}'s static fields, which are the match's`;
-        if (this.time || this.viewTime || this.matchTime)
+        if (this.time || this.viewTime || this.timeScale)
             return "the match's time";
         if (this.physics)
             return "the match's physics";
         if (this.chunksStreaming)
             return "the match's chunks";
-        return this.self || this.transform || this.body || this.capsule || this.entity || this.world || this.behaviorAgent
-            || this.components.size || this.behaviorTrees.size || this.queries.size
+        return this.self || this.transform || this.body || this.capsule || this.entity || this.world
+            || this.components.size || this.queries.size
             || this.attachParts.size ? "the match's entities" : null;
+    }
+    /** Whether the code changes what the match keeps: a field, a place, a body, its time. Its spawns and sends aren't here. */
+    changes() {
+        return [this.self, this.transform, this.body, this.capsule, this.physics, this.timeScale, this.chunksStreaming,
+            this.world, ...this.components.values(), ...this.statics.values(), ...this.paramAccess.values()].includes(2);
     }
     /** Forgets what was reached, once a worker's refusal said it: the next line is checked alone. */
     forget() {
-        this.self = this.transform = this.body = this.capsule = this.physics = this.matchTime = this.chunksStreaming = 0;
-        this.behaviorAgent = this.world = 0;
+        this.self = this.transform = this.body = this.capsule = this.physics = this.timeScale = this.chunksStreaming = 0;
+        this.world = 0;
         this.time = this.viewTime = this.entity = false;
-        this.behaviorTrees.clear();
         this.edits.clear();
         this.components.clear();
         this.statics.clear();
@@ -91,10 +95,8 @@ export class Needs {
         this.attachParts.clear();
     }
     key() {
-        return [this.self, this.transform, this.body, this.capsule, this.physics, this.time, this.viewTime, this.matchTime,
-            this.chunksStreaming, this.behaviorAgent,
-            [...this.behaviorTrees].map(b => b.holder).sort().join(","),
-            this.world, this.entity, [...this.edits].sort().join(";"),
+        return [this.self, this.transform, this.body, this.capsule, this.physics, this.time, this.viewTime, this.timeScale,
+            this.chunksStreaming, this.world, this.entity, [...this.edits].sort().join(";"),
             this.queries.size ? [...this.queries].map(([name, reads]) => name + Number(reads)).sort().join(";") : "",
             [...this.statics].map(([c, a]) => c.name + a).sort().join(),
             [...this.components].map(([c, a]) => c.name + a).sort().join(";"),
@@ -124,6 +126,12 @@ const MATH = {
 };
 /** A list's methods that change it, each a statement of its own. */
 const LIST_CHANGES = new Set(["push", "pop", "shift", "splice", "sort"]);
+/** A list's methods that take a function, as they're written: each is a block of Purr's list (notes/language/list-blocks.md). */
+const LIST_BLOCKS = {
+    filter: "items.filter(x => x > 0)", some: "items.some(x => x > 0)", every: "items.every(x => x > 0)",
+    find: "items.find(x => x > 0)", findIndex: "items.findIndex(x => x > 0)", map: "items.map(x => x * 2)",
+    reduce: "items.reduce((sum, x) => sum + x, 0)",
+};
 /** A Map's methods that change it. */
 const MAP_CHANGES = new Set(["set", "delete", "clear"]);
 /** A Set's methods that change it. */
@@ -190,11 +198,8 @@ export function mergeNeeds(into, from) {
     into.physics = Math.max(into.physics, from.physics);
     into.time ||= from.time;
     into.viewTime ||= from.viewTime;
-    into.matchTime = Math.max(into.matchTime, from.matchTime);
+    into.timeScale = Math.max(into.timeScale, from.timeScale);
     into.chunksStreaming = Math.max(into.chunksStreaming, from.chunksStreaming);
-    into.behaviorAgent = Math.max(into.behaviorAgent, from.behaviorAgent);
-    for (const bt of from.behaviorTrees)
-        into.behaviorTrees.add(bt);
     into.world = Math.max(into.world, from.world);
     into.entity ||= from.entity;
     for (const [c, a] of from.components)
@@ -219,11 +224,8 @@ export function anyNeeds(dispatch, helperNeeds) {
         writes ||= n.self === 2 || n.transform === 2 || n.body === 2 || n.capsule === 2 || [...n.components.values()].includes(2);
         needs.time ||= n.time;
         needs.viewTime ||= n.viewTime;
-        needs.matchTime = Math.max(needs.matchTime, n.matchTime);
+        needs.timeScale = Math.max(needs.timeScale, n.timeScale);
         needs.chunksStreaming = Math.max(needs.chunksStreaming, n.chunksStreaming);
-        needs.behaviorAgent = Math.max(needs.behaviorAgent, n.behaviorAgent);
-        for (const bt of n.behaviorTrees)
-            needs.behaviorTrees.add(bt);
         needs.physics = Math.max(needs.physics, n.physics);
         for (const [s, a] of n.statics)
             needs.static(s, a);
@@ -251,12 +253,12 @@ export class Code {
     temps = 0;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     statementCall = null;
+    /** What `other?.look();` asks first, where no Edit of the call's does. */
+    statementTest = null;
     /** The Edits that call asked for, which the statement wraps it in. */
     edits = [];
     inHelper;
     isInput;
-    /** Whether this method runs on the fixed physics step (Physics3D/Physics2D Touched, Parted, Hit handlers). */
-    fixedSide;
     checker;
     classes;
     tree;
@@ -324,6 +326,10 @@ export class Code {
             }
         }
     }
+    /** The function given to a list's method, while its body is lowered: what its `return`s give (listBlock). */
+    block = null;
+    /** Calls that give a list's own struct (`cells.find(...)`), as a Map's `get` gives the Map's. */
+    ownStructs = new Set();
     /** The `@worker` this code is, or is called by: it has only what it is passed, and nothing of the match. */
     worker;
     constructor(ctx, method, out, problems, as) {
@@ -344,7 +350,6 @@ export class Code {
         this.form = as?.form ?? (method.kind === "helper" || method.kind === "worker" || method.kind === "native" ? "function" : "entry");
         this.inHelper = this.form !== "entry";
         this.isInput = method.owner.kind === "input";
-        this.fixedSide = method.kind === "on" && method.eventPhysics !== undefined;
         this.hasMatchedEntity = !method.isStatic || method.params.some(p => p.component !== undefined);
         for (const p of method.params) {
             this.declare(p.name, p.type, p.node.name, false, true, p.component ? { tsName: p.name, kind: p.component, ...(p.part ? { part: p.part } : {}) } : undefined);
@@ -368,8 +373,11 @@ export class Code {
     /** The body's statements, each a line or more of `out`. False once something in it was refused. */
     body(indent) {
         const body = this.method.node.body;
-        if (this.form === "entry" && this.method.changedField
-            && !(this.method.changedField.isStatic && this.method.params.some(p => p.component))) {
+        const chunk = this.form === "entry" && this.method.eventChunk && heardByEach(this.method)
+            ? this.method.params.find(p => p.type.k === "chunk") : undefined;
+        if (chunk)
+            this.out.line(indent, `Chunks.Chunk ${this.purrName(chunk.name)} = Chunks.ChunkOf(purrHeard.chunk);`, chunk.node);
+        if (this.form === "entry" && this.method.changedField) {
             const valueParams = this.method.params.filter(p => !p.component);
             if (valueParams.length === 1) {
                 const p0 = valueParams[0];
@@ -487,6 +495,12 @@ export class Code {
                 this.out.line(indent, "else", node.elseStatement);
                 this.branch(node.elseStatement, indent);
             }
+            return;
+        }
+        if (ts.isReturnStatement(node) && this.block) {
+            if (!node.expression)
+                throw this.refuse("PTS0002", node, "This function needs to return a value on every path");
+            this.out.line(indent, `return ${this.block.gives(node.expression)};`, node);
             return;
         }
         if (ts.isReturnStatement(node)) {
@@ -672,6 +686,11 @@ export class Code {
         // A Map's struct named here is the Map's own in TypeScript and a copy in the match: read, never changed
         const held = type.k === "struct" && this.holdsMapValue(d.initializer);
         const purr = this.declare(d.name.text, type, d.name, whole, held);
+        const shares = type.k === "list" && type.of.k === "struct" ? this.sharedFrom(d.initializer) : null;
+        if (shares) {
+            const scope = this.scopes[this.scopes.length - 1];
+            scope.set(d.name.text, { ...scope.get(d.name.text), shares });
+        }
         if (value.pendingSpawn && !mutable)
             this.pendingSpawns.set(this.find(d.name.text), value.pendingSpawn);
         if ((type.k === "devices" || type.k === "camera" || type.k === "screen") && mutable) {
@@ -1324,6 +1343,7 @@ export class Code {
         if (ts.isCallExpression(e)) {
             this.statementCall = e;
             this.edits = [];
+            this.statementTest = null;
             let value;
             try {
                 value = this.call(e);
@@ -1331,12 +1351,12 @@ export class Code {
             finally {
                 this.statementCall = null;
             }
-            if (!this.edits.length) {
+            if (!this.edits.length && !this.statementTest) {
                 this.out.line(indent, `${value.code};`, node);
                 return;
             }
             // Another entity's method that changes it: run where it's edited
-            this.out.line(indent, this.edits.join(", "), node);
+            this.out.line(indent, this.edits.length ? this.edits.join(", ") : `if (${this.statementTest})`, node);
             this.out.line(indent, "{", null);
             this.out.line(indent + 1, `${value.code};`, node);
             this.out.line(indent, "}", null);
@@ -1362,18 +1382,7 @@ export class Code {
             if (own === "Match" && name === "wait") {
                 const [secExpr] = this.args(awaited, 1);
                 const sec = this.typed(secExpr, FLOAT);
-                if (!this.classes.timeScaled) {
-                    this.out.line(indent, `await Wait.Seconds(${sec});`, node);
-                    return;
-                }
-                this.needs.matchTime = Math.max(this.needs.matchTime, 1);
-                this.needs.time = true;
-                const until = `purrUntil${++this.temps}`;
-                this.out.line(indent, `double ${until} = purrMatchTime.ticks + purrMatchTimeWait(${sec}, purrTime.dt);`, node);
-                this.out.line(indent, `while (purrMatchTime.ticks < ${until})`, node);
-                this.out.line(indent, "{", null);
-                this.out.line(indent + 1, "await Wait.Ticks(1);", node);
-                this.out.line(indent, "}", null);
+                this.out.line(indent, `await Wait.Seconds(${sec});`, node);
                 return;
             }
             if (own === "Match" && name === "nextTick") {
@@ -1441,9 +1450,9 @@ export class Code {
             }
             const value = this.expression(right, FLOAT);
             const rhs = this.coerce(value, FLOAT, right);
-            this.needs.matchTime = 2;
-            const wanted = operator === "=" ? rhs : `purrMatchTime.timeScale ${operator[0]} (${rhs})`;
-            this.out.line(indent, `purrMatchTime.timeScale = purrMatchTimeSet(purrMatchTime.timeScale, ${wanted});`, node);
+            this.needs.timeScale = 2;
+            const wanted = operator === "=" ? rhs : `purrTimeScale.value ${operator[0]} (${rhs})`;
+            this.out.line(indent, `Time.SetScale(purrTimeScale, ${wanted}, "Match.timeScale");`, node);
             return;
         }
         // A method's parameter is the caller's value: Purr's are read-only, so a change is made to a copy
@@ -1548,8 +1557,8 @@ export class Code {
         const name = node.name.text;
         const object = skipOuter(node.expression);
         if (this.classes.shared.fields.size) {
-            const symbol = this.checker.getTypeAtLocation(object).getSymbol();
-            const field = this.classes.shared.fields.get(this.classes.shared.name(this.checker, symbol) + "." + name);
+            const of = this.classes.shared.typeOf(this.checker, this.checker.getTypeAtLocation(object));
+            const field = of?.k === "shared" ? this.classes.shared.fields.get(of.name + "." + name) : undefined;
             if (field) {
                 const base = this.target(object);
                 return base.kind === "plain" ? { kind: "plain", code: base.code + "." + name, type: field }
@@ -1565,7 +1574,6 @@ export class Code {
         if (ownObj === "Chunks" && (name === "size" || name === "linger")) {
             if (this.isInput)
                 throw this.refuse("PTS0002", node, "An input's sample can only set its own fields");
-            this.classes.usesChunks = true;
             this.needs.chunksStreaming = 2;
             return { kind: "plain", code: `purrChunksStreaming.${name}`, type: name === "size" ? FLOAT : INT };
         }
@@ -1590,6 +1598,8 @@ export class Code {
                 throw this.refuse("PTS0002", node, "An input's sample can only set its own fields");
             // A static is its declaring class's: Harvester.count, where Unit declares it, is Unit's
             this.needs.static(found.owner, 2);
+            if (found.field === this.classes.matchResult)
+                this.classes.matchResultSet = true;
             return { kind: "plain", code: `purr${found.owner.name}Statics.${found.field.purr}`, type: found.field.type };
         }
         if (localPose(name) && this.ownReceiver(object)) {
@@ -1745,7 +1755,6 @@ export class Code {
             throw this.refuse("PTS0002", node.name, `${name} is a component of ${ent.name}. Set its fields, like ${object.getText()}.${name}.field = ...`);
         }
         if (entity.type.k === "navMesh") {
-            this.classes.usesNavigation = true;
             if (name === "vertices")
                 return { kind: "plain", code: `${entity.code}.vertices`, type: { k: "list", of: VEC3 } };
             if (name === "indices")
@@ -1756,7 +1765,6 @@ export class Code {
                 return { kind: "plain", code: `${entity.code}.costs`, type: { k: "list", of: FLOAT } };
         }
         if (entity.type.k === "geoMesh") {
-            this.classes.usesGeometry = true;
             if (name === "vertices")
                 return { kind: "plain", code: `${entity.code}.vertices`, type: { k: "list", of: VEC3 } };
             if (name === "normals")
@@ -1800,6 +1808,12 @@ export class Code {
             // A Map's value, or what a method returned: a copy, in the match
             const from = ts.isPropertyAccessExpression(object.expression) && object.expression.name.text === "get"
                 && this.isMap(object.expression.expression) ? object.expression.expression.getText() : null;
+            if (ts.isPropertyAccessExpression(object.expression) && object.expression.name.text === "find"
+                && this.isList(object.expression.expression)) {
+                const list = object.expression.expression.getText();
+                throw this.refuse("PTS0002", node, `${object.getText()} is a copy of ${articled(struct.said)}. Change the one in the list: ` +
+                    `const at = ${list}.findIndex(...); if (at >= 0) ${list}[at]!.${name} = ...;`);
+            }
             throw this.refuse("PTS0002", node, from
                 ? `A Map's value is changed by setting it again. Copy it, change it, and set it: const item = { ...${object.getText()}! }; ` +
                     `item.${name} = ...; ${from}.set(key, item);`
@@ -1812,6 +1826,14 @@ export class Code {
                 throw this.refuse("PTS0002", node, `${object.text} is a copy the match made of ${articled(struct.said)}, so changing it changes nothing where it came ` +
                     `from. Copy it to a variable and change that: const mine = { ...${object.text} }; mine.${name} = ...;`);
             }
+        }
+        let root = object;
+        while (ts.isElementAccessExpression(root) || ts.isPropertyAccessExpression(root))
+            root = skipOuter(root.expression);
+        const from = ts.isIdentifier(root) ? this.find(root.text)?.shares : undefined;
+        if (from) {
+            throw this.refuse("PTS0002", node, `${object.getText()} is ${from}'s own ${struct.said} in TypeScript and a copy in the match, so changing ` +
+                `it wouldn't change ${from}. Change it there, or put a copy back: const item = { ...${object.getText()} }; item.${name} = ...;`);
         }
         const base = this.target(object);
         const field = base.type.k === "struct" ? base.type.of.fields.find(f => f.name === name) : undefined;
@@ -1906,7 +1928,17 @@ export class Code {
             "    return turn;",
             "}",
         ]);
-        return `purrRotationChain(purrWorld, ${includeSelf ? entity : `purrWorld.Parent(${entity})`})`;
+        if (!includeSelf)
+            return `purrRotationChain(purrWorld, purrWorld.Parent(${entity}))`;
+        // (A chain from nothing has no turn, as one from an entity under nothing: that this one is there is asked first)
+        this.customSupport.set("purrRotationOf", [
+            "quaternion purrRotationOf(World world, Entity entity)",
+            "{",
+            "    Expected(entity);",
+            "    return purrRotationChain(world, entity);",
+            "}",
+        ]);
+        return `purrRotationOf(purrWorld, ${entity})`;
     }
     otherPose(entity, name) {
         if (name === "position")
@@ -2185,16 +2217,22 @@ export class Code {
             option(name, expr);
         }
         // A wheel meets what its car's body does, but where it says otherwise itself: a body with no layer is on the first,
-        // and Box3D's wheel with none on every one
-        for (const [name, into] of [["layer", "category"], ["mask", "mask"]]) {
+        // and Box3D's wheel with none on every one. Where code sets a body's, the wheel follows it (FiltersAsBody), but for
+        // what it has of its own
+        let own = 0;
+        for (const [name, into, bit] of [["layer", "category", 8], ["mask", "mask", 16]]) {
             const expr = body.get(name);
-            if (fields.has(into))
+            if (fields.has(into)) {
+                own |= bit;
                 continue;
+            }
             if (expr)
                 fields.set(into, this.renderPhysicsOption(expr, INT, true));
             else if (name === "layer")
                 fields.set(into, "1");
         }
+        if (own && this.classes.setsLayers)
+            fields.set("asks", `${own}`);
         for (const [name, given] of nested) {
             if (name === "suspensionSpring") {
                 for (const [k, v] of given)
@@ -2340,14 +2378,16 @@ export class Code {
             return inner;
         }
         if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
-            return this.expression(node.expression, want);
+            // `[] as number[]`: a list says its type so where nothing around it does
+            const list = !want && ts.isAsExpression(node) && ts.isArrayLiteralExpression(skipOuter(node.expression));
+            return this.expression(node.expression, list ? this.classes.typeOfNode(node.type, node.type) ?? undefined : want);
         }
         if (ts.isIdentifier(node))
             return this.identifier(node, want);
         if (ts.isPropertyAccessExpression(node))
-            return this.property(node);
+            return this.chained(node, this.property(node));
         if (ts.isCallExpression(node))
-            return this.call(node);
+            return this.chained(node, this.call(node, want));
         if (ts.isNewExpression(node))
             return this.construct(node, want);
         if (ts.isBinaryExpression(node))
@@ -2382,7 +2422,7 @@ export class Code {
             return { code: parts.join(" + "), type: TEXT };
         }
         if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-            throw this.refuse("PTS0002", node, "Functions can't be used as values here. Write a method. Only a list's sort takes one.");
+            throw this.refuse("PTS0002", node, "Functions can't be used as values here. Write a method. Only a list's methods take one: items.filter(x => x > 0).");
         }
         if (ts.isArrayLiteralExpression(node))
             return this.listLiteral(node, want);
@@ -2504,8 +2544,7 @@ export class Code {
             }
             case "trim":
                 this.args(node, 0);
-                this.support.add("purrTextTrim");
-                return { code: `purrTextTrim(${text.code})`, type: TEXT };
+                return { code: `${text.code}.Trim()`, type: TEXT };
             case "toString":
                 this.args(node, 0);
                 return text;
@@ -2515,7 +2554,7 @@ export class Code {
         throw this.refuse("PTS0002", node.expression, `Simulated strings don't support ${name}(). For display text, call it in @view.`);
     }
     /** A list's methods that read it: `items.includes(x)`, `indexOf(x)`, `slice()`. Changing it is a statement. */
-    listMethod(list, name, node) {
+    listMethod(list, name, node, want) {
         const type = list.type;
         switch (name) {
             case "includes":
@@ -2534,6 +2573,14 @@ export class Code {
                 if (node.arguments.length)
                     throw this.refuse("PTS0002", node, "slice can only copy a whole list here. Use [...items] or a loop.");
                 return { code: list.code, type };
+            case "filter":
+            case "some":
+            case "every":
+            case "find":
+            case "findIndex":
+            case "map":
+            case "reduce":
+                return this.listFunction(list, name, node, want);
             case "push":
             case "pop":
             case "shift":
@@ -2546,6 +2593,150 @@ export class Code {
             throw this.refuse("PTS0002", node.expression, `To empty a list, use ${node.expression.expression.getText()}.length = 0. Only maps and sets have clear().`);
         }
         throw this.refuse("PTS0002", node.expression, `Simulated lists don't support ${name}(). Use indexing or a for...of loop.`);
+    }
+    /**
+     * `items.filter(x => x > 0)` and the others that take a function, which is written there: Purr's list has them as
+     * blocks, each the loop a person would write (notes/language/list-blocks.md), so nothing is called for an item.
+     */
+    listFunction(list, name, node, want) {
+        const type = list.type;
+        const item = { type: type.of, given: true };
+        const yes = (e) => this.condition(e);
+        const [written, start] = this.args(node, name === "reduce" ? [1, 2] : 1);
+        switch (name) {
+            case "filter":
+                return { code: `${list.code}.Where${this.listBlock(written, name, [item], yes)}`, type };
+            case "some":
+                return { code: `${list.code}.Any${this.listBlock(written, name, [item], yes)}`, type: BOOL };
+            case "every":
+                return { code: `${list.code}.All${this.listBlock(written, name, [item], yes)}`, type: BOOL };
+            case "findIndex":
+                return { code: `${list.code}.FindIndex${this.listBlock(written, name, [item], yes)}`, type: INT };
+            case "find":
+                if (type.of.k === "struct")
+                    this.ownStructs.add(node);
+                return { code: `${list.code}.First${this.listBlock(written, name, [item], yes)}`, type: type.of, optional: true };
+            case "map": {
+                const said = node.typeArguments?.[0];
+                let of = said ? this.classes.typeOfNode(said, said) : null;
+                if (said && !of)
+                    throw new Refused();
+                if (!of && want?.k === "list")
+                    of = want.of;
+                const block = this.listBlock(written, name, [item], e => {
+                    const value = this.expression(e, of ?? undefined);
+                    if (!of) {
+                        if (value.optional)
+                            throw this.mayBeMissing(value, e);
+                        if (["void", "list", "map", "set"].includes(value.type.k)) {
+                            throw this.refuse("PTS0002", e, value.type.k === "void" ? "map's function must return a value. To only do something for each item, use for...of."
+                                : `A list can't hold ${value.type.k === "list" ? "lists" : value.type.k === "map" ? "Maps" : "Sets"}`);
+                        }
+                        of = value.whole !== undefined ? FLOAT : value.type;
+                    }
+                    this.notShared(e, value);
+                    return this.coerce(value, of, e);
+                });
+                return { code: `${list.code}.Select<${purrType(of)}>${block}`, type: { k: "list", of: of } };
+            }
+            default: { // reduce
+                const said = node.typeArguments?.[0];
+                let of = start ? said ? this.classes.typeOfNode(said, said) : want ?? null : type.of;
+                if (said && !of)
+                    throw new Refused();
+                let from = "", whole = false;
+                if (start) {
+                    const first = this.expression(start, of ?? undefined);
+                    if (!of)
+                        of = first.whole !== undefined ? FLOAT : first.type;
+                    this.notShared(start, first);
+                    from = this.coerce(first, of, start);
+                    whole = of.k === "float" && isWhole(first);
+                }
+                const lower = () => {
+                    let still = true;
+                    const block = this.listBlock(written, name, [{ type: of, given: false, rounded: whole }, item], e => {
+                        const value = this.expression(e, of);
+                        if (!isWhole(value))
+                            still = false;
+                        if (of.k === "struct" && !ts.isObjectLiteralExpression(skipOuter(e)))
+                            this.ownStructs.add(node);
+                        return this.coerce(value, of, e);
+                    }, from);
+                    return { block, still };
+                };
+                // A sum from 0 is whole while all that's added is: an i32's place takes it as it is
+                let made = lower();
+                if (whole && !made.still) {
+                    whole = false;
+                    made = lower();
+                }
+                return { code: `${list.code}.${start ? `Fold<${purrType(of)}>` : "Reduce"}${made.block}`, type: of, ...(whole ? { rounded: true } : {}) };
+            }
+        }
+    }
+    /**
+     * The function a list's method is given, `(x, i) => ...`, as Purr's names and block: `(x, i) { return ...; }`. `gives`
+     * writes what it returns. `before`: what goes ahead of the names (reduce's start).
+     */
+    listBlock(written, name, takes, gives, before = "") {
+        const f = skipOuter(written);
+        const example = LIST_BLOCKS[name];
+        if (!ts.isArrowFunction(f)) {
+            const called = ts.isIdentifier(f) || ts.isPropertyAccessExpression(f);
+            throw this.refuse("PTS0002", written, `Write ${name}'s function where it's given: ` +
+                (called ? `${name}(${name === "reduce" ? "(all, x)" : "x"} => ${f.getText()}(${name === "reduce" ? "all, x" : "x"}))` : example));
+        }
+        if (f.modifiers?.length)
+            throw this.refuse("PTS0002", f, `${name}'s function can't wait. Loop over the list with for...of, where await works.`);
+        if (f.parameters.length > takes.length + 1) {
+            throw this.refuse("PTS0002", f.parameters[takes.length + 1], `${name}'s function takes the item and its place. Name the list itself instead.`);
+        }
+        const names = [];
+        const outer = this.block, out = this.out, inner = new Out();
+        this.scoped(() => {
+            [...takes, { type: INT, given: true, rounded: false }].forEach((one, i) => {
+                const p = f.parameters[i];
+                if (!p) {
+                    if (i < takes.length)
+                        names.push(`purrUnused${++this.temps}`);
+                    return;
+                }
+                if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken) {
+                    throw this.refuse("PTS0002", p, `${name}'s function takes plain names, like ${example}`);
+                }
+                if (one.given && this.assigned(p.name))
+                    throw this.refuse("PTS0002", p.name, `${p.name.text} can't be changed. Copy it to a new variable first.`);
+                names.push(this.declare(p.name.text, one.type, p.name, one.rounded, one.given));
+            });
+            this.block = { gives };
+            this.out = inner;
+            try {
+                if (ts.isBlock(f.body))
+                    for (const s of f.body.statements)
+                        this.statement(s, 0);
+                else
+                    inner.line(0, `return ${gives(f.body)};`, f.body);
+            }
+            finally {
+                this.block = outer;
+                this.out = out;
+            }
+        });
+        return `(${[...(before ? [before] : []), ...names].join(", ")}) { ${inner.lines.map(line => line.trim()).join(" ")} }`;
+    }
+    /** The list whose structs `node`'s list has too, in TypeScript: `[...cells]` and `cells.filter(...)` of `cells`. */
+    sharedFrom(node) {
+        const e = skipOuter(node);
+        if (ts.isArrayLiteralExpression(e)) {
+            const only = e.elements.length === 1 ? e.elements[0] : null;
+            return only && ts.isSpreadElement(only) ? this.sharedFrom(only.expression) ?? only.expression.getText() : null;
+        }
+        if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "filter") {
+            const from = e.expression.expression;
+            return this.sharedFrom(from) ?? (ts.isCallExpression(skipOuter(from)) ? null : from.getText());
+        }
+        return null;
     }
     /** A statement that changes a list where it is: push, pop, splice, sort, `length = 0`. */
     listChange(node, place, name, statement, indent, into) {
@@ -2566,9 +2757,15 @@ export class Code {
         const list = target.kind === "plain" ? target.code : `purrEdit${n}.${target.field}`;
         const lines = [];
         const at = (e) => {
-            const index = this.index(e);
+            let index = this.index(e);
+            if (/^\d+$/.test(index))
+                return index;
+            if (!/^-?[\w.]+$/.test(index)) { // Worked out once: a search (findIndex), or a draw of a random number
+                this.out.line(indent, `int purrValue${n} = ${index};`, statement);
+                index = `purrValue${n}`;
+            }
             // TypeScript's place under 0 counts from the end
-            return /^\d+$/.test(index) ? index : `(${index} < 0 ? Math.Max(${list}.count + ${index}, 0) : ${index})`;
+            return `(${index} < 0 ? Math.Max(${list}.count + ${index}, 0) : ${index})`;
         };
         const args = node?.arguments ?? [];
         switch (name) {
@@ -2818,7 +3015,7 @@ export class Code {
             // map.get(key) ?? fallback, put whole in a place: the Map's own value where there is one
             if (value.type.k === "struct" && !named && this.mapValue(e.left)) {
                 throw this.refuse("PTS0002", node, `Simulated code can't share ${spoken(value.type)}: the match would keep a copy where TypeScript keeps the ` +
-                    `Map's own. Say the copy with { ...(${e.getText()}) }.`);
+                    `${this.ownerOf(e.left)}'s own. Say the copy with { ...(${e.getText()}) }.`);
             }
             this.notShared(e.left, value, named);
             this.notShared(e.right, value, named);
@@ -2829,7 +3026,7 @@ export class Code {
             if (named)
                 return;
             throw this.refuse("PTS0002", node, `Simulated code can't share ${spoken(value.type)}: the match would keep a copy where TypeScript keeps the ` +
-                `Map's own. Say the copy with { ...${e.getText()}! }.`);
+                `${this.ownerOf(e)}'s own. Say the copy with { ...${e.getText()}${ts.isCallExpression(e) && /\.reduce$/.test(e.expression.getText()) ? "" : "!"} }.`);
         }
         if (ts.isArrayLiteralExpression(e) || ts.isObjectLiteralExpression(e) || ts.isCallExpression(e) || ts.isNewExpression(e))
             return;
@@ -2841,10 +3038,14 @@ export class Code {
             : value.type.k === "map" ? `new Map(${e.getText()})` : `new Set(${e.getText()})`;
         throw this.refuse("PTS0002", node, `Simulated code can't share a ${value.type.k}. Copy it with ${copyHint}, or use ${e.getText()} directly.`);
     }
-    /** Whether `node` is a Map's `get(key)`: in TypeScript the value the Map holds, not a copy of it. */
+    /** What holds the value `node` gives (mapValue): "Map" or "list". */
+    ownerOf(node) {
+        return this.ownStructs.has(skipOuter(node)) ? "list" : "Map";
+    }
+    /** Whether `node` is a Map's `get(key)` or a list's `find(...)`: in TypeScript the value it holds, not a copy of it. */
     mapValue(node) {
         const e = skipOuter(node);
-        return ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "get"
+        return this.ownStructs.has(e) || ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "get"
             && this.isMap(e.expression.expression);
     }
     /** Whether what `node` gives may be a Map's own value: its `get(key)`, or one side of a `?:` or a `??` that is. */
@@ -2871,6 +3072,9 @@ export class Code {
      * of one, as `[...items]` is of a list.
      */
     structLiteral(node, want) {
+        const value = want?.k === "shared" ? want : this.classes.shared.typeOf(this.checker, this.checker.getContextualType(node));
+        if (value?.k === "shared" && objects[value.name])
+            return this.objectValue(node, value.name);
         let type = want?.k === "struct" ? want : null;
         if (!type) {
             const expected = this.classes.structExpected(this.checker.getContextualType(node), node);
@@ -2930,7 +3134,27 @@ export class Code {
             throw this.refuse("PTS0002", node, `${struct.said} is made with every field. Add ${missing.join(", ")}: ` +
                 `{ ${struct.fields.map(f => f.name + ": ...").join(", ")} }`);
         }
-        return { code: `${struct.name} { ${struct.fields.map(f => `${f.name} = ${given.get(f.name)}`).join(", ")} }`, type };
+        return { code: `${struct.name} { ${struct.fields.map(f => `${purrWord(f.name)} = ${given.get(f.name)}`).join(", ")} }`, type };
+    }
+    /** `{ r: 1, g: 0, b: 0, a: 1 }` where a shared library has a value the page has no class for, or `{ ...stats.tint }`. */
+    objectValue(node, name) {
+        const type = { k: "shared", name };
+        const [fields, of] = objects[name];
+        const only = node.properties.length === 1 ? node.properties[0] : null;
+        if (only && ts.isSpreadAssignment(only))
+            return { code: this.typed(only.expression, type), type };
+        const given = new Map();
+        for (const property of node.properties) {
+            const field = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : "";
+            if (!field || !fields.includes(field) || !(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))) {
+                throw this.refuse("PTS0002", property, `Write each field as field: value: { ${[...fields].map(f => f + ": ...").join(", ")} }`);
+            }
+            given.set(field, this.typed(ts.isPropertyAssignment(property) ? property.initializer : property.name, of));
+        }
+        const missing = [...fields].filter(f => !given.has(f));
+        if (missing.length)
+            throw this.refuse("PTS0002", node, `Add ${missing.join(", ")}: { ${[...fields].map(f => f + ": ...").join(", ")} }`);
+        return { code: `${name}(${[...fields].map(f => given.get(f)).join(", ")})`, type };
     }
     number(text, node, want) {
         const value = Number(text.replace(/_/g, ""));
@@ -3061,48 +3285,22 @@ export class Code {
             if (this.isInput)
                 throw this.refuse("PTS0002", node, "An input's sample can only read devices");
             if (name === "deltaTime") {
-                if (this.classes.timeScaled && !this.fixedSide) {
-                    this.needs.matchTime = Math.max(this.needs.matchTime, 1);
-                    return { code: "purrMatchTime.deltaTime", type: FLOAT };
-                }
                 this.needs.time = true;
-                return { code: "purrTime.dt", type: FLOAT };
+                return { code: "purrTime.delta", type: FLOAT };
             }
-            if (name === "fixedDeltaTime" || name === "dt") {
+            if (name === "fixedDeltaTime" || name === "unscaledDeltaTime" || name === "dt") {
                 this.needs.time = true;
                 return { code: "purrTime.dt", type: FLOAT };
             }
             if (name === "time") {
-                if (this.classes.timeScaled) {
-                    this.needs.matchTime = Math.max(this.needs.matchTime, 1);
-                    return { code: this.fixedSide ? "purrMatchTime.fixedTime" : "purrMatchTime.time", type: FLOAT };
-                }
                 this.needs.time = true;
-                return { code: "purrTime.t", type: FLOAT };
+                return { code: "purrTime.now", type: FLOAT };
             }
             if (name === "fixedTime") {
-                if (this.classes.timeScaled) {
-                    this.needs.matchTime = Math.max(this.needs.matchTime, 1);
-                    return { code: "purrMatchTime.fixedTime", type: FLOAT };
-                }
                 this.needs.time = true;
-                return { code: "purrTime.t", type: FLOAT };
+                return { code: "purrTime.stepNow", type: FLOAT };
             }
-            if (name === "t") {
-                this.needs.time = true;
-                return { code: "purrTime.t", type: FLOAT };
-            }
-            if (name === "unscaledDeltaTime") {
-                if (!this.classes.timeScaled) {
-                    throw this.refuse("PTS0002", node, "Use Match.deltaTime. Unscaled time requires setting Match.timeScale.");
-                }
-                this.needs.time = true;
-                return { code: "purrTime.dt", type: FLOAT };
-            }
-            if (name === "unscaledTime") {
-                if (!this.classes.timeScaled) {
-                    throw this.refuse("PTS0002", node, "Use Match.time. Unscaled time requires setting Match.timeScale.");
-                }
+            if (name === "unscaledTime" || name === "t") {
                 this.needs.time = true;
                 return { code: "purrTime.t", type: FLOAT };
             }
@@ -3111,12 +3309,10 @@ export class Code {
                 return { code: "purrTime.tick", type: INT };
             }
             if (name === "timeScale") {
-                if (!this.classes.timeScaled)
-                    return { code: "1.0", type: FLOAT };
-                this.needs.matchTime = Math.max(this.needs.matchTime, 1);
-                return { code: "purrMatchTime.timeScale", type: FLOAT };
+                this.needs.timeScale = Math.max(this.needs.timeScale, 1);
+                return { code: "purrTimeScale.value", type: FLOAT };
             }
-            throw this.refuse("PTS0002", node.name, "Match only has deltaTime, fixedDeltaTime, time, fixedTime, unscaledDeltaTime, unscaledTime, timeScale, tick, dt, t, send, wait and nextTick");
+            throw this.refuse("PTS0002", node.name, "Match only has deltaTime, fixedDeltaTime, time, fixedTime, unscaledDeltaTime, unscaledTime, timeScale, tick, dt, t, send, wait, nextTick and finish");
         }
         if (ownObject === "Session") {
             throw this.refuse("PTS0003", node, `Session.${name} can't be used in simulated code. ` +
@@ -3137,7 +3333,6 @@ export class Code {
         if (ownObject === "Chunks" && (name === "size" || name === "linger")) {
             if (this.isInput)
                 throw this.refuse("PTS0002", node, "An input's sample can only read devices");
-            this.classes.usesChunks = true;
             this.needs.chunksStreaming = Math.max(this.needs.chunksStreaming, 1);
             return { code: `purrChunksStreaming.${name}`, type: name === "size" ? FLOAT : INT };
         }
@@ -3145,14 +3340,12 @@ export class Code {
             return { code: "int3(0, 0, 0)", type: INT3 };
         }
         if (ownObject === "BehaviorStatus" && (name === "Running" || name === "Success" || name === "Failure")) {
-            this.classes.usesBehaviorTrees = true;
             return { code: `BehaviorTrees.Status.${name}`, type: BEHAVIOR_STATUS };
         }
         const ownObjectPath = ts.isPropertyAccessExpression(object)
             ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined;
         if ((ownObject === "PathStatus" || ownObject === "NavPathStatus" || ownObjectPath === "Navigation.PathStatus" || ownObjectPath === "NavPathStatus")
             && (name === "Complete" || name === "Partial" || name === "Invalid")) {
-            this.classes.usesNavigation = true;
             return { code: `Navigation.PathStatus.${name}`, type: NAV_PATH_STATUS };
         }
         if (ownObject === "Physics3D" || ownObject === "Physics2D") {
@@ -3324,6 +3517,8 @@ export class Code {
                 }
                 else if (name === "player")
                     return { code: `${value.code}.player`, type: PLAYER };
+                else if (name === "rejoined" && value.type.name === "PlayerJoined")
+                    return { code: `${value.code}.rejoined`, type: BOOL };
                 break;
             }
             case "wheel": return this.wheelProperty(value, node);
@@ -3488,7 +3683,6 @@ export class Code {
                 throw this.refuse("PTS0002", node.name, `${struct.said} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
             }
             case "geoMesh":
-                this.classes.usesGeometry = true;
                 if (name === "vertices")
                     return { code: `${value.code}.vertices`, type: { k: "list", of: VEC3 } };
                 if (name === "normals")
@@ -3499,14 +3693,12 @@ export class Code {
                     return { code: `${value.code}.indices`, type: { k: "list", of: INT } };
                 break;
             case "geoBounds":
-                this.classes.usesGeometry = true;
                 if (name === "min" || name === "max")
                     return { code: `${value.code}.${name}`, type: VEC3 };
                 if (name === "empty")
                     return { code: `${value.code}.empty`, type: BOOL };
                 break;
             case "navMesh":
-                this.classes.usesNavigation = true;
                 if (name === "vertices")
                     return { code: `${value.code}.vertices`, type: { k: "list", of: VEC3 } };
                 if (name === "indices")
@@ -3519,21 +3711,18 @@ export class Code {
                     return { code: `${value.code}.built`, type: BOOL };
                 break;
             case "navPath":
-                this.classes.usesNavigation = true;
                 if (name === "status")
                     return { code: `${value.code}.status`, type: NAV_PATH_STATUS };
                 if (name === "corners")
                     return { code: `${value.code}.corners`, type: { k: "list", of: VEC3 } };
                 break;
             case "navHit":
-                this.classes.usesNavigation = true;
                 if (name === "hit")
                     return { code: `${value.code}.hit`, type: BOOL };
                 if (name === "point")
                     return { code: `${value.code}.point`, type: VEC3 };
                 break;
             case "navNearest":
-                this.classes.usesNavigation = true;
                 if (name === "found")
                     return { code: `${value.code}.found`, type: BOOL };
                 if (name === "triangle")
@@ -3567,13 +3756,12 @@ export class Code {
                 this.classes.usesAnimator = true;
                 if (name === "userNameHash")
                     return { code: `${value.code}.nameHash`, type: INT };
-                if (name === "normalizedTime")
-                    return { code: `${value.code}.normalizedTime`, type: FLOAT };
+                if (name === "normalizedTime" || name === "duration")
+                    return { code: `${value.code}.${name}`, type: FLOAT };
                 if (name === "anyState")
                     return { code: `${value.code}.anyState`, type: BOOL };
                 break;
             case "chunk":
-                this.classes.usesChunks = true;
                 if (name === "at")
                     return { code: `${value.code}.at`, type: INT3 };
                 if (name === "dimension")
@@ -3590,10 +3778,8 @@ export class Code {
                     this.needs.chunksStreaming = Math.max(this.needs.chunksStreaming, 1);
                     return { code: `((float3(${value.code}.at) + float3(0.5)) * purrChunksStreaming.size)`, type: VEC3 };
                 }
-                if (name === "key") {
-                    this.ctx.support.add("purrChunkKey");
-                    return { code: `purrChunkKey(${value.code})`, type: TEXT };
-                }
+                if (name === "key")
+                    return { code: `Chunks.Key(${value.code})`, type: TEXT };
                 break;
             case "entity": {
                 const cls = value.type.of ?? this.narrowedAny(object);
@@ -3636,11 +3822,39 @@ export class Code {
                 }
                 this.needs.world = Math.max(this.needs.world, 1);
                 const casted = value.type.of ? this.cast(value.code, value.type.of, owner) : `Entity<${owner.name}>(${value.code})`;
-                return { code: `purrWorld.Get<${owner.name}>(${casted}).${field.purr}`, type: field.type };
+                // `other?.next`, a reference to nothing where `other` is: `?.` is the test, so purrc is told of it (Maybe)
+                const asked = node.questionDotToken && field.type.k === "entity" ? `Maybe(${casted})` : casted;
+                return { code: `purrWorld.Get<${owner.name}>(${asked}).${field.purr}`, type: field.type };
             }
             default: break;
         }
         throw this.refuse("PTS0002", node.name, `${spoken(value.type)} has no ${name} in simulated code`);
+    }
+    /**
+     * `if (other?.isDown())`: where `other` names nothing it is TypeScript's undefined, which no condition takes for true.
+     * (Compared, `=== false`, it is a use of a reference like any other, which purrc says found nothing.)
+     */
+    chained(node, value) {
+        const goesOn = ts.isOptionalChain(node.parent) && node.parent.expression === node;
+        if (value.type.k !== "bool" || !ts.isOptionalChain(node) || goesOn)
+            return value;
+        let around = node.parent;
+        while (ts.isParenthesizedExpression(around) || ts.isNonNullExpression(around))
+            around = around.parent;
+        if (ts.isBinaryExpression(around) && isEquality(around.operatorToken.kind))
+            return value;
+        const tests = [];
+        for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at); at = at.expression) {
+            const of = at.questionDotToken ? this.expression(at.expression) : null;
+            if (of?.type.k === "entity" && of.type.of && !of.row)
+                tests.unshift(this.there(of.type.of, of.code));
+        }
+        return tests.length && tests.at(-1) !== value.code ? { ...value, code: `(${[...tests, value.code].join(" && ")})` } : value;
+    }
+    /** Whether the reference `entity`, of `cls`, names one. */
+    there(cls, entity) {
+        this.needs.world = Math.max(this.needs.world, 1);
+        return `purrWorld.Has<${cls.name}>(${entity})`;
     }
     readableField(cls, name, node) {
         const found = this.tree.field(name, cls);
@@ -3677,7 +3891,7 @@ export class Code {
             return undefined;
         return this.classes.entityOf(this.checker.getSymbolAtLocation(node));
     }
-    call(node) {
+    call(node, want) {
         const callee = node.expression;
         const shared = this.classes.shared;
         if (shared.helpers.size) {
@@ -3705,10 +3919,16 @@ export class Code {
             if (own === "Match") {
                 if (name === "send")
                     return this.sendEvent(node, null);
+                if (name === "finish") {
+                    if (this.isInput)
+                        throw this.refuse("PTS0002", node, "An input's sample can only read devices");
+                    this.args(node, 0);
+                    return { code: "Scene.Finish()", type: VOID };
+                }
                 if (name === "wait" || name === "nextTick") {
                     throw this.refuse("PTS0002", node, `Await Match.${name} in an async method: await Match.${name}(${name === "wait" ? "seconds" : ""})`);
                 }
-                throw this.refuse("PTS0002", callee.name, `Match has no method ${name}. Use Match.send, Match.wait or Match.nextTick.`);
+                throw this.refuse("PTS0002", callee.name, `Match has no method ${name}. Use Match.send, Match.wait, Match.nextTick or Match.finish.`);
             }
             if (own === "Session") {
                 throw this.refuse("PTS0003", node, `Session.${name}(...) can't be used in simulated code. ` +
@@ -3733,10 +3953,7 @@ export class Code {
                 if (this.isInput)
                     throw this.refuse("PTS0002", node, "An input's sample can only read devices");
                 const [meshArg] = this.args(node, 1);
-                this.classes.usesNavigation = true;
-                this.classes.usesGeometry = true;
-                this.support.add("purrNavFromMesh");
-                return { code: `purrNavFromMesh(${this.typed(meshArg, GEO_MESH)})`, type: NAV_MESH };
+                return { code: `Navigation.FromMesh(${this.typed(meshArg, GEO_MESH)})`, type: NAV_MESH };
             }
             if (own === "PurrAnimator") {
                 if (name === "stringToHash") {
@@ -3824,7 +4041,7 @@ export class Code {
                         const fn = name === "move" ? "purrMoveCharacter" : "purrSimpleMoveCharacter";
                         this.support.add(fn);
                         return {
-                            code: `${fn}(purrPhysics, ${bodyCode}, ${local.purr}, ${capCode}, ${vec}, purrTime.dt)`,
+                            code: `${fn}(purrPhysics, ${bodyCode}, ${local.purr}, ${capCode}, ${vec}, purrTime.delta)`,
                             type: name === "move" ? INT : BOOL,
                         };
                     }
@@ -3907,7 +4124,7 @@ export class Code {
             if (value.type.k === "animTransitionInfo")
                 return this.animTransitionMethod(value, name, node);
             if (value.type.k === "list")
-                return this.listMethod(value, name, node);
+                return this.listMethod(value, name, node, want);
             if (value.type.k === "map")
                 return this.mapMethod(value, name, node, object);
             if (value.type.k === "set")
@@ -4304,21 +4521,18 @@ export class Code {
             ? ownName(this.checker, this.checker.getSymbolAtLocation(node.expression)) : undefined;
         if (ownProp === "Geometry.Mesh") {
             this.args(node, 0);
-            this.classes.usesGeometry = true;
             return { code: "Geometry.Mesh { }", type: GEO_MESH };
         }
         if (ownProp === "Geometry.Bounds") {
             this.args(node, 0);
-            this.classes.usesGeometry = true;
             return { code: "Geometry.Bounds { }", type: GEO_BOUNDS };
         }
         if (ownProp === "Navigation.NavMesh") {
             this.args(node, 0);
-            this.classes.usesNavigation = true;
             return { code: "Navigation.NavMesh { }", type: NAV_MESH };
         }
         const physSpec = physicsComponentFromOwn(ownProp);
-        if (physSpec && physSpec.isCollider && physSpec.purr !== "Tilemap") {
+        if (physSpec && physSpec.isCollider && physSpec.tsName !== "TilemapCollider") {
             const opts = new Map();
             const args = node.arguments ?? [];
             if (args.length > 1)
@@ -4437,7 +4651,6 @@ export class Code {
                 if (name === "owner")
                     owner = this.typed(value, PLAYER);
                 else if (name === "inChunk") {
-                    this.classes.usesChunks = true;
                     inChunk = this.typed(value, CHUNK);
                 }
                 else {
@@ -4463,8 +4676,6 @@ export class Code {
         parts.push(place.length ? `Transform { ${place.join(", ")} }` : "Transform");
         if (owner && owner !== "default")
             parts.push(`Owner { player = ${owner} }`);
-        if (this.classes.behaviorAgentClasses.has(cls))
-            parts.push("BehaviorTrees.Agent");
         if (inChunk)
             parts.push(`Visibility { group = ${inChunk}.group }`);
         const spawned = this.parentSpawn({ code: `Spawn(${parts.join(", ")})`, type: { k: "entity", of: cls } }, parent, world);
@@ -4552,9 +4763,6 @@ export class Code {
                 const list = fields.get(at);
                 parts.push(list?.length ? `${at.name} { ${list.join(", ")} }` : at.name);
             }
-        }
-        if ([...emittedSim].some(c => this.classes.behaviorAgentClasses.has(c))) {
-            parts.push("BehaviorTrees.Agent");
         }
         // 2. Pose & Body (Body + CollisionFilter + BodySettings, CharacterController + kinematic Body + Capsule, OR Transform)
         const bodySlot = ent.slots.find((s) => s.kind === "physics" && s.tsName === "Body");
@@ -4667,6 +4875,19 @@ export class Code {
             if (slot.kind !== "physics" || slot.tsName === "Body" || slot.tsName === "CharacterController")
                 continue;
             if (slot.tsName === "TilemapCollider") {
+                const given = slotOverrides.get(slot.key);
+                for (const [k, expr] of given ?? []) {
+                    if (k !== "enabled") {
+                        throw this.refuse("PTS0002", expr, `A spawn can't set ${slot.key}'s ${k}: its tiles are laid out when the game is built, the same for every ` +
+                            `${ent.name}. Set it in defineEntity, or give ${slot.key} only enabled here.`);
+                    }
+                }
+                if (slot.part) {
+                    const off = given?.get("enabled") ?? slot.options.get("enabled");
+                    parts.push(this.keptPart(slot, slot.part.kept, this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, new Map(off ? [["enabled", off]] : [])), kept));
+                    hasExtraParts = true;
+                    continue;
+                }
                 const boxes = this.tilemapBoxes(slot);
                 for (const box of boxes) {
                     if (!attached.has("Box")) {
@@ -4694,9 +4915,7 @@ export class Code {
                 continue;
             // Spawned with the entity, which keeps which it is from its first event on; purrAttachParts_ says whose it is
             const made = isWheel(slot) ? this.wheelComponent(ent, slot, ov, bodyOptions) : this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, merged);
-            const part = `purrPart${++this.temps}`;
-            kept.push(part);
-            parts.push(`${slot.part.kept} { of = ${this.partMaker(slot)}(${made}, out var ${part}) }`);
+            parts.push(this.keptPart(slot, slot.part.kept, made, kept));
         }
         // 3b. PurrAnimator slots
         for (const slot of ent.slots) {
@@ -4722,6 +4941,7 @@ export class Code {
                     if (!ctrl) {
                         throw this.refuse("PTS0002", expr, "PurrAnimator `controller` must be a top-level const Rig = AnimatorController.define({ ... })");
                     }
+                    this.classes.animatorPlays(ctrl, ent);
                     animFields.push(`controller = Animator.Controller.${ctrl.purrName}`);
                 }
                 else
@@ -4735,7 +4955,6 @@ export class Code {
                 parts.push(`Owner { player = ${ownerVal} }`);
         }
         if (inChunkExpr) {
-            this.classes.usesChunks = true;
             parts.push(`Visibility { group = ${this.typed(inChunkExpr, CHUNK)}.group }`);
         }
         let spawned = `Spawn(${parts.join(", ")})`;
@@ -4744,6 +4963,13 @@ export class Code {
             spawned = `purrAttachParts_${ent.name}(${[spawned, ...kept].join(", ")})`;
         }
         return { ...this.parentSpawn({ code: spawned, type: { k: "defined", of: ent } }, parent, world), pendingSpawn: ent.name };
+    }
+    /** The component that keeps a part, spawned with it as `made` says: the part's name is put in `names`, for purrAttachParts_. */
+    keptPart(slot, component, made, names) {
+        const part = `purrPart${++this.temps}`;
+        names.push(part);
+        const value = /^[\w.]+$/.test(made) ? `${made} { }` : made; // One with no option: a component's name alone is no value
+        return `${component} { of = ${this.partMaker(slot)}(${value}, out var ${part}) }`;
     }
     /** The function that spawns a kind of collider as a part, and hands it back twice: to the component that keeps it, and by `out`. */
     partMaker(slot) {
@@ -4809,6 +5035,9 @@ export class Code {
             const purrKey = key === "trigger" ? "sensor" : key;
             extraFields.push(`${purrKey} = ${this.typed(e, key === "trigger" ? BOOL : FLOAT)}`);
         }
+        const enabled = slot.options.get("enabled");
+        if (enabled)
+            extraFields.push(`off = ${this.renderPhysicsField(enabled, physicsComponentSpec(2, "TilemapCollider").fields.enabled)}`);
         const rects = mergeTilemapCells(columns, rows, solid);
         return rects.map(r => {
             const sx = r.w * tileSize[0];
@@ -5135,7 +5364,15 @@ export class Code {
                 specificFields.push(`${k} = ${this.typed(expr, spec.fields[k])}`);
             }
             else if (dim === 3 && (k === "breakForce" || k === "breakTorque")) {
-                measuredFields.push(`${k} = ${this.typed(expr, FLOAT)}`);
+                // 0 is a joint that never breaks (JointOptions), where the package's own 0 breaks at once
+                const always = this.constNumber(expr);
+                const force = this.typed(expr, FLOAT);
+                if (always !== null && always > 0)
+                    measuredFields.push(`${k} = ${force}`);
+                else if (always === null) {
+                    this.support.add("purrBreaksPast");
+                    measuredFields.push(`${k} = purrBreaksPast(${force})`);
+                }
             }
             else {
                 throw this.refuse("PTS0002", expr, `Physics${dim}D.${name} has no option ${k}`);
@@ -5175,6 +5412,14 @@ export class Code {
                 continue;
             if (slot.tsName === "TilemapCollider") {
                 const boxes = this.tilemapBoxes(slot);
+                if (slot.part) {
+                    const tiles = purrLocal(slot.key, this.classes.all);
+                    params.push(`Entity<${slot.purr}> ${tiles}`);
+                    lines.push(`${tiles}.Add(Part { of = owner });`);
+                    for (const box of boxes)
+                        lines.push(`Spawn(Part { of = owner }, ${box}, PurrTile { of = ${tiles} }${filterStr});`);
+                    continue;
+                }
                 for (const box of boxes) {
                     if (!attached.has("Box"))
                         attached.add("Box");
@@ -5190,7 +5435,11 @@ export class Code {
                 const part = purrLocal(slot.key, this.classes.all);
                 params.push(`Entity<${isWheel(slot) ? WHEEL_COMPONENT : slot.purr}> ${part}`);
                 lines.push(`${part}.Add(Part { of = owner });`);
-                if (filterStr && !isWheel(slot))
+                if (isWheel(slot)) {
+                    if (this.classes.setsLayers)
+                        lines.push(`${part}.Add(FiltersAsBody);`);
+                }
+                else if (filterStr)
                     for (const comp of filterStr.slice(2).split(/, (?=CollisionFilter|FiltersAsBody)/))
                         lines.push(`${part}.Add(${comp});`);
             }
@@ -5312,21 +5561,13 @@ export class Code {
             this.needs.viewTime = true;
             passed.push("purrViewTime");
         }
-        if (needs.matchTime) {
-            this.needs.matchTime = Math.max(this.needs.matchTime, needs.matchTime);
-            passed.push("purrMatchTime");
+        if (needs.timeScale) {
+            this.needs.timeScale = Math.max(this.needs.timeScale, needs.timeScale);
+            passed.push("purrTimeScale");
         }
         if (needs.chunksStreaming) {
             this.needs.chunksStreaming = Math.max(this.needs.chunksStreaming, needs.chunksStreaming);
             passed.push("purrChunksStreaming");
-        }
-        if (needs.behaviorAgent) {
-            this.needs.behaviorAgent = 2;
-            passed.push("purrAgent");
-        }
-        for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) {
-            this.needs.behaviorTrees.add(bt);
-            passed.push(bt.param);
         }
         if (needs.physics) {
             this.needs.physics = Math.max(this.needs.physics, needs.physics);
@@ -5352,7 +5593,6 @@ export class Code {
             const args = this.args(node, [2, 3]);
             const target = this.entityExpr(args[0]);
             if (args.length === 2) {
-                this.classes.usesGeometry = true;
                 const mesh = this.typed(args[1], GEO_MESH);
                 return { code: `${target}.Add(Box3D.MeshCollider { vertices = ${mesh}.vertices, indices = ${mesh}.indices })`, type: VOID };
             }
@@ -5369,7 +5609,6 @@ export class Code {
     chunksCall(name, node) {
         if (this.isInput)
             throw this.refuse("PTS0002", node, "An input's sample can only read devices");
-        this.classes.usesChunks = true;
         if (name === "chunkAt") {
             const [pos, size] = this.args(node, 2);
             return { code: `Chunks.ChunkAt(${this.typed(pos, VEC3)}, ${this.typed(size, FLOAT)})`, type: INT3 };
@@ -5504,7 +5743,6 @@ export class Code {
     navMeshMethod(value, name, node) {
         if (this.isInput)
             throw this.refuse("PTS0002", node, "An input's sample can only read devices");
-        this.classes.usesNavigation = true;
         const r = value.code;
         switch (name) {
             case "triangleCount":
@@ -5539,7 +5777,40 @@ export class Code {
         }
         throw this.refuse("PTS0002", node, `Navigation.NavMesh has no ${name}. Use triangleCount, build, nearest, findPath or raycast.`);
     }
-    animParamCode(a, expr) {
+    /** The name an argument is of: a literal, or PurrAnimator.stringToHash's of one, also kept in a const. Null where only the game knows. */
+    animName(expr) {
+        while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr))
+            expr = expr.expression;
+        const lit = textOf(expr);
+        if (lit !== null)
+            return lit;
+        if (ts.isCallExpression(expr)) {
+            const callee = expr.expression;
+            return ts.isPropertyAccessExpression(callee) && callee.name.text === "stringToHash" && expr.arguments.length === 1
+                && ownName(this.checker, this.checker.getSymbolAtLocation(callee.expression)) === "PurrAnimator" ? textOf(expr.arguments[0]) : null;
+        }
+        if (!ts.isIdentifier(expr) && !ts.isPropertyAccessExpression(expr))
+            return null;
+        let symbol = this.checker.getSymbolAtLocation(expr);
+        if (symbol && symbol.flags & ts.SymbolFlags.Alias)
+            symbol = this.checker.getAliasedSymbol(symbol);
+        const kept = symbol?.valueDeclaration;
+        const fixed = kept && (ts.isVariableDeclaration(kept) && (ts.getCombinedNodeFlags(kept) & ts.NodeFlags.Const) !== 0
+            || ts.isPropertyDeclaration(kept) && (ts.getCombinedModifierFlags(kept) & ts.ModifierFlags.Readonly) !== 0);
+        const value = fixed ? kept.initializer : undefined;
+        return value ? this.animName(value) : null;
+    }
+    /** Has purr check a name against the controllers of the entities this class is on. */
+    animUses(kind, expr, type = "", layer) {
+        const name = this.animName(expr);
+        if (name === null)
+            return;
+        const at = layer && ts.isNumericLiteral(layer) ? Number(layer.text) : -1;
+        const cls = this.method.params.some(p => p.component === "animator") ? this.owner.name : "";
+        this.classes.animatorUses.set(JSON.stringify([cls, kind, name, type, at, expr.getSourceFile().fileName, expr.pos]), { class: cls, kind, name, type, layer: at, node: expr });
+    }
+    animParamCode(a, expr, type) {
+        this.animUses("parameter", expr, type);
         const lit = textOf(expr);
         if (lit !== null)
             return `Animator.ParameterOfHash(${a}.controller, ${intText(animatorHash(lit))})`;
@@ -5569,19 +5840,19 @@ export class Code {
             case "setTrigger": {
                 const [p] = this.args(node, 1);
                 this.needs.param(tsName, 2);
-                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p)}, 1.0)`, type: VOID };
+                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p, "Trigger")}, 1.0)`, type: VOID };
             }
             case "resetTrigger": {
                 const [p] = this.args(node, 1);
                 this.needs.param(tsName, 2);
-                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p)}, 0.0)`, type: VOID };
+                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p, "Trigger")}, 0.0)`, type: VOID };
             }
             case "setFloat": {
                 const args = this.args(node, [2, 4]);
                 if (args.length === 3)
                     throw this.refuse("PTS0002", node, "PurrAnimator.setFloat takes (param, value) or (param, value, dampTime, deltaTime)");
                 this.needs.param(tsName, 2);
-                const p = this.animParamCode(a, args[0]);
+                const p = this.animParamCode(a, args[0], "Float");
                 const v = this.typed(args[1], FLOAT);
                 if (args.length === 4) {
                     return { code: `Animator.SetValue(${a}, ${p}, ${v}, ${this.typed(args[2], FLOAT)}, ${this.typed(args[3], FLOAT)})`, type: VOID };
@@ -5591,27 +5862,27 @@ export class Code {
             case "setBool": {
                 const [p, v] = this.args(node, 2);
                 this.needs.param(tsName, 2);
-                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p)}, (${this.typed(v, BOOL)}) ? 1.0 : 0.0)`, type: VOID };
+                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p, "Bool")}, (${this.typed(v, BOOL)}) ? 1.0 : 0.0)`, type: VOID };
             }
             case "setInteger": {
                 const [p, v] = this.args(node, 2);
                 this.needs.param(tsName, 2);
-                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p)}, float(${this.typed(v, INT)}))`, type: VOID };
+                return { code: `Animator.SetValue(${a}, ${this.animParamCode(a, p, "Int")}, float(${this.typed(v, INT)}))`, type: VOID };
             }
             case "getFloat": {
                 const [p] = this.args(node, 1);
                 this.needs.param(tsName, 1);
-                return { code: `Animator.Value(${a}, ${this.animParamCode(a, p)})`, type: FLOAT };
+                return { code: `Animator.Value(${a}, ${this.animParamCode(a, p, "Float")})`, type: FLOAT };
             }
             case "getBool": {
                 const [p] = this.args(node, 1);
                 this.needs.param(tsName, 1);
-                return { code: `(Animator.Value(${a}, ${this.animParamCode(a, p)}) != 0.0)`, type: BOOL };
+                return { code: `(Animator.Value(${a}, ${this.animParamCode(a, p, "Bool")}) != 0.0)`, type: BOOL };
             }
             case "getInteger": {
                 const [p] = this.args(node, 1);
                 this.needs.param(tsName, 1);
-                return { code: `int(Animator.Value(${a}, ${this.animParamCode(a, p)}))`, type: INT };
+                return { code: `int(Animator.Value(${a}, ${this.animParamCode(a, p, "Int")}))`, type: INT };
             }
             case "getCurrentStateInfo":
             case "getNextStateInfo": {
@@ -5642,6 +5913,7 @@ export class Code {
             case "getLayerIndex": {
                 const [layerName] = this.args(node, 1);
                 this.needs.param(tsName, 1);
+                this.animUses("layer", layerName);
                 return { code: `Animator.LayerIndex(${a}.controller, ${this.typed(layerName, TEXT)})`, type: INT };
             }
             case "hasState": {
@@ -5655,6 +5927,7 @@ export class Code {
                 this.needs.param(tsName, 2);
                 const lCode = layer ? this.typed(layer, INT) : "-1";
                 const ntCode = nt ? this.typed(nt, FLOAT) : "(0.0 / 0.0)";
+                this.animUses("state", st, "", layer);
                 return { code: `Animator.Play(${a}, ${this.animStateCode(a, st, lCode)}, ${lCode}, ${ntCode})`, type: VOID };
             }
             case "crossFade":
@@ -5663,6 +5936,7 @@ export class Code {
                 this.needs.param(tsName, 2);
                 const lCode = layer ? this.typed(layer, INT) : "-1";
                 const offCode = off ? this.typed(off, FLOAT) : "(0.0 / 0.0)";
+                this.animUses("state", st, "", layer);
                 return {
                     code: `Animator.CrossFade(${a}, ${this.animStateCode(a, st, lCode)}, ${this.typed(dur, FLOAT)}, ${name === "crossFadeInFixedTime"}, ${lCode}, ${offCode})`,
                     type: VOID,
@@ -5687,6 +5961,7 @@ export class Code {
             }
             const h = intText(animatorHash(lit));
             if (name === "isName") {
+                this.animUses("state", arg);
                 return { code: `(${value.code}.shortNameHash == ${h} || ${value.code}.fullPathHash == ${h})`, type: BOOL };
             }
             return { code: `(${value.code}.tagHash == ${h})`, type: BOOL };
@@ -5714,7 +5989,6 @@ export class Code {
         throw this.refuse("PTS0001", node, `Expected an entity, got ${spoken(v.type)}`);
     }
     geoMeshMethod(value, name, node) {
-        this.classes.usesGeometry = true;
         const r = value.code;
         switch (name) {
             case "clear":
@@ -5784,7 +6058,6 @@ export class Code {
         throw this.refuse("PTS0002", node, `Geometry.Mesh has no method ${name}`);
     }
     geoBoundsMethod(value, name, node) {
-        this.classes.usesGeometry = true;
         this.args(node, 0);
         if (name === "center")
             return { code: `${value.code}.Center()`, type: VEC3 };
@@ -5792,81 +6065,83 @@ export class Code {
             return { code: `${value.code}.Extents()`, type: VEC3 };
         throw this.refuse("PTS0002", node, `Geometry.Bounds has no method ${name}. Use center() or extents().`);
     }
+    /** A behavior tree's run or reset on this entity (notes/behavior-trees.md). */
     behaviorTreeCall(bt, name, node) {
+        if (name === "reset" && node.arguments.length === 1 && node.arguments[0].kind !== ts.SyntaxKind.ThisKeyword) {
+            return this.resetOther(bt, node.arguments[0], node);
+        }
+        const place = this.formPlace(bt, name, node, "A tree runs for the entity whose method calls it.");
+        if (name === "reset")
+            return { code: `${place}.Reset()`, type: VOID };
+        return { code: this.formRun(bt, bt.leaves), type: BEHAVIOR_STATUS };
+    }
+    /** `Guard.tree.reset(other)`: that entity's place in the tree, through the World. */
+    resetOther(bt, arg, node) {
+        if (this.isInput)
+            throw this.refuse("PTS0002", node, "An input's sample can only read devices");
+        const other = this.expression(arg);
+        const cls = other.type.k === "entity" ? other.type.of ?? this.narrowedAny(arg) : null;
+        if (!cls || (cls !== bt.owner && !this.tree.isUnder(cls, bt.owner))) {
+            throw this.refuse("PTS0002", arg, `${bt.name}.reset takes a ${bt.owner.name}: the entity to start over from the tree's root`);
+        }
+        if (other.pendingSpawn) {
+            throw this.refuse("PTS0002", node, `This spawn is queued, and it starts from the tree's root: remove ${node.getText()}`);
+        }
+        if (this.statementCall !== node) {
+            throw this.refuse("PTS0002", node, `reset gives nothing back, so call it on its own line: ${node.getText()};`);
+        }
+        const edit = `purrEdit${++this.temps}`;
+        this.needs.world = 2;
+        this.edits.push(this.edit(bt.owner.name, this.cast(other.code, cls, bt.owner), edit));
+        return { code: `${edit}.${bt.place}.Reset()`, type: VOID };
+    }
+    /** A state machine's run, restart or ticksIn on this entity (notes/state-machines.md). */
+    stateMachineCall(sm, name, node) {
+        const place = this.formPlace(sm, name, node, `To change another entity's state, set its ${sm.field} field.`);
+        if (name === "restart")
+            return { code: `${place}.Restart()`, type: VOID };
+        if (name === "ticksIn") {
+            this.needs.time = true;
+            return { code: `${place}.TicksIn(purrTime.tick)`, type: INT };
+        }
+        return { code: this.formRun(sm, sm.states.flatMap(s => [s.enter, s.simulate, s.exit])), type: VOID };
+    }
+    /**
+     * Where this entity keeps its place in a tree or a machine: a field of the component of the class that declares it,
+     * so it takes `this`, in that class's own methods. `another`: what to do about another entity's.
+     */
+    formPlace(form, name, node, another) {
         if (this.isInput)
             throw this.refuse("PTS0002", node, "An input's sample can only read devices");
         const [arg] = this.args(node, 1);
-        if (arg.kind !== ts.SyntaxKind.ThisKeyword || this.method.isStatic || this.runsFor !== bt.owner) {
-            throw this.refuse("PTS0002", arg, `Call ${bt.name}.${name}(this) from a method of ${bt.owner.name}, with \`this\``);
+        if (arg.kind !== ts.SyntaxKind.ThisKeyword || this.method.isStatic) {
+            throw this.refuse("PTS0002", arg, `Call ${form.name}.${name}(this) from a method of ${form.owner.name}, with \`this\`. ${another}`);
         }
-        this.classes.usesBehaviorTrees = true;
-        bt.used = true;
-        if (name === "reset") {
-            this.needs.behaviorAgent = 2;
-            return { code: "purrAgent.Reset()", type: VOID };
+        // A method of a class under the form's: its own code isn't the form's class's (as C#'s refuses)
+        if (this.method.owner !== form.owner) {
+            throw this.refuse("PTS0002", node, `${form.name} is ${form.owner.name}'s: call ${form.owner.name}.${form.name}.${name}(this) in ` +
+                `${form.owner.name}'s own methods, which run for ${this.method.owner.name} too.`);
         }
-        this.needs.behaviorAgent = 2;
-        this.needs.time = true;
-        this.needs.behaviorTrees.add(bt);
+        this.need(form.owner, name === "ticksIn" ? 1 : 2);
+        // Where the tick runs apart for a class under it, its place is still in the form's class's component
+        return `${this.componentName(form.owner)}.${form.place}`;
+    }
+    /** A call of its Run, which is handed what each of the `methods` it runs needs. */
+    formRun(form, methods) {
+        form.used = true;
         const u = new Needs();
-        for (const leaf of bt.leaves) {
-            const v = this.tree.variant(leaf, bt.owner, "function");
+        for (const m of methods) {
+            if (!m)
+                continue;
+            const v = this.tree.variant(m, form.owner, "function");
             this.ctx.use(v);
             const ln = this.helperNeeds.get(v.key);
             if (ln)
                 mergeNeeds(u, ln);
         }
-        u.time = false;
-        const passed = ["purrAgent", bt.param, "purrTime", ...this.handed(u, bt.owner)];
-        return { code: `${bt.run}(${passed.join(", ")})`, type: BEHAVIOR_STATUS };
-    }
-    /**
-     * A state machine's run, restart or ticksIn on this entity (notes/state-machines.md): its state is in the entity's
-     * own component, so it takes `this`; another entity's state changes by setting its field.
-     */
-    stateMachineCall(sm, name, node) {
-        if (this.isInput)
-            throw this.refuse("PTS0002", node, "An input's sample can only read devices");
-        const [arg] = this.args(node, 1);
-        if (arg.kind !== ts.SyntaxKind.ThisKeyword || this.method.isStatic) {
-            throw this.refuse("PTS0002", arg, `Call ${sm.name}.${name}(this) from a method of ${sm.owner.name}, with \`this\`. ` +
-                `To change another entity's state, set its ${sm.field} field.`);
-        }
-        // A method of a class under the machine's: its own code isn't the machine's class's (as C#'s refuses)
-        if (this.method.owner !== sm.owner) {
-            throw this.refuse("PTS0002", node, `${sm.name} is ${sm.owner.name}'s: call ${sm.owner.name}.${sm.name}.${name}(this) in ` +
-                `${sm.owner.name}'s own methods, which run for ${this.method.owner.name} too.`);
-        }
-        this.classes.usesStateMachines = true;
-        // Where the tick runs apart for a class under it, the machine is still in the machine's class's component
-        const self = this.componentName(sm.owner);
-        if (name === "restart") {
-            sm.touched = true;
-            this.need(sm.owner, 2);
-            return { code: `${self}.${sm.machine}.Restart()`, type: VOID };
-        }
-        if (name === "ticksIn") {
-            sm.touched = true;
-            this.need(sm.owner, 1);
-            this.needs.time = true;
-            return { code: `${self}.${sm.machine}.TicksIn(purrTime.tick)`, type: INT };
-        }
-        sm.used = true;
-        const u = new Needs();
-        for (const s of sm.states) {
-            for (const m of [s.enter, s.simulate, s.exit]) {
-                if (!m)
-                    continue;
-                const v = this.tree.variant(m, sm.owner, "function");
-                this.ctx.use(v);
-                const ln = this.helperNeeds.get(v.key);
-                if (ln)
-                    mergeNeeds(u, ln);
-            }
-        }
         u.self = 2;
         u.time = true;
-        return { code: `${sm.run}(${this.handed(u, sm.owner).join(", ")})`, type: VOID };
+        return `${form.run}(${this.handed(u, form.owner).join(", ")})`;
     }
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
@@ -5939,8 +6214,9 @@ export class Code {
             throw this.refuse("PTS0002", node, `${method.name} changes ${text}, so call it on its own line: ${node.getText()};`);
         }
         const handed = components.length + (needs.transform ? 1 : 0) + (needs.body ? 1 : 0) + (needs.capsule ? 1 : 0) + (needs.entity ? 1 : 0);
-        // Each component handed names the entity again: a name, or one narrowed by instanceof (Entity<Ship>(other))
-        if ((handed > 1 || writes) && !/^(?:Entity<\w+>\([\w.]+\)|[\w.]+)$/.test(entity.code)) {
+        // Each component handed names the entity again: a name, one checked to be there (hurt!), or one narrowed by
+        // instanceof (Entity<Ship>(other))
+        if ((handed > 1 || writes) && !/^(?:Entity<\w+>\([\w.]+\)|[\w.]+!?)$/.test(entity.code)) {
             // A name of its class's that the code doesn't use yet: never the expression's own
             const word = cls.name[0].toLowerCase() + cls.name.slice(1);
             let stored = word;
@@ -5948,10 +6224,14 @@ export class Code {
                 stored = `${word}${n}`;
             throw this.refuse("PTS0002", object, `Store the entity first: const ${stored} = ${text}; then call ${stored}.${method.name}(...).`);
         }
+        // `other?.hurt(1);`: the Edits it runs in are the test
+        const asked = this.statementCall === node && !!node.expression.questionDotToken && !entity.row;
+        if (asked && !writes)
+            this.statementTest = this.there(from, entity.code);
         const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i].type));
         this.ctx.use(variant);
         this.needs.time ||= needs.time;
-        this.needs.matchTime = Math.max(this.needs.matchTime, needs.matchTime);
+        this.needs.timeScale = Math.max(this.needs.timeScale, needs.timeScale);
         this.needs.physics = Math.max(this.needs.physics, needs.physics);
         for (const [statics, access] of needs.statics)
             this.needs.static(statics, access);
@@ -5966,7 +6246,7 @@ export class Code {
             if (access === 1)
                 return `purrWorld.Get<${name}>(${cast})`;
             const edit = `purrEdit${++this.temps}`;
-            this.edits.push(this.edit(name, cast, edit));
+            this.edits.push(this.edit(name, asked ? `Maybe(${cast})` : cast, edit));
             return edit;
         };
         for (const [c, access] of components)
@@ -5981,8 +6261,8 @@ export class Code {
             passed.push(this.cast(entity.code, from, owner));
         if (needs.time)
             passed.push("purrTime");
-        if (needs.matchTime)
-            passed.push("purrMatchTime");
+        if (needs.timeScale)
+            passed.push("purrTimeScale");
         if (needs.physics)
             passed.push("purrPhysics");
         for (const statics of sortedStatics(needs))
@@ -6003,10 +6283,13 @@ export class Code {
         if (writes && this.statementCall !== node) {
             throw this.refuse("PTS0002", node, `${method.name} changes ${text}, so call it on its own line: ${node.getText()};`);
         }
+        if (this.statementCall === node && node.expression.questionDotToken && !entity.row) {
+            this.statementTest = this.there(from, entity.code);
+        }
         const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i].type));
         this.ctx.useAny(dispatch);
         this.needs.time ||= needs.time;
-        this.needs.matchTime = Math.max(this.needs.matchTime, needs.matchTime);
+        this.needs.timeScale = Math.max(this.needs.timeScale, needs.timeScale);
         this.needs.physics = Math.max(this.needs.physics, needs.physics);
         for (const [statics, access] of needs.statics)
             this.needs.static(statics, access);
@@ -6016,8 +6299,8 @@ export class Code {
         const passed = [this.cast(entity.code, from, dispatch.on)];
         if (needs.time)
             passed.push("purrTime");
-        if (needs.matchTime)
-            passed.push("purrMatchTime");
+        if (needs.timeScale)
+            passed.push("purrTimeScale");
         if (needs.physics)
             passed.push("purrPhysics");
         for (const statics of sortedStatics(needs))
@@ -6078,8 +6361,7 @@ export class Code {
             || op === ts.SyntaxKind.AsteriskAsteriskToken) {
             throw this.refuse("PTS0002", node.operatorToken, `${text} isn't supported in simulated code` + (op === ts.SyntaxKind.AsteriskAsteriskToken ? ". Use Math.pow(a, b)." : ""));
         }
-        const equality = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken
-            || op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+        const equality = isEquality(op);
         if (equality) {
             // undefined or null, beside a value that may be missing (Map.get's, pointAtHeight's): whether it is
             const isUndef = (e) => {
@@ -6354,11 +6636,15 @@ export class Code {
                 return `Entity<${type.of.name}>(${value.code})`;
             throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
         }
-        if ((type.k === "list" || type.k === "map" || type.k === "set" || type.k === "enum" || type.k === "struct" || type.k === "rayHit") && value.type.k === type.k && !sameType(type, value.type)) {
+        if ((type.k === "list" || type.k === "map" || type.k === "set" || type.k === "enum" || type.k === "struct" || type.k === "rayHit" || type.k === "shared") && value.type.k === type.k && !sameType(type, value.type)) {
             throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
         }
         if (type.k === value.type.k)
             return value.code;
+        if (type.k === "shared" && objects[type.name]) {
+            const fields = [...objects[type.name][0]];
+            throw this.refuse("PTS0001", node, `Expected { ${fields.join(", ")} }, got ${spoken(value.type)}. Write { ${fields.map(f => f + ": ...").join(", ")} } here.`);
+        }
         throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
     }
     // ---------------------------------------------------------------------------------------------------- names
@@ -6563,13 +6849,6 @@ export const SUPPORT = {
         "    return ray.origin + ray.direction * along;",
         "}",
     ],
-    purrChunkKey: [
-        "/// Stable storage key for a chunk (`chunk:x,y,z:dim`).",
-        "string purrChunkKey(Chunks.Chunk c)",
-        "{",
-        "    return \"chunk:\" + c.at.x + \",\" + c.at.y + \",\" + c.at.z + \":\" + c.dimension;",
-        "}",
-    ],
     purrVisSetGroup: [
         "void purrVisSetGroup(mut World world, Entity e, VisibilityGroup g)",
         "{",
@@ -6581,16 +6860,6 @@ export const SUPPORT = {
         "    {",
         "        e.PatchVisibility(Visibility { group = g });",
         "    }",
-        "}",
-    ],
-    purrNavFromMesh: [
-        "Navigation.NavMesh purrNavFromMesh(Geometry.Mesh mesh)",
-        "{",
-        "    mut Navigation.NavMesh nav = default;",
-        "    nav.vertices = mesh.vertices;",
-        "    nav.indices = mesh.indices;",
-        "    nav.Build();",
-        "    return nav;",
         "}",
     ],
     purrNavNearest: [
@@ -6628,23 +6897,18 @@ export const SUPPORT = {
         "    return text.Substring(from, Math.Max(to - from, 0));",
         "}",
     ],
-    purrTextTrim: [
-        "/// TypeScript's text.trim(): strips leading and trailing ASCII whitespace.",
-        "string purrTextTrim(string text)",
-        "{",
-        "    int count = text.length;",
-        "    mut int from = 0;",
-        "    while (from < count && (text[from] == ' ' || text[from] == '\\t' || text[from] == '\\n' || text[from] == '\\r')) from++;",
-        "    mut int to = count;",
-        "    while (to > from && (text[to - 1] == ' ' || text[to - 1] == '\\t' || text[to - 1] == '\\n' || text[to - 1] == '\\r')) to--;",
-        "    return text.Substring(from, to - from);",
-        "}",
-    ],
     purrInside: [
         "List<Entity> purrInside(Physics physics, Entity sensor)",
         "{",
         "    if (physics.Inside(sensor, out var found)) return found;",
         "    return [];",
+        "}",
+    ],
+    // What a joint breaks past, its options' 0 being one that never does
+    purrBreaksPast: [
+        "float purrBreaksPast(float force)",
+        "{",
+        "    return force > 0 ? force : 3.4028235e38;",
         "}",
     ],
     // 3D CharacterController wrappers
@@ -6855,6 +7119,10 @@ function fieldsInstead(dim, component, object, method) {
             : fields.filter(f => word.includes(f.toLowerCase()));
     const found = near.filter(f => fields.includes(f));
     return found.length ? `Set ${found.map(f => `${object}.${f}`).join(" or ")}.` : `It has ${fields.join(", ")}.`;
+}
+function isEquality(op) {
+    return op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken
+        || op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
 }
 function skipOuter(node) {
     while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))

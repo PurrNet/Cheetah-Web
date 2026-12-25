@@ -6,8 +6,8 @@ export declare function namedInPage(file: string, root: string): string;
 export declare function hasAuthenticator(executable: string): boolean;
 /**
  * Puts the module's check beside the built server: `<server>.auth/` (Node, and the module with what it imports as one
- * file) and `<server>.authenticator`, which the server starts it by. Takes an older build's away where `file` is none.
- * A server for Linux names the purr that built it: elsewhere than on Linux, that has Linux' own Node of this one's version.
+ * file) and `<server>.authenticator`, which the server starts it by. `purr`, which built the server, took an older
+ * build's away, and tries this one. For a `linux` server built elsewhere it has Linux' own Node of this one's version.
  */
-export declare function publishAuthenticator(executable: string, file: string | undefined, root: string, linux?: string): Promise<void>;
+export declare function publishAuthenticator(executable: string, file: string, root: string, purr: string, linux: boolean): Promise<void>;
 //# sourceMappingURL=authenticator.d.ts.map

@@ -46,7 +46,7 @@ export class ModelWheels implements ModelParts<Object3D> {
     /** Counts what the shown cars' wheels were worked out of: the game's build and the entities defined. */
     version = 0;
     private bound = -1;
-    private schema: Schema = { typesHash: "", types: [], enums: [] };
+    private schema: Schema = { typesHash: "", types: [], shapes: [], enums: [] };
     private wheelType = -1;
     private center = 0;
     private rotation = 0;

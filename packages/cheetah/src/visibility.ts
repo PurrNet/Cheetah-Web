@@ -2,10 +2,7 @@
 // Lowers directly to Purr's built-in Visibility / Audience / VisibilityGroup types.
 
 import type { EntityTarget, PlayerID, SimulatedClass } from "./authoring.js";
-
-function simulatedOnly(what: string): Error {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 /** A set of players who receive something. */
 export class Audience {

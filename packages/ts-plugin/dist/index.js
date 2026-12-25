@@ -150,11 +150,6 @@ function init(modules) {
                             continue;
                         purrDiagnostics.push(toDiagnostic(sourceFile, problem, tsModule.DiagnosticCategory.Error));
                     }
-                    for (const warning of entry.lowered.warnings) {
-                        if (normalizePath(warning.file) !== targetFile)
-                            continue;
-                        purrDiagnostics.push(toDiagnostic(sourceFile, warning, tsModule.DiagnosticCategory.Warning));
-                    }
                     if (purrDiagnostics.length === 0)
                         return prior;
                     return [...prior, ...purrDiagnostics];

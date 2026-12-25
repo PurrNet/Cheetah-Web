@@ -3,37 +3,23 @@
 
 import { PurrError } from "./errors.js";
 import type { SimulatedHost } from "./authoring.js";
+import {
+    HEARD_VERIFIED, PACKET_ENTITY as ROW, PACKET_ENTITY_LOCAL as LOCAL, PACKET_ENTITY_OWNED_BY_ME as MINE, PACKET_EVENT as EVENT_HEADER,
+    PACKET_HEADER as HEADER, PACKET_IN_MATCH as IN_MATCH, PACKET_MAGIC as MAGIC, PACKET_NONE as NONE, PACKET_SECTION as SECTION_HEADER,
+    PACKET_VERSION as VERSION, SectionKind,
+} from "./embed.g.js";
 import { Quat, Vec3 } from "./math.js";
+import { u32 } from "./page.js";
 import type { Entity } from "./types.js";
 
-const MAGIC = 0x56444954; // "TIDV"
-const VERSION = 6;
-const HEADER = 48;
-const ROW = 32;
-const SECTION_HEADER = 24;
-const NONE = 0xffffffff;
-/** An entity row's words: birth (0, 1), lineage (2, 3), flags, prefab, parent, born. */
+/** An entity row's words: birth (0, 1), lineage (2, 3), flags, prefab, parent, and one that's 0. */
 const ROW_WORDS = ROW / 4;
-const FLAGS = 4, PARENT = 6, BORN = 7;
+const FLAGS = 4, PARENT = 6;
 /**
  * Where the header and a component's section have a stamp (notes/language/embed-packet-kept.md): the program's number
  * for the entity rows and for the section, the same as in a packet read before only where the bytes are. 0 says nothing.
  */
 const ENTITIES_STAMP = 44, SECTION_STAMP = 20;
-/** The header's flag (purr/embed_view.h, PURR_VIEW_PACKET_IN_MATCH). */
-export const IN_MATCH = 1;
-const LOCAL = 4; // An entity row's flag: this machine's own
-const MINE = 1; // ...its Owner is this machine's player
-
-export const SectionKind = {
-    Component: 1,
-    Singleton: 2,
-    ComponentLocal: 3,
-    SingletonLocal: 4,
-    Strings: 5,
-    Events: 6,
-} as const;
-export type SectionKind = (typeof SectionKind)[keyof typeof SectionKind];
 
 /** One of the match's entities, as the packets show it: the same object for as long as it lives. */
 export class PacketEntity implements Entity {
@@ -42,10 +28,10 @@ export class PacketEntity implements Entity {
     isOwner = false;
     /** Whether it's in the last packet read. */
     alive = true;
-    /** When it was born, as the packet says it (0 for unknown): another number at the same identity is another entity. */
-    born = 0;
     /** Its parent this frame, or null for a root. */
     parent: PacketEntity | null = null;
+    /** @internal The bound class, or a bundle's several, it was found to be of (`Simulation.classify`). */
+    classes: Function | Function[] | undefined = undefined;
     /** @internal Cached default Simulated object for this entity, valid while `pageGen` matches `Simulation.classGen`. */
     pageGen = 0;
     /** @internal */
@@ -206,7 +192,6 @@ export class HeardEvent {
     }
 }
 
-const EVENT_HEADER = 40;
 
 /** What a packet's header says. */
 export interface PacketHeader {
@@ -306,8 +291,13 @@ export class FramePacket {
         }
     }
 
-    /** Reads the packet at `at` (`size` bytes) of `buffer`. False, saying why in `problem`, for one that isn't one. */
-    parse(buffer: ArrayBufferLike, at: number, size: number): string | null {
+    /** Whether a packet is of a match, and not of a machine in none yet. */
+    static inMatch(bytes: Uint8Array | null): boolean {
+        return bytes !== null && (u32(bytes, 20) & IN_MATCH) !== 0;
+    }
+
+    /** Reads a packet, which stays where it is until the next frame. What's wrong with one that isn't one. */
+    parse(bytes: Uint8Array | null): string | null {
         this.frame++;
         this.held = false;
         this.gone.length = 0;
@@ -321,7 +311,7 @@ export class FramePacket {
         this.stringsData = 0;
         this.heard.length = 0;
         if (this.past.size) this.past.clear();
-        if (!at || size < HEADER) {
+        if (!bytes || bytes.length < HEADER) {
             this.view = null;
             this.header = null;
             this.entitiesStamp = 0;
@@ -332,7 +322,7 @@ export class FramePacket {
             }
             return null; // No packet yet (before the first frame): nothing to show
         }
-        const view = new DataView(buffer, at, size);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
         if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== VERSION) {
             return `game.js and the game program are from different builds (view packet version ${view.getUint32(4, true)}, ` +
                 `expected ${VERSION}). Build the game again with the purr this package came with.`;
@@ -349,7 +339,7 @@ export class FramePacket {
         const stamp = view.getUint32(ENTITIES_STAMP, true);
         if (!stamp || stamp !== this.entitiesStamp) this.readEntities(view, count);
         this.entitiesStamp = stamp;
-        this.readSections(view, HEADER + count * ROW, sectionCount, size);
+        this.readSections(view, HEADER + count * ROW, sectionCount, bytes.length);
         return null;
     }
 
@@ -358,9 +348,9 @@ export class FramePacket {
      * `gone`, `past` and `frame` stay intact while sections, strings and event offsets refresh from the rewritten
      * buffer. Falls back to a full `parse` if the entity count or game layout changed.
      */
-    reread(buffer: ArrayBufferLike, at: number, size: number): string | null {
-        if (!at || size < HEADER || !this.view) return this.parse(buffer, at, size);
-        const view = new DataView(buffer, at, size);
+    reread(bytes: Uint8Array | null): string | null {
+        if (!bytes || bytes.length < HEADER || !this.view) return this.parse(bytes);
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
         if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== VERSION) {
             return `game.js and the game program are from different builds (view packet version ${view.getUint32(4, true)}, ` +
                 `expected ${VERSION}). Build the game again with the purr this package came with.`;
@@ -369,7 +359,7 @@ export class FramePacket {
         const sectionCount = view.getUint32(40, true);
         const gameHash = view.getBigUint64(8, true);
         if (count !== this.entities.length || (this.header && this.header.gameHash !== gameHash)) {
-            return this.parse(buffer, at, size);
+            return this.parse(bytes);
         }
         this.view = view;
         this.header = {
@@ -385,7 +375,7 @@ export class FramePacket {
         this.stringsCount = 0;
         this.stringsEntries = 0;
         this.stringsData = 0;
-        this.readSections(view, HEADER + count * ROW, sectionCount, size);
+        this.readSections(view, HEADER + count * ROW, sectionCount, bytes.length);
         return null;
     }
 
@@ -454,7 +444,7 @@ export class FramePacket {
             if (record < EVENT_HEADER || (record & 7) !== 0 || at + record > bytes) break;
             const p = body + at;
             if (i < this.heard.length) this.heard[i]!.moved(p);
-            else this.heard.push(new HeardEvent(view.getUint32(p + 4, true), (view.getUint32(p + 8, true) & 2) !== 0, p));
+            else this.heard.push(new HeardEvent(view.getUint32(p + 4, true), (view.getUint32(p + 8, true) & HEARD_VERIFIED) !== 0, p));
             at += record;
         }
         return i;
@@ -480,7 +470,7 @@ export class FramePacket {
         for (let row = first; row < count; row++) {
             const w = row * ROW_WORDS;
             const b0 = rows[w]!, b1 = rows[w + 1]!, l0 = rows[w + 2]!, l1 = rows[w + 3]!;
-            const flags = rows[w + FLAGS]!, born = rows[w + BORN]!;
+            const flags = rows[w + FLAGS]!;
             const local = (flags & LOCAL) !== 0;
             const prior = row + shift, p = prior * ROW_WORDS;
             let entity: PacketEntity | undefined;
@@ -496,11 +486,6 @@ export class FramePacket {
                     shift--; // The row after it is where this one's would have been
                 }
             }
-            if (entity.born && born && entity.born !== born) { // Another entity at the identity of one destroyed
-                this.retire(entity);
-                entity = this.meet(new PacketEntity(local, entity.words, this.host));
-            }
-            entity.born = born || entity.born;
             entity.row = row;
             entity.isOwner = (flags & MINE) !== 0;
             entity.parent = null;
@@ -513,10 +498,35 @@ export class FramePacket {
         }
         this.rows = roomFor(last, count * ROW_WORDS);
         this.rows.set(rows.subarray(first * ROW_WORDS), first * ROW_WORDS);
-        // A row before the first that differs may have a parent after it, so links are made once all are in place
+        this.linkParents(); // A row before the first that differs may have a parent after it, so once all are in place
+    }
+
+    private linkParents(): void {
+        const { rows, entities } = this, count = entities.length;
         for (let row = 0; row < count; row++) {
             const parent = rows[row * ROW_WORDS + PARENT]!;
             if (parent !== NONE) entities[row]!.parent = parent < count ? entities[parent]! : null;
+        }
+    }
+
+    /**
+     * @internal Each of `turned`, entities of this frame, is another one than the last packet's at its identity: those there
+     * were are gone, and one that no packet had is at the row of each.
+     */
+    renew(turned: Iterable<PacketEntity>): void {
+        for (const was of turned) {
+            const { row, isOwner, local, words } = was;
+            this.retire(was);
+            const entity = this.meet(new PacketEntity(local, words, this.host));
+            entity.row = row;
+            entity.isOwner = isOwner;
+            this.entities[row] = entity;
+        }
+        this.arrangement++;
+        this.linkParents();
+        for (const section of [...this.sections.values(), ...this.localSections.values()]) { // Values may name them
+            section.version = ++this.versions;
+            section.cached = null;
         }
     }
 
@@ -539,6 +549,11 @@ export class FramePacket {
     entityOf(b0: number, b1: number, l0: number, l1: number): PacketEntity | null {
         if (!b0 && !b1 && !l0 && !l1) return null;
         return this.match.get(b0, b1, l0, l1) ?? null;
+    }
+
+    /** ...this machine's own entity of that identity (a `LocalEntity`). */
+    localEntityOf(b0: number, b1: number, l0: number, l1: number): PacketEntity | null {
+        return this.own.get(b0, b1, l0, l1) ?? null;
     }
 
     /**

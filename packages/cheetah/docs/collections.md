@@ -41,13 +41,14 @@ refused (`PTS0001`).
 
 | Collection | What works |
 |---|---|
-| `T[]` | `length`, `[i]`, `push`, `pop`, `shift`, `splice(i, 1)` (take one out), `splice(i, 0, x)` (put one in), `includes`, `indexOf`, `sort` (with a numeric comparison, or none for `string[]`), `length = 0`, `[...items]`, `for...of` |
+| `T[]` | `length`, `[i]`, `push`, `pop`, `shift`, `splice(i, 1)` (take one out), `splice(i, 0, x)` (put one in), `includes`, `indexOf`, `sort` (with a numeric comparison, or none for `string[]`), `filter`, `map`, `some`, `every`, `find`, `findIndex`, `reduce`, `length = 0`, `[...items]`, `for...of` |
 | `Map<K, V>` | `size`, `get(k) ?? d`, `set`, `has`, `delete`, `clear`, `new Map(m)`, `for (const [k, v] of map)`, `keys()` and `values()` in a `for...of` |
 | `Set<T>` | `size`, `add`, `has`, `delete`, `clear`, `new Set(s)`, `for...of` |
 
 A map's and a set's keys are `i32`, `string`, `PlayerID` or a simulated object; a `number` key is refused (`PTS0001`,
 naming `i32`). A list holds numbers, booleans, strings, `Vec2`s, `Vec3`s, `Quat`s, players or simulated objects.
-`map`, `filter`, `find`, `some`, `concat` and `slice(a, b)` of a list are refused (`PTS0002`): write a `for...of`.
+The methods that take a function take it written there, `items.filter(x => x > 3)`, and none makes a call for each item.
+`forEach`, `concat` and `slice(a, b)` of a list are refused (`PTS0002`): write a `for...of`.
 
 **A list, a map or a set is copied where TypeScript would share it.** One put whole in a variable, a field or a
 return is a new one (`[]`, `new Map<K, V>()`, a call's) or a copy you write (`[...this.items]`, `new Map(m)`,
@@ -68,6 +69,10 @@ empty array's `pop()` returns `undefined`.
 `charAt` past the end of a text gives `""`.
 
 **Order.** A map and a set go through their keys in the order they were added, always, on every machine.
+
+**What is in a collection isn't blended between ticks.** A frame sees its latest tick, so a position kept in a list moves in
+steps on screen. Make each thing that moves [a simulated object of its own](views.md#motion-between-ticks-is-drawn-for-you),
+and it's drawn smoothly with no code of yours.
 
 **Sorting** is stable: equal elements keep their order. Text is sorted ordinally, by each character's number in
 Unicode, the same on every machine: every capital comes before every small letter, so `"Banana"` comes before

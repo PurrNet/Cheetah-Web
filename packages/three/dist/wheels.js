@@ -18,7 +18,7 @@ export class ModelWheels {
     /** Counts what the shown cars' wheels were worked out of: the game's build and the entities defined. */
     version = 0;
     bound = -1;
-    schema = { typesHash: "", types: [], enums: [] };
+    schema = { typesHash: "", types: [], shapes: [], enums: [] };
     wheelType = -1;
     center = 0;
     rotation = 0;

@@ -4,7 +4,7 @@ Deterministic, server-authoritative, predicted, and rolled-back multiplayer simu
 
 Draws nothing by itself. Pair with [`@purrnet/three`](https://www.npmjs.com/package/@purrnet/three) to render with Three.js, [`@purrnet/r3f`](https://www.npmjs.com/package/@purrnet/r3f) with React Three Fiber, [`@purrnet/babylon`](https://www.npmjs.com/package/@purrnet/babylon) with Babylon.js, [`@purrnet/pixi`](https://www.npmjs.com/package/@purrnet/pixi) with PixiJS or [`@purrnet/phaser`](https://www.npmjs.com/package/@purrnet/phaser) with Phaser, or drive `Simulation` directly from your own renderer.
 
-More pages, in `docs/`: [Testing a game](https://purrnet.github.io/Cheetah/testing.html?engine=web) (headless checks, two machines), [What only this machine shows](https://purrnet.github.io/Cheetah/views.html?engine=web), [Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web), [The match clock, pausing and slow motion](https://purrnet.github.io/Cheetah/time-scale.html?engine=web), [Sharing simulation libraries](https://purrnet.github.io/Cheetah/shared-libraries.html?engine=web), [Trying simulation edits together](https://purrnet.github.io/Cheetah/shared-play.html?engine=web), [Playing together with Consensus](https://purrnet.github.io/Cheetah/consensus.html?engine=web). The build's options are in [`@purrnet/vite`](https://www.npmjs.com/package/@purrnet/vite).
+More pages, in `docs/`: [Testing a game](https://purrnet.github.io/Cheetah/testing.html?engine=web) (headless checks, two machines), [What only this machine shows](https://purrnet.github.io/Cheetah/views.html?engine=web), [Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web), [The match clock, pausing and slow motion](https://purrnet.github.io/Cheetah/time-scale.html?engine=web), [Finishing a match and its result](https://purrnet.github.io/Cheetah/match-result.html?engine=web), [Sharing simulation libraries](https://purrnet.github.io/Cheetah/shared-libraries.html?engine=web), [Trying simulation edits together](https://purrnet.github.io/Cheetah/shared-play.html?engine=web), [Playing together with Consensus](https://purrnet.github.io/Cheetah/consensus.html?engine=web). The build's options are in [`@purrnet/vite`](https://www.npmjs.com/package/@purrnet/vite).
 
 ## Mental model: simulation vs. view
 
@@ -14,6 +14,7 @@ Simulated code runs identically on every machine and inside rollback. Visuals, a
 - **Structs**: a type of fields, `type Cell = { x: i32; y: i32 }`, is a struct of the game's wherever simulated code names it. Simulated code makes one with every field (`{ x: 1, y: 2 }`) and copies one with `{ ...cell }`; the page reads and passes plain objects.
 - **Simulated methods**: `@simulate` (runs every tick), `@on(Event)` (runs when an event is sent), `@command` (sent from the page or UI; add `@withOwnership` so only the owner can invoke it, and `@secret` so no other player gets what it was called with).
 - **Input**: a class extending `Input`. Its `sample(devices)` is simulated code too: it runs in the match's WebAssembly on the player's own machine, once a tick, and reads only `devices`, the camera the page draws with among them ([Aiming with the pointer](#aiming-with-the-pointer)). It can't read the page's own variables (a slider); send such a value with a `@command` instead.
+- **Motion between ticks is drawn for you**: each frame, an entity's `position` and `rotation`, and its `f32`, `Vec2`, `Vec3` and `Quat` fields, are already blended between the last two ticks. Don't write an interpolation of your own. `i32` fields and **anything inside a list, `Map` or `Set`** (a `Vec3[]` too) are the latest tick's, so a position kept there moves in steps: make each thing that moves (a thrown crate, a car, a bullet) a `Simulated` class and `spawn` it. See `docs/views.md`.
 - **View / local-only code** (never simulated, runs in the browser):
   - `@local` fields: per-machine state (animation timers, flash counters).
   - `@view` methods: run once per rendered frame on the entity's Three.js model.
@@ -68,6 +69,9 @@ export class Player extends Simulated {
   @local flash = 0;
 
   @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+    for (const theirs of Player.findAll()) {
+      if (theirs.owner === e.player) return;   // they came back, and still have it
+    }
     Player.spawn({ position: new Vec3(0, 1, 0), owner: e.player });
   }
 
@@ -198,6 +202,7 @@ export class Board extends Simulated {
   static blue: PlayerID = noPlayer;
 
   @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+    if (Board.red === e.player || Board.blue === e.player) return;   // they came back to their side
     if (Board.red === noPlayer) Board.red = e.player;
     else if (Board.blue === noPlayer) Board.blue = e.player;
   }
@@ -460,7 +465,7 @@ Built-in events for `@on(Events.X)`:
 | Event | When |
 |---|---|
 | `Events.Started` | The match started, before any player joined. Static only: `@on(Events.Started) static start()`. Build the world here |
-| `Events.PlayerJoined` | A player joined (`e.player`). Usually static, to spawn their entity |
+| `Events.PlayerJoined` | A player joined (`e.player`). `e.rejoined`: they were in this match before. Usually static, to spawn their entity |
 | `Events.PlayerLeft` | A player left (`e.player`) |
 | `Events.EarlySpawned` | The entity spawned; others spawned with it may not be ready yet |
 | `Events.Spawned` | The entity spawned, after `EarlySpawned` ran on everything spawned with it |

@@ -91,10 +91,9 @@ export class Wolf extends Simulated {
 
 A tick that changes a body or queries physics runs before the physics step. A tick that sets its animator runs
 before the animator step. One that only reads its animator runs after it. Ordering ticks against each other
-keeps those defaults unless the order puts a tick on the other side of a step.
-
-`@after(Stages.Tick)` runs after every ordinary tick, including `land`. If the method needs to run before a step,
-it skips ticks that run after that step.
+keeps those defaults unless the order puts a tick on the other side of a step. One set to
+run after every other tick runs after those that follow the physics step too. If it changes a body, it still
+runs before that step, and skips the ticks after it.
 
 ### Once per tick for the whole match
 
@@ -149,6 +148,16 @@ The match itself starting, before any player joins, is `@on(Events.Started)` on 
 
 A method with no mark is a helper: the match's code calls it, and it runs in the match where it's called. It can call
 another object's methods through a reference (see [Spawning](spawning.md)).
+
+One that nothing in the match calls runs on this machine alone. It reads the match, and changing the match there would do
+nothing that lasts, so it's an error where the change is written, a call's too:
+
+```ts
+refill() { this.gold = 100; }    // PTS0015: nothing calls refill, so it never runs
+```
+
+Give it the mark it's missing, call it from a method that has one, or make it a command for a player to send. What an object
+does as it goes belongs in the method that hears it destroyed ([When it is made, and destroyed](#when-it-is-made-and-destroyed)).
 
 ## The types a field may have
 

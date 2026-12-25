@@ -2,6 +2,7 @@
 // this page for a proof as it joins, and for a check of each proof as it hosts (purr/embed.h, "Who the players are"),
 // and the game's class answers both. With none named nothing here runs.
 import { described, PurrError } from "./errors.js";
+import { Who } from "./embed.g.js";
 /** The result of checking a joining player: `AuthenticationResult.accept(account)` or `.deny("why")`. */
 export class AuthenticationResult {
     /** True if the player can join. */
@@ -70,10 +71,8 @@ export function authenticatorOf(module, file) {
     }
     return new ([...found][0])();
 }
-/** @internal What a player reads whose check broke: what broke is the host's to read, in its console. */
-export const BROKE = "The host couldn't check this player. Try again.";
-/** @internal Runs a check, whatever the class does: what came of it, or `broke`. */
-export async function validated(authenticator, payload, broke) {
+/** @internal Runs a check, whatever the class does: what came of it, or null for one that broke, which the console says. */
+export async function validated(authenticator, payload) {
     let value;
     try {
         value = JSON.parse(payload);
@@ -90,40 +89,32 @@ export async function validated(authenticator, payload, broke) {
     }
     catch (error) {
         console.error(error);
-        return AuthenticationResult.deny(broke);
+        return null;
     }
 }
 /** @internal A running game's: what the match asks, answered. */
 export class Authentication {
     authenticator;
-    page;
+    host;
     answers = [];
     proof = 0; // The join a proof is being made for, counted: a later one's answer isn't an earlier one's
-    constructor(authenticator, page) {
+    constructor(authenticator, host) {
         this.authenticator = authenticator;
-        this.page = page;
-        const exports = page.exports();
-        if (!exports?.purr_page_authenticates) {
+        this.host = host;
+        if (host.ask("authenticates", Who.Checked) === null) {
             throw new PurrError("PWB0003", "this build of the game can't check who joins. Build it again with this version's purr " +
                 "(purr web)");
         }
-        exports.purr_page_authenticates(1);
     }
     /** After the game's frame: what it asks now, and the answers that came. */
     frame() {
-        const exports = this.page.exports();
-        const memory = this.page.memory();
-        if (!exports || !memory)
-            return;
-        if (exports.purr_page_proof_wanted())
+        if (this.host.ask("proof_wanted"))
             void this.prove(++this.proof);
-        for (let id = exports.purr_page_check_next(); id; id = exports.purr_page_check_next()) {
-            const at = exports.purr_page_check_proof();
-            const proof = new Uint8Array(memory.buffer).slice(at, at + exports.purr_page_check_size());
-            void this.check(id, new TextDecoder().decode(proof));
+        for (let id = this.host.checkNext(); id; id = this.host.checkNext()) {
+            void this.check(id, new TextDecoder().decode(this.host.checkProof()?.slice()));
         }
         for (const answer of this.answers.splice(0))
-            answer(exports);
+            answer();
     }
     async prove(mine) {
         let answer;
@@ -134,28 +125,24 @@ export class Authentication {
                 throw new PurrError("PWB0017", `${this.authenticator.constructor.name}.getClientPayload must return proof of who the ` +
                     `player is (text, a number, or an object of those), not ${described(value)}`);
             }
-            answer = exports => this.handed(text, exports, (at, size) => exports.purr_page_prove(at, size));
+            answer = () => this.host.ask("prove", new TextEncoder().encode(text));
         }
         catch (error) {
             console.error(error);
             const why = error instanceof Error && error.message ? error.message : String(error);
-            answer = exports => this.handed(why, exports, at => exports.purr_page_prove_failed(at));
+            answer = () => this.host.ask("prove_failed", why);
         }
         if (mine === this.proof)
             this.answers.push(answer);
     }
     async check(id, proof) {
-        const result = await validated(this.authenticator, proof, BROKE);
-        this.answers.push(exports => this.handed(result.accepted ? result.account : result.message, exports, (at, size) => result.accepted ? exports.purr_page_check_answer(id, at, size, 0) : exports.purr_page_check_answer(id, 0, 0, at)));
-    }
-    /** Text as the program takes it: its bytes in the program's memory, and a 0 after. */
-    handed(text, exports, take) {
-        const bytes = new TextEncoder().encode(text);
-        const at = exports.purr_page_buffer(bytes.length + 1);
-        const into = new Uint8Array(this.page.memory().buffer, at, bytes.length + 1);
-        into.set(bytes);
-        into[bytes.length] = 0;
-        take(at, bytes.length);
+        const result = await validated(this.authenticator, proof);
+        this.answers.push(() => {
+            if (result?.accepted)
+                this.host.ask("check_answer", id, new TextEncoder().encode(result.account), 0);
+            else
+                this.host.ask("check_answer", id, 0, 0, result ? result.message : 0); // One that broke: in the match's own words
+        });
     }
 }
 //# sourceMappingURL=authentication.js.map

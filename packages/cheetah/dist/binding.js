@@ -1,7 +1,8 @@
 // @purrnet/cheetah/binding: what a binding (@purrnet/three, and those for other renderers) reads the game through.
 // A game's page doesn't need it. A renderer's binding extends ModelSimulation (notes/three/renderers.md).
 export { ModelSimulation } from "./models.js";
-export { FramePacket, PacketEntity, SectionKind } from "./packet.js";
+export { FramePacket, PacketEntity } from "./packet.js";
+export { SectionKind } from "./embed.g.js";
 export { described, PurrError } from "./errors.js";
 export { authenticatorOf, nameAuthenticator, validated } from "./authentication.js";
 export { workerHost } from "./simulation.js";

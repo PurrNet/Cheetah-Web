@@ -79,6 +79,9 @@ A `Simulated` parameter such as `ballot: Ballot` is a reference the caller sends
 If the command always acts on the same entity's ballot, put `cast(choice: i32)` on `Ballot` with
 `@command @withOwnership` and call `entity.ballot.cast(choice)` on the page.
 
+A command sent while this machine is in no match, or while too many are still waiting to be sent, isn't kept for later. It's
+an error that says which command and why, like `Health.Refill wasn't sent: this machine is in no match.`
+
 ## What a command can carry
 
 Numbers, `i32`, numeric enums (including `const enum`), booleans, `string`, `Vec2`, `Vec3`, `Quat`, a player, an entity, and lists of those (not `string[]`).
@@ -90,9 +93,11 @@ A `Map` or a `Set` can't be sent.
 Use [input](input.md) for a held control such as throttle. The match samples it every tick.
 For a discrete action such as switching tracks, send one command when the player presses the button.
 
-Each player can queue up to 32 unsent commands per channel. A headless test can run hundreds of frames
-between ticks. Sending a command every frame can fill that queue before the match advances. Have the
-test send the request once and wait for its result in the match, with a timeout.
+You can send many commands at once, like one for each object a player places from a blueprint. They all arrive, in
+the order you sent them: the match runs up to 16 of a player's commands in a channel each tick, and the rest wait
+their turn. A command is refused, with a message, once 4,096 are waiting in its channel, which only code that sends
+without stopping gets to. A headless test can run hundreds of frames between ticks, so have it send a request once
+and wait for its result in the match, with a timeout.
 
 ## Who runs a command
 

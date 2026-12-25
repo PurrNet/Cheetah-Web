@@ -42,8 +42,11 @@ export class Runner extends Simulated {
         this.going = true;
     }
 
-    /** Spawns a runner for each player who joins. */
+    /** Spawns a runner for each player who joins, unless they came back and still have theirs. */
     @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+        for (const theirs of Runner.findAll()) {
+            if (theirs.owner === e.player) return;
+        }
         Runner.joined += 1;
         const at = new Vec3((Runner.joined % 4) * 2 - 3, 0.5, Math.trunc(Runner.joined / 4) * 2);
         Runner.spawn({ target: at, position: at, owner: e.player });

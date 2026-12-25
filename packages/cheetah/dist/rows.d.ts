@@ -1,5 +1,5 @@
 import type { FramePacket } from "./packet.js";
-import { type SchemaType } from "./values.js";
+import { type SchemaShape, type SchemaType } from "./values.js";
 type Numbers = Float32Array | Float64Array | Int8Array | Int16Array | Int32Array | Uint8Array | Uint16Array | Uint32Array;
 type Name<V> = unknown extends V ? string : keyof V & string;
 /** A batch of blended values. No entity array, models or per-row records. */
@@ -7,10 +7,11 @@ export declare class ComponentRows<V> {
     private readonly packet;
     private readonly type;
     private readonly layout;
+    private readonly shapes;
     private readonly refresh;
     private readonly frame;
     /** @internal */
-    constructor(packet: FramePacket, type: number, layout: SchemaType, refresh: () => void);
+    constructor(packet: FramePacket, type: number, layout: SchemaType, shapes: readonly SchemaShape[], refresh: () => void);
     private section;
     get count(): number;
     /** Pack one scalar or vector per row into the start of destination. Returns the row count. */

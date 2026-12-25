@@ -4,6 +4,7 @@
 
 import type { Chunk } from "./chunks.js";
 import { described, PurrError } from "./errors.js";
+import { simulatedOnly as onlySimulated } from "./simulated-only.js";
 import type { FieldAt } from "./values.js";
 
 /** Compile a synchronous static method, callable without starting a simulation. */
@@ -39,9 +40,9 @@ export const Match: {
     readonly time: f32;
     /** Match time at the last fixed step, in seconds. */
     readonly fixedTime: f32;
-    /** Unscaled length of this tick in seconds. Only in a match that sets `Match.timeScale`. */
+    /** Unscaled length of this tick in seconds. */
     readonly unscaledDeltaTime: f32;
-    /** Unscaled seconds since the match started. Only in a match that sets `Match.timeScale`. */
+    /** Unscaled seconds since the match started. */
     readonly unscaledTime: f32;
     /** Speed of the match. 0 pauses, 1 is normal speed, and values between slow it down. */
     timeScale: f32;
@@ -55,6 +56,8 @@ export const Match: {
     wait(seconds: f32): Promise<void>;
     /** Waits one tick. Use it in `async` simulated methods. */
     nextTick(): Promise<void>;
+    /** Ends the match for everyone, once this tick is over. Its result is what the `@matchResult` static holds then. */
+    finish(): void;
 } = Object.freeze({
     send<E extends MatchEvent>(_event: abstract new () => E, _values?: EventValues<E>): void {
         throw simulatedOnly("Match.send(...)");
@@ -72,6 +75,7 @@ export const Match: {
     get t(): never { throw simulatedOnly("Match.t", "Read it in a simulated method."); },
     wait(_seconds: f32): Promise<void> { throw simulatedOnly("Match.wait(...)", "Await it in an async simulated method."); },
     nextTick(): Promise<void> { throw simulatedOnly("Match.nextTick()", "Await it in an async simulated method."); },
+    finish(): void { throw simulatedOnly("Match.finish()", "Call it in a simulated method."); },
 });
 
 /** Built-in events to hear with `@on(Events.X)`. */
@@ -85,7 +89,11 @@ export namespace Events {
     /** The entity is being destroyed. */
     export class Destroyed { private declare readonly destroyed: never; }
     /** A player joined the match. */
-    export class PlayerJoined { declare readonly player: PlayerID; }
+    export class PlayerJoined {
+        declare readonly player: PlayerID;
+        /** Whether they were in this match before. False for somebody new, even one given the number of a player who left. */
+        declare readonly rejoined: boolean;
+    }
     /** A player left the match. */
     export class PlayerLeft { declare readonly player: PlayerID; }
     /**
@@ -108,32 +116,32 @@ export interface Button {
 }
 
 export interface Keyboard {
+    // <embed_api webKeyboard>
     readonly a: Button; readonly b: Button; readonly c: Button; readonly d: Button; readonly e: Button;
     readonly f: Button; readonly g: Button; readonly h: Button; readonly i: Button; readonly j: Button;
     readonly k: Button; readonly l: Button; readonly m: Button; readonly n: Button; readonly o: Button;
     readonly p: Button; readonly q: Button; readonly r: Button; readonly s: Button; readonly t: Button;
     readonly u: Button; readonly v: Button; readonly w: Button; readonly x: Button; readonly y: Button;
-    readonly z: Button;
-    readonly digit0: Button; readonly digit1: Button; readonly digit2: Button; readonly digit3: Button;
-    readonly digit4: Button; readonly digit5: Button; readonly digit6: Button; readonly digit7: Button;
-    readonly digit8: Button; readonly digit9: Button;
-    readonly space: Button; readonly enter: Button; readonly escape: Button; readonly tab: Button;
-    readonly backspace: Button; readonly insert: Button; readonly delete: Button; readonly home: Button;
-    readonly end: Button; readonly pageUp: Button; readonly pageDown: Button;
-    readonly upArrow: Button; readonly downArrow: Button; readonly leftArrow: Button; readonly rightArrow: Button;
-    readonly leftShift: Button; readonly rightShift: Button; readonly leftCtrl: Button; readonly rightCtrl: Button;
-    readonly leftAlt: Button; readonly rightAlt: Button; readonly capsLock: Button;
-    readonly f1: Button; readonly f2: Button; readonly f3: Button; readonly f4: Button; readonly f5: Button;
-    readonly f6: Button; readonly f7: Button; readonly f8: Button; readonly f9: Button; readonly f10: Button;
-    readonly f11: Button; readonly f12: Button;
+    readonly z: Button; readonly digit0: Button; readonly digit1: Button; readonly digit2: Button;
+    readonly digit3: Button; readonly digit4: Button; readonly digit5: Button; readonly digit6: Button;
+    readonly digit7: Button; readonly digit8: Button; readonly digit9: Button; readonly space: Button;
+    readonly enter: Button; readonly escape: Button; readonly tab: Button; readonly backspace: Button;
+    readonly insert: Button; readonly delete: Button; readonly home: Button; readonly end: Button;
+    readonly pageUp: Button; readonly pageDown: Button; readonly upArrow: Button; readonly downArrow: Button;
+    readonly leftArrow: Button; readonly rightArrow: Button; readonly leftShift: Button;
+    readonly rightShift: Button; readonly leftCtrl: Button; readonly rightCtrl: Button; readonly leftAlt: Button;
+    readonly rightAlt: Button; readonly capsLock: Button; readonly f1: Button; readonly f2: Button;
+    readonly f3: Button; readonly f4: Button; readonly f5: Button; readonly f6: Button; readonly f7: Button;
+    readonly f8: Button; readonly f9: Button; readonly f10: Button; readonly f11: Button; readonly f12: Button;
     readonly minus: Button; readonly equals: Button; readonly leftBracket: Button; readonly rightBracket: Button;
     readonly backslash: Button; readonly semicolon: Button; readonly quote: Button; readonly comma: Button;
-    readonly period: Button; readonly slash: Button; readonly backquote: Button;
-    readonly numpad0: Button; readonly numpad1: Button; readonly numpad2: Button; readonly numpad3: Button;
-    readonly numpad4: Button; readonly numpad5: Button; readonly numpad6: Button; readonly numpad7: Button;
-    readonly numpad8: Button; readonly numpad9: Button; readonly numpadEnter: Button; readonly numpadPlus: Button;
+    readonly period: Button; readonly slash: Button; readonly backquote: Button; readonly numpad0: Button;
+    readonly numpad1: Button; readonly numpad2: Button; readonly numpad3: Button; readonly numpad4: Button;
+    readonly numpad5: Button; readonly numpad6: Button; readonly numpad7: Button; readonly numpad8: Button;
+    readonly numpad9: Button; readonly numpadEnter: Button; readonly numpadPlus: Button;
     readonly numpadMinus: Button; readonly numpadMultiply: Button; readonly numpadDivide: Button;
     readonly numpadPeriod: Button;
+    // </embed_api>
 }
 
 export interface Mouse {
@@ -141,8 +149,10 @@ export interface Mouse {
     readonly position: import("./math.js").Vec2;
     readonly delta: import("./math.js").Vec2;
     readonly scroll: import("./math.js").Vec2;
-    readonly left: Button; readonly right: Button; readonly middle: Button;
-    readonly back: Button; readonly forward: Button;
+    // <embed_api webMouse>
+    readonly left: Button; readonly right: Button; readonly middle: Button; readonly back: Button;
+    readonly forward: Button;
+    // </embed_api>
 }
 
 export interface Gamepad {
@@ -151,11 +161,15 @@ export interface Gamepad {
     readonly rightStick: import("./math.js").Vec2;
     readonly leftTrigger: f32;
     readonly rightTrigger: f32;
+    // <embed_api webPad>
     readonly buttonSouth: Button; readonly buttonEast: Button; readonly buttonWest: Button;
     readonly buttonNorth: Button; readonly leftShoulder: Button; readonly rightShoulder: Button;
-    readonly leftStickButton: Button; readonly rightStickButton: Button;
-    readonly start: Button; readonly select: Button;
-    readonly dpad: { readonly up: Button; readonly down: Button; readonly left: Button; readonly right: Button };
+    readonly leftStickButton: Button; readonly rightStickButton: Button; readonly start: Button;
+    readonly select: Button;
+    readonly dpad: {
+        readonly up: Button; readonly down: Button; readonly left: Button; readonly right: Button;
+    };
+    // </embed_api>
 }
 
 export interface Pointer {
@@ -334,6 +348,15 @@ export function position(_member: undefined, _context: ClassFieldDecoratorContex
 
 /** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
 export function rotation(_member: undefined, _context: ClassFieldDecoratorContext): void {}
+
+/**
+ * What the match came to, on one static of a type of your own: who won, the scores, the places.
+ * `@matchResult static result: RaceResult = { winner: noPlayer, placements: [] }`
+ *
+ * Set or change it on any tick. What it holds when the match finishes is the result, and a replay of the match gives
+ * the same one.
+ */
+export function matchResult(_member: undefined, _context: ClassFieldDecoratorContext): void {}
 
 /**
  * With `@on(...) @local`: waits until the server confirms the event, so it never runs for a wrong prediction.
@@ -750,11 +773,13 @@ export interface SimulatedHost {
     /** Incremented whenever the schema layout changes (hot reload), invalidating cached type numbers. */
     readonly schemaGen: number;
     matchesGame(game: Game): boolean;
-    /** `component`'s field by its name in the game, for `fieldOf`: found once a schema (`schemaGen`). */
+    /** `component`'s field by its name in the game, for `fieldOf`: found once a schema (`schemaGen`). Throws for one the page isn't given. */
     fieldAt(component: Component, name: string): FieldAt | null;
     /** An entity's field as the last frame showed it, undefined where the entity hasn't the component or is gone. */
     fieldOf(entity: object, field: FieldAt | null): unknown;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
+    /** One field of an entity's built-in component by its name in the game, or of what only this machine keeps of it (`local`). */
+    componentField(entity: object, componentName: string, name: string): unknown;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     parentOf(entity: object): Entity | null;
@@ -993,7 +1018,7 @@ function nameOf(type: Function): string {
 }
 
 function simulatedOnly(what: string, fix = "Send a @command from the page instead."): PurrError {
-    return new PurrError("PWB0015", `${what} only works in simulated code. ${fix}`);
+    return onlySimulated(what, fix);
 }
 
 function pageWrites(object: Simulated, field: string): PurrError {

@@ -1,7 +1,7 @@
 import ts from "@typescript/typescript6";
 import { type Classes } from "./classes.js";
-import { type Problem, type PType, type Shown, type SimBehaviorTree, type SimClass, type SimEntity, type SimMethod } from "./model.js";
-import type { Out } from "./out.js";
+import { type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimMethod } from "./model.js";
+import { Out } from "./out.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 /** None, read, written. */
 export type Access = 0 | 1 | 2;
@@ -14,10 +14,8 @@ export declare class Needs {
     physics: Access;
     time: boolean;
     viewTime: boolean;
-    matchTime: Access;
+    timeScale: Access;
     chunksStreaming: Access;
-    behaviorAgent: Access;
-    readonly behaviorTrees: Set<SimBehaviorTree>;
     world: Access;
     /** Components changed through World.Edit, including calls through other references. */
     readonly edits: Set<string>;
@@ -41,6 +39,8 @@ export declare class Needs {
     param(name: string, access: Access): void;
     /** What of the match the code reached, as a worker's refusal names it: null for code that has only its own values. */
     reached(): string | null;
+    /** Whether the code changes what the match keeps: a field, a place, a body, its time. Its spawns and sends aren't here. */
+    changes(): boolean;
     /** Forgets what was reached, once a worker's refusal said it: the next line is checked alone. */
     forget(): void;
     key(): string;
@@ -87,7 +87,7 @@ export declare function anyNeeds(dispatch: Dispatch, helperNeeds: ReadonlyMap<st
 export declare class Code {
     private readonly ctx;
     private readonly method;
-    private readonly out;
+    private out;
     private readonly problems;
     readonly needs: Needs;
     /** Whether an input's sample reads `devices.camera` or `devices.screen`: it takes PurrPageCamera. */
@@ -101,12 +101,12 @@ export declare class Code {
     private temps;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     private statementCall;
+    /** What `other?.look();` asks first, where no Edit of the call's does. */
+    private statementTest;
     /** The Edits that call asked for, which the statement wraps it in. */
     private edits;
     private readonly inHelper;
     private readonly isInput;
-    /** Whether this method runs on the fixed physics step (Physics3D/Physics2D Touched, Parted, Hit handlers). */
-    private readonly fixedSide;
     private readonly checker;
     private readonly classes;
     private readonly tree;
@@ -134,6 +134,10 @@ export declare class Code {
     private edit;
     private readRow;
     private nestedLoop;
+    /** The function given to a list's method, while its body is lowered: what its `return`s give (listBlock). */
+    private block;
+    /** Calls that give a list's own struct (`cells.find(...)`), as a Map's `get` gives the Map's. */
+    private readonly ownStructs;
     /** The `@worker` this code is, or is called by: it has only what it is passed, and nothing of the match. */
     private readonly worker;
     constructor(ctx: Context, method: SimMethod, out: Out, problems: Problem[], as?: Compile);
@@ -273,6 +277,18 @@ export declare class Code {
     private textMethod;
     /** A list's methods that read it: `items.includes(x)`, `indexOf(x)`, `slice()`. Changing it is a statement. */
     private listMethod;
+    /**
+     * `items.filter(x => x > 0)` and the others that take a function, which is written there: Purr's list has them as
+     * blocks, each the loop a person would write (notes/language/list-blocks.md), so nothing is called for an item.
+     */
+    private listFunction;
+    /**
+     * The function a list's method is given, `(x, i) => ...`, as Purr's names and block: `(x, i) { return ...; }`. `gives`
+     * writes what it returns. `before`: what goes ahead of the names (reduce's start).
+     */
+    private listBlock;
+    /** The list whose structs `node`'s list has too, in TypeScript: `[...cells]` and `cells.filter(...)` of `cells`. */
+    private sharedFrom;
     /** A statement that changes a list where it is: push, pop, splice, sort, `length = 0`. */
     private listChange;
     /** A Map's methods read in expression position: `has(k)`, `get(k)`, and `delete(k)` on a plain map. */
@@ -288,7 +304,9 @@ export declare class Code {
      * match puts a copy, so it's a new container or a copy written as one (`[...items]`, `new Map(m)`, `new Set(s)`).
      */
     private notShared;
-    /** Whether `node` is a Map's `get(key)`: in TypeScript the value the Map holds, not a copy of it. */
+    /** What holds the value `node` gives (mapValue): "Map" or "list". */
+    private ownerOf;
+    /** Whether `node` is a Map's `get(key)` or a list's `find(...)`: in TypeScript the value it holds, not a copy of it. */
     private mapValue;
     /** Whether what `node` gives may be a Map's own value: its `get(key)`, or one side of a `?:` or a `??` that is. */
     private holdsMapValue;
@@ -299,10 +317,19 @@ export declare class Code {
      * of one, as `[...items]` is of a list.
      */
     private structLiteral;
+    /** `{ r: 1, g: 0, b: 0, a: 1 }` where a shared library has a value the page has no class for, or `{ ...stats.tint }`. */
+    private objectValue;
     private number;
     private identifier;
     private isConstant;
     private property;
+    /**
+     * `if (other?.isDown())`: where `other` names nothing it is TypeScript's undefined, which no condition takes for true.
+     * (Compared, `=== false`, it is a use of a reference like any other, which purrc says found nothing.)
+     */
+    private chained;
+    /** Whether the reference `entity`, of `cls`, names one. */
+    private there;
     private readableField;
     /** The class whose statics `node` reaches: `Runner`, or `this` in a static method. */
     private staticsAt;
@@ -343,6 +370,8 @@ export declare class Code {
     /** A worker, or what one calls, spawning an entity: the match's alone to do. */
     private workerSpawn;
     private spawnEntity;
+    /** The component that keeps a part, spawned with it as `made` says: the part's name is put in `names`, for purrAttachParts_. */
+    private keptPart;
     /** The function that spawns a kind of collider as a part, and hands it back twice: to the component that keeps it, and by `out`. */
     private partMaker;
     /** Renders a physics option value (used in `defineEntity`, `spawn`, and query shape literals). */
@@ -389,6 +418,10 @@ export declare class Code {
     private audienceMethod;
     private visibilityCall;
     private navMeshMethod;
+    /** The name an argument is of: a literal, or PurrAnimator.stringToHash's of one, also kept in a const. Null where only the game knows. */
+    private animName;
+    /** Has purr check a name against the controllers of the entities this class is on. */
+    private animUses;
     private animParamCode;
     private animStateCode;
     private animatorMethod;
@@ -397,12 +430,19 @@ export declare class Code {
     private entityExpr;
     private geoMeshMethod;
     private geoBoundsMethod;
+    /** A behavior tree's run or reset on this entity (notes/behavior-trees.md). */
     private behaviorTreeCall;
-    /**
-     * A state machine's run, restart or ticksIn on this entity (notes/state-machines.md): its state is in the entity's
-     * own component, so it takes `this`; another entity's state changes by setting its field.
-     */
+    /** `Guard.tree.reset(other)`: that entity's place in the tree, through the World. */
+    private resetOther;
+    /** A state machine's run, restart or ticksIn on this entity (notes/state-machines.md). */
     private stateMachineCall;
+    /**
+     * Where this entity keeps its place in a tree or a machine: a field of the component of the class that declares it,
+     * so it takes `this`, in that class's own methods. `another`: what to do about another entity's.
+     */
+    private formPlace;
+    /** A call of its Run, which is handed what each of the `methods` it runs needs. */
+    private formRun;
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
      * default where the call leaves one out) to the page's method, on `self`'s object (notes/three/view-calls.md).

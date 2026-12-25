@@ -12,9 +12,11 @@ export interface Job {
     readonly command: string;
     readonly part: string;
     readonly unpacking: string;
-    /** What to do where the fetch can't be made to work: said after every failure. */
-    readonly otherwise: string;
-    readonly retryMs: number;
+    /** Whose fetch it is, of every engine's on the machine. */
+    readonly lock: string;
+    /** The first wait before asking again, which the others go by, and what silence ends an ask. */
+    readonly waitMs: number;
+    readonly silenceMs: number;
 }
 /** Fetches the purr into its folder; throws an Error whose message says why it wasn't, and what to do. */
 export declare function fetchPurr(job: Job): Promise<void>;

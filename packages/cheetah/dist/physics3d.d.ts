@@ -30,15 +30,15 @@ export declare namespace Physics3D {
         readonly layer?: i32;
         readonly mask?: i32;
         readonly group?: i32;
+        readonly sleepSpeed?: f32;
+        readonly enabled?: boolean;
+        readonly sleeping?: boolean;
         readonly lockPositionX?: boolean;
         readonly lockPositionY?: boolean;
         readonly lockPositionZ?: boolean;
         readonly lockRotationX?: boolean;
         readonly lockRotationY?: boolean;
         readonly lockRotationZ?: boolean;
-        readonly sleepSpeed?: f32;
-        readonly enabled?: boolean;
-        readonly sleeping?: boolean;
     }
     /** A 3D rigid body (`Box3D.Body`). */
     class Body implements PhysicsComponent<BodyOptions> {
@@ -63,15 +63,15 @@ export declare namespace Physics3D {
         group: i32;
         force: Vec3;
         torque: Vec3;
+        sleepSpeed: f32;
+        enabled: boolean;
+        sleeping: boolean;
         lockPositionX: boolean;
         lockPositionY: boolean;
         lockPositionZ: boolean;
         lockRotationX: boolean;
         lockRotationY: boolean;
         lockRotationZ: boolean;
-        sleepSpeed: f32;
-        enabled: boolean;
-        sleeping: boolean;
         constructor(options?: BodyOptions);
     }
     interface BoxColliderOptions {
@@ -233,10 +233,10 @@ export declare namespace Physics3D {
         stepOffset: f32;
         skinWidth: f32;
         minMoveDistance: f32;
-        enabled: boolean;
-        detectCollisions: boolean;
         readonly velocity: Vec3;
         readonly collisionFlags: i32;
+        enabled: boolean;
+        detectCollisions: boolean;
         constructor(options?: CharacterControllerOptions);
         /** True when the last `move` or `simpleMove` touched ground below. */
         get isGrounded(): boolean;
@@ -411,7 +411,7 @@ export declare namespace Physics3D {
         readonly normal: Vec3;
         readonly speed: f32;
     }
-    /** A breakable 3D joint broke. Heard with `@on(Physics3D.JointBroke)`. */
+    /** A breakable 3D joint broke, told to both bodies it held. Heard with `@on(Physics3D.JointBroke)`. */
     class JointBroke {
         readonly joint: Simulated | null;
         readonly other: Simulated | null;

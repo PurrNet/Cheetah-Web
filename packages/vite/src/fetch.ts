@@ -1,16 +1,18 @@
-// The package's own purr fetched (notes/three/purr-fetch.md), as the Unity package's PurrToolchain and the Godot
-// addon's purr_toolchain.gd fetch theirs: the archive into a .part file, asked again from where it ends; its size and
-// SHA-256 held to what the release names; unpacked into a .unpacking folder; that folder renamed to the purr's, so a
-// folder of that name is whole.
+// The package's own purr fetched (notes/three/purr-fetch.md), as every engine's package fetches its own: the archive into a
+// .part file, asked again from where it ends; its size and SHA-256 held to what the release names; unpacked into a
+// .unpacking folder; that folder renamed to the purr's, so a folder of that name is whole. One program does it at a time
+// (lock.ts). What it counts by and says is the one table every engine's has (fetch-words.ts).
 
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
-import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { get as getHttp, type IncomingMessage } from "node:http";
 import { get as getHttps } from "node:https";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { inflateRawSync } from "node:zlib";
+import { rules, says } from "./fetch-words.js";
+import { hold } from "./lock.js";
 
 /** One fetch: what it asks for and where it goes. */
 export interface Job {
@@ -26,13 +28,12 @@ export interface Job {
     readonly command: string;
     readonly part: string;
     readonly unpacking: string;
-    /** What to do where the fetch can't be made to work: said after every failure. */
-    readonly otherwise: string;
-    readonly retryMs: number;
+    /** Whose fetch it is, of every engine's on the machine. */
+    readonly lock: string;
+    /** The first wait before asking again, which the others go by, and what silence ends an ask. */
+    readonly waitMs: number;
+    readonly silenceMs: number;
 }
-
-const ATTEMPTS = 6;
-const TIMEOUT_MS = 30000;
 
 /** A failure that asking again may get past (a cut connection, a 5xx). */
 class Again extends Error {}
@@ -43,12 +44,37 @@ export async function fetchPurr(job: Job): Promise<void> {
         await fetchInto(job);
     } catch (e) {
         const said = e instanceof Error ? e.message : String(e);
-        throw new Error(`purr: couldn't download purr ${job.version}, which builds the game: ${said}. ${job.otherwise}`);
+        throw new Error(`purr: ${says.failed(job.version, said, job.url, job.folder)}`);
     }
 }
 
 async function fetchInto(job: Job): Promise<void> {
-    await mkdir(dirname(job.folder), { recursive: true });
+    await makeFolder(dirname(job.folder));
+    const lock = await ours(job);
+    try {
+        // Another program may have fetched it as this one waited
+        if (!existsSync(job.command)) await fetchWhole(job);
+    } finally {
+        await lock.close();
+    }
+}
+
+// The lock, once no other program has it
+async function ours(job: Job): Promise<FileHandle> {
+    for (let refused = 0; ;) {
+        try {
+            const lock = await hold(job.lock);
+            if (lock) return lock;
+            refused = 0;
+        } catch {
+            // One that's being deleted is refused for a moment
+            if (++refused >= rules.lockTries) throw new Error(says.noWrite(job.lock));
+        }
+        await sleep(rules.lockWaitMs);
+    }
+}
+
+async function fetchWhole(job: Job): Promise<void> {
     // An archive that isn't the one named is fetched once more from its start: what was kept of an earlier fetch may
     // be of another file
     for (let whole = 0; ; whole++) {
@@ -57,16 +83,26 @@ async function fetchInto(job: Job): Promise<void> {
         if (hash === job.sha256) break;
         await rm(job.part, { force: true });
         if (whole === 1) {
-            throw new Error(`${job.url} has the wrong SHA-256, ${hash} instead of ${job.sha256}`);
+            throw new Error(says.wrongHash(job.url, hash, job.sha256));
         }
     }
-    await unpack(job);
-    if (!existsSync(join(job.unpacking, "bin", job.executable))) {
-        await rm(job.unpacking, { recursive: true, force: true });
-        throw new Error(`${job.url} has no bin/${job.executable}, so it isn't purr for this system`);
+    try {
+        await unpack(job);
+        if (!existsSync(join(job.unpacking, "bin", job.executable))) throw new Error(says.notPurr(job.url, job.executable));
+        await place(job);
+    } finally {
+        // Where a scanner still holds one of its files, the next fetch starts by deleting it, and what failed is said
+        await rm(job.unpacking, { recursive: true, force: true }).catch(() => undefined);
     }
-    await place(job);
     await rm(job.part, { force: true });
+}
+
+async function makeFolder(path: string): Promise<void> {
+    try {
+        await mkdir(path, { recursive: true });
+    } catch {
+        throw new Error(says.noFolder(path));
+    }
 }
 
 async function size(path: string): Promise<number> {
@@ -95,10 +131,11 @@ async function download(job: Job): Promise<void> {
             if (!(e instanceof Again)) throw e;
             if (await size(job.part) > have) {
                 failed = 0; // It gained something: the count is of asks that gain nothing
-            } else if (++failed >= ATTEMPTS) {
-                throw new Error(`${e.message} (asked ${ATTEMPTS} times)`);
+            } else if (++failed >= rules.attempts) {
+                throw new Error(says.tried(e.message, rules.attempts));
             }
-            await sleep(Math.min(job.retryMs << Math.min(failed, 3), 8 * job.retryMs));
+            const step = Math.min(Math.max(failed, 1), rules.waitsMs.length) - 1;
+            await sleep(job.waitMs * rules.waitsMs[step] / rules.waitsMs[0]);
         }
     }
 }
@@ -107,7 +144,7 @@ async function download(job: Job): Promise<void> {
 // since a link it sends to may have ended.
 async function more(job: Job, have: number): Promise<void> {
     const url = job.url;
-    const response = await follow(url, have);
+    const response = await follow(job, have);
     const code = response.statusCode ?? 0;
     const refuse = (error: Error): never => {
         response.resume();
@@ -115,67 +152,91 @@ async function more(job: Job, have: number): Promise<void> {
     };
     if (code === 416) {
         await rm(job.part, { force: true }); // What is kept isn't a start of the file there
-        refuse(new Again(`${url} can't be resumed from byte ${have}`));
+        refuse(new Again(says.noResume(url, have)));
     }
-    if (code === 404) {
-        refuse(new Error(`${url} isn't there (404), so that release may have been removed`));
-    }
-    if (code === 401 || code === 403) refuse(new Error(`${url} answered with HTTP ${code}`));
-    if (code === 408 || code === 429 || code >= 500) refuse(new Again(`${url} answered ${code}`));
-    if (code !== 200 && code !== 206) refuse(new Error(`${url} answered ${code}`));
+    if (code === 404) refuse(new Error(says.gone(url)));
+    if (code === 408 || code === 429 || code >= 500) refuse(new Again(says.status(url, code)));
+    if (code !== 200 && code !== 206) refuse(new Error(says.status(url, code)));
     // A server that sends the whole file again, whatever was asked, is taken from the start
     const append = code === 206 && have > 0 && startsAt(String(response.headers["content-range"] ?? ""), have);
-    if (code === 206 && !append && have > 0) refuse(new Again(`${url} sent the wrong part of the file`));
-    const file = await open(job.part, append ? "a" : "w");
+    if (code === 206 && !append && have > 0) refuse(new Again(says.wrongPart(url)));
+    // A write that fails is the disk's, which asking again doesn't mend
+    const kept = async <T>(writing: Promise<T>): Promise<T> => {
+        try {
+            return await writing;
+        } catch {
+            response.destroy();
+            throw new Error(says.noWrite(job.part));
+        }
+    };
+    const file = await kept(open(job.part, append ? "a" : "w"));
     let written = append ? have : 0;
     let longer = false;
     try {
-        for await (const chunk of response as AsyncIterable<Buffer>) {
-            if (written + chunk.length > job.bytes) {
+        const chunks = (response as AsyncIterable<Buffer>)[Symbol.asyncIterator]();
+        for (;;) {
+            let next: IteratorResult<Buffer>;
+            try {
+                next = await chunks.next();
+            } catch (e) {
+                throw e instanceof Again ? e : new Again(says.cut(url, written, job.bytes));
+            }
+            if (next.done) break;
+            if (written + next.value.length > job.bytes) {
                 longer = true;
+                response.destroy();
                 break;
             }
-            await file.write(chunk);
-            written += chunk.length;
+            await kept(file.writeFile(next.value));
+            written += next.value.length;
         }
-    } catch (e) {
-        throw new Again(`${url} ended after ${written} of ${job.bytes} bytes (${e instanceof Error ? e.message : String(e)})`);
     } finally {
-        await file.close();
+        await kept(file.close());
     }
-    if (longer) throw new Error(`${url} is longer than the expected ${job.bytes} bytes`);
-    if (written < job.bytes) throw new Again(`${url} ended after ${written} of ${job.bytes} bytes`);
+    if (longer) {
+        await rm(job.part, { force: true }); // Another file's
+        throw new Error(says.longer(url, job.bytes));
+    }
+    if (written < job.bytes) throw new Again(says.cut(url, written, job.bytes));
 }
 
-// The answer to a GET of `url`, its redirects followed by hand: at most 8, and never from https to anything else
-async function follow(url: string, have: number): Promise<IncomingMessage> {
+// The answer to a GET of `url`, its redirects followed by hand, and never from https to anything else
+async function follow(job: Job, have: number): Promise<IncomingMessage> {
+    const url = job.url;
+    if (!/^https?:\/\//.test(url)) throw new Error(says.address(url));
     const secure = url.startsWith("https://");
     let at = url;
-    for (let hop = 0; hop < 9; hop++) {
-        if (!at.startsWith("https://") && (secure || !at.startsWith("http://"))) {
-            throw new Error(`${url} redirects to ${at}, which isn't https`);
-        }
-        const answer = await ask(at, have, url);
+    for (let hop = 0; hop <= rules.redirects; hop++) {
+        if (!at.startsWith("https://") && (secure || !at.startsWith("http://"))) throw new Error(says.insecure(url, at));
+        const answer = await ask(at, have, job);
         const code = answer.statusCode ?? 0;
         if (code < 300 || code >= 400 || code === 304) return answer;
         answer.resume();
         const to = answer.headers.location;
-        if (!to) throw new Error(`${url} redirects (${code}) without an address`);
+        if (!to) throw new Error(says.nowhere(url, code));
         at = new URL(to, at).href;
     }
-    throw new Error(`${url} redirects too many times`);
+    throw new Error(says.round(url));
 }
 
 // One GET, answered: its headers, the body still to read
-function ask(at: string, have: number, url: string): Promise<IncomingMessage> {
+function ask(at: string, have: number, job: Job): Promise<IncomingMessage> {
     return new Promise((done, fail) => {
         const headers: Record<string, string> = { "User-Agent": "PurrNet-Cheetah", "Accept-Encoding": "identity" };
         if (have > 0) headers.Range = `bytes=${have}-`;
-        const request = (at.startsWith("https://") ? getHttps : getHttp)(at, { headers }, done);
-        // 30 seconds of nothing, in the connect, the answer or the body
-        request.setTimeout(TIMEOUT_MS, () => request.destroy(new Again(`${url} didn't answer within ${TIMEOUT_MS / 1000} seconds`)));
+        const request = (at.startsWith("https://") ? getHttps : getHttp)(at, { headers }, answer => {
+            body = answer;
+            done(answer);
+        });
+        let body: IncomingMessage | null = null;
+        // Nothing for so long, in the connect, the answer or the body
+        request.setTimeout(job.silenceMs, () => {
+            const silent = new Again(says.silent(job.url, job.silenceMs / 1000));
+            if (body) body.destroy(silent);
+            else request.destroy(silent);
+        });
         request.on("error", error => fail(error instanceof Again ? error
-            : new Again(`can't reach ${url}: ${error.message}`)));
+            : new Again(says.unreachable(job.url, error.message))));
     });
 }
 
@@ -210,40 +271,40 @@ interface Entry {
 // The archive into the .unpacking folder, which nothing else reads
 async function unpack(job: Job): Promise<void> {
     await rm(job.unpacking, { recursive: true, force: true });
-    await mkdir(job.unpacking, { recursive: true });
-    try {
-        const zip = await readFile(job.part);
-        const entries = centralDirectory(zip, job.url);
-        // Every name is checked before anything is written
-        for (const entry of entries) {
-            const parts = entry.name.replace(/\\/g, "/").split("/");
-            if (entry.name.startsWith("/") || entry.name.startsWith("\\") || entry.name.includes(":") || parts.includes("..")) {
-                throw new Error(`${job.url} has a file that would land outside its folder (${entry.name})`);
-            }
+    await makeFolder(job.unpacking);
+    const zip = await readFile(job.part);
+    const entries = centralDirectory(zip, job.url);
+    // Every name is checked before anything is written
+    for (const entry of entries) {
+        const parts = entry.name.replace(/\\/g, "/").split("/");
+        if (entry.name.startsWith("/") || entry.name.startsWith("\\") || entry.name.includes(":") || parts.includes("..")) {
+            throw new Error(says.outside(job.url, entry.name));
         }
-        for (const entry of entries) {
-            const name = entry.name.replace(/\\/g, "/");
-            const to = join(job.unpacking, ...name.split("/").filter(p => p !== "" && p !== "."));
-            if (name.endsWith("/")) {
-                await mkdir(to, { recursive: true });
-                continue;
-            }
-            await mkdir(dirname(to), { recursive: true });
-            await writeFile(to, contents(zip, entry, job.url));
-            if (process.platform !== "win32") {
-                // A file keeps the mode the zip has for it, and a program stays one: everything in bin
-                const mode = name.startsWith("bin/") ? 0o755 : entry.mode & 0o777;
-                if (mode) await chmod(to, mode);
-            }
+    }
+    for (const entry of entries) {
+        const name = entry.name.replace(/\\/g, "/");
+        const to = join(job.unpacking, ...name.split("/").filter(p => p !== "" && p !== "."));
+        if (name.endsWith("/")) {
+            await makeFolder(to);
+            continue;
         }
-    } catch (e) {
-        await rm(job.unpacking, { recursive: true, force: true });
-        throw e;
+        await makeFolder(dirname(to));
+        const bytes = contents(zip, entry, job.url);
+        try {
+            await writeFile(to, bytes);
+        } catch {
+            throw new Error(says.noWrite(to));
+        }
+        if (process.platform !== "win32") {
+            // A file keeps the mode the zip has for it, and a program stays one: everything in bin
+            const mode = name.startsWith("bin/") ? 0o755 : entry.mode & 0o777;
+            if (mode) await chmod(to, mode);
+        }
     }
 }
 
 function centralDirectory(zip: Buffer, url: string): Entry[] {
-    const broken = (why: string) => new Error(`${url} isn't a readable zip file: ${why}`);
+    const broken = (why: string) => new Error(says.damaged(url, why));
     let end = -1;
     for (let i = zip.length - 22; i >= Math.max(0, zip.length - 22 - 0xffff); i--) {
         if (zip.readUInt32LE(i) === 0x06054b50) {
@@ -301,7 +362,7 @@ function centralDirectory(zip: Buffer, url: string): Entry[] {
 }
 
 function contents(zip: Buffer, entry: Entry, url: string): Buffer {
-    const broken = (why: string) => new Error(`${url} isn't a readable zip file: ${entry.name} ${why}`);
+    const broken = (why: string) => new Error(says.damaged(url, `${entry.name} ${why}`));
     if (entry.flags & 1) throw broken("is encrypted");
     if (entry.offset + 30 > zip.length || zip.readUInt32LE(entry.offset) !== 0x04034b50) throw broken("has no local header");
     const start = entry.offset + 30 + zip.readUInt16LE(entry.offset + 26) + zip.readUInt16LE(entry.offset + 28);
@@ -322,22 +383,19 @@ function contents(zip: Buffer, entry: Entry, url: string): Buffer {
     return out;
 }
 
-// The unpacked folder becomes the purr's, in one step: a folder of that name is whole. Another build may have made it
-// meanwhile, and a virus scanner may hold a file of this one for a moment.
+// The unpacked folder becomes the purr's, in one step: a folder of that name is whole. A virus scanner may hold a file of
+// this one for a moment.
 async function place(job: Job): Promise<void> {
-    for (let tries = 0; tries < 41; tries++) {
-        if (existsSync(job.command)) {
-            await rm(job.unpacking, { recursive: true, force: true });
-            return;
-        }
+    for (let tries = 0; tries < rules.renames; tries++) {
+        if (existsSync(job.command)) return;
         // What is there without its purr is no folder this made whole: one made by hand and left half
         try {
             if (existsSync(job.folder)) await rm(job.folder, { recursive: true, force: true });
             await rename(job.unpacking, job.folder);
             return;
         } catch {
-            await sleep(250);
+            await sleep(rules.renameWaitMs);
         }
     }
-    throw new Error(`can't rename ${job.unpacking} to ${job.folder}`);
+    throw new Error(says.noRename(job.unpacking, job.folder));
 }

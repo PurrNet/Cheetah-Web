@@ -207,14 +207,16 @@ export declare namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        readonly enabled?: boolean;
     }
     /**
      * A grid of solid tiles, merged into as few box colliders as possible at build time. Cell `(col, row)` is at index
-     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`.
+     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`. The tiles are the same for as long
+     * as the entity is there; `enabled` turns them all off and on.
      */
-    class TilemapCollider implements PhysicsComponent<Partial<TilemapColliderOptions>> {
+    class TilemapCollider implements PhysicsComponent<Pick<TilemapColliderOptions, "enabled">> {
         readonly [PHYSICS_COMPONENT] = "Box2D.Tilemap";
-        readonly __override?: Partial<TilemapColliderOptions>;
+        readonly __override?: Pick<TilemapColliderOptions, "enabled">;
         readonly columns: i32;
         readonly rows: i32;
         readonly tileSize: Vec2;
@@ -223,6 +225,8 @@ export declare namespace Physics2D {
         readonly friction: f32;
         readonly bounce: f32;
         readonly trigger: boolean;
+        /** Off, nothing of the match meets the tiles, and no query finds them. */
+        enabled: boolean;
         constructor(options: TilemapColliderOptions);
     }
     /** Shapes supported by 2D `cast` and `castAll` queries. */

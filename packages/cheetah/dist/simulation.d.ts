@@ -1,11 +1,12 @@
 import { Input, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type PlayerID, type Simulated, type SimulatedHost, type WorkerHost } from "./authoring.js";
 import { PurrError } from "./errors.js";
-import { type RunningProgram } from "./failure.js";
+import { DISCONNECT_REASONS } from "./embed.g.js";
 import { Quat, Vec3 } from "./math.js";
 import { FramePacket, PacketEntity } from "./packet.js";
+import { type PageHost } from "./page.js";
 import { ComponentRows } from "./rows.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
-import { type FieldAt, type SchemaEnum, type SchemaType } from "./values.js";
+import { type FieldAt, type SchemaEnum, type SchemaShape, type SchemaType } from "./values.js";
 /** Time travel options for `Simulation.load`. */
 export interface TimeTravelOptions {
     /** Seconds of recent ticks to keep for scrubbing and recording. 0 turns it off. */
@@ -15,7 +16,7 @@ export interface TimeTravelOptions {
 export interface TravelInfo {
     /** `"off"`, `"none"`, `"live"`, `"paused"` or `"replay"`. */
     readonly state: "off" | "none" | "live" | "paused" | "replay";
-    /** First recorded tick. */
+    /** First tick that can be shown. */
     readonly first: number;
     /** Oldest tick still kept in full. */
     readonly kept: number;
@@ -29,7 +30,7 @@ export interface TravelInfo {
     readonly playing: boolean;
     /** Replayed ticks checked against the recording. */
     readonly checked: number;
-    /** Replayed ticks that didn't match the recording. */
+    /** The first replayed tick this build gives another result for than the recording has, 0 for none. */
     readonly differs: number;
     readonly unreadable: number;
     readonly otherBuild: number;
@@ -118,13 +119,12 @@ export interface Status {
     /** Why the match ended or opening the room was refused. Defaults to "left". */
     readonly reason: DisconnectReason;
 }
-declare const REASONS: readonly ["left", "timed-out", "wrong-build", "server-left", "failed", "ended", "kicked", "banned", "full", "closed", "denied"];
 /**
  * Why this machine is no longer in a match. "timed-out": the host stopped answering. "wrong-build": the host runs
  * another build of the game. "server-left": the host left. "failed": the match couldn't start or be found.
  * "denied": the game's MatchAuthenticator refused the player.
  */
-export type DisconnectReason = typeof REASONS[number];
+export type DisconnectReason = typeof DISCONNECT_REASONS[number];
 /** What `Session.onDisconnected` gets. `message` is "" if there is nothing to add. */
 export interface Disconnected {
     readonly reason: DisconnectReason;
@@ -136,18 +136,15 @@ export interface PurrPage {
     initialJoin?: string;
     start(): Promise<void>;
     dispose?(): void;
-    frame(): void;
-    exports(): PageExports | null;
-    memory(): WebAssembly.Memory | null;
-    program(): RunningProgram | null;
+    /** The running program, whatever build it is: a new build takes a page of its own. */
+    readonly host: PageHost;
+    exports(): Record<string, unknown> | null;
     /** The room the program is in, "" for none. */
     readonly room?: string;
     /** Gives this page's program the room `last`'s is in, with everyone connected: `last` is disposed of next. */
     takeRoom?(last: PurrPage): boolean;
     leaveRoom?(): void;
 }
-/** @internal What a dev server's page hears of the host's edits (purr/share.h's events): true takes it. */
-export type ShareHeard = (event: number, bytes: Uint8Array) => void;
 /** @internal A dev server that registers a build with a project, for its Consensus rooms: "" or why it couldn't be. */
 export type Registers = (projectKey: string, build: string, players: number) => Promise<string>;
 /** @internal A build ready to take the running one's place (Simulation.prepare). */
@@ -155,92 +152,19 @@ export interface PreparedGame {
     readonly game: Game;
     readonly page: PurrPage;
 }
-/** @internal */
-export interface PageExports {
-    purr_page_ready(): number;
-    purr_page_input(): number;
-    purr_page_press(button: number): void;
-    purr_page_frame_info(seconds: number, width: number, height: number): void;
-    purr_page_status(): number;
-    purr_page_view(): number;
-    purr_page_view_size(): number;
-    purr_page_view_want?(bits: number, types: number, prefabs: number): void;
-    purr_page_travel?(): number;
-    purr_page_recording?(): number;
-    purr_page_recording_size?(): number;
-    purr_page_replay?(data: number, size: number): number;
-    purr_page_inspect?(): number;
-    purr_page_inspect_size?(): number;
-    purr_page_checkpoint_save?(): number;
-    purr_page_checkpoint_size?(): number;
-    purr_page_checkpoint_load?(data: number, size: number): number;
-    purr_page_view_again?(): number;
-    purr_page_view_pass?(pass: number): number;
-    purr_page_travel_keep?(seconds: number): void;
-    purr_page_pause?(paused: number): number;
-    purr_page_step?(): number;
-    purr_page_show?(tick: number): number;
-    purr_page_continue?(): number;
-    purr_page_replay_end?(): void;
-    purr_page_background?(on: number): void;
-    purr_page_desync_check?(on: number): void;
-    purr_page_correction_smoothing?(scale: number): void;
-    purr_page_network_supply?(supplied: number, datagram: number): void;
-    purr_page_tick_rate?(rate: number): void;
-    purr_page_consensus_snapshot_bytes?(): number;
-    purr_page_consensus_ready?(): number;
-    purr_page_consensus_margin?(): number;
-    purr_page_consensus_worlds?(): number;
-    purr_page_consensus_omit?(): number;
-    purr_page_consensus_trip?(): number;
-    purr_page_consensus_rate?(): number;
-    purr_page_network_peer?(serial: number, peer: number, connected: number): number;
-    purr_page_network_self?(number: number): void;
-    purr_page_authenticates?(who: number): void;
-    purr_page_proof_wanted?(): number;
-    purr_page_carry?(): number;
-    purr_page_carry_size?(): number;
-    purr_page_carried?(data: number, size: number): number;
-    purr_page_share?(machine: number, answer: number): void;
-    purr_page_share_say?(word: number, data: number, size: number): number;
-    purr_page_share_next?(): number;
-    purr_page_share_told?(): number;
-    purr_page_share_size?(): number;
-    purr_page_consensus_registers?(on: number): void;
-    purr_page_consensus_unregistered?(): number;
-    purr_page_consensus_registered?(why: number): void;
-    purr_page_schema(): number;
-    purr_page_schema_size(): number;
-    purr_page_console?(at: number, mode: number): number;
-    purr_page_buffer(size: number): number;
-    purr_page_request?(kind: number, text: number, port: number): number;
-    purr_page_prove?(proof: number, size: number): void;
-    purr_page_prove_failed?(message: number): void;
-    purr_page_check_next?(): number;
-    purr_page_check_proof?(): number;
-    purr_page_check_size?(): number;
-    purr_page_check_answer?(id: number, account: number, size: number, message: number): number;
-    purr_page_local_value?(type: number, birthLow: number, birthHigh: number, lineageLow: number, lineageHigh: number, value: number, size: number): number;
-    purr_page_command(type: number, birthLow: number, birthHigh: number, lineageLow: number, lineageHigh: number, value: number, size: number): number;
-    purr_page_work?(worker: number, priority: number, value: number, size: number): number;
-    purr_page_work_next?(): number;
-    purr_page_work_high?(): number;
-    purr_page_work_result?(low: number, high: number): number;
-    purr_page_work_result_bytes?(): number;
-    purr_page_work_result_size?(): number;
-    purr_page_work_end?(low: number, high: number): void;
-    purr_page_work_priority?(low: number, high: number, priority: number): void;
-}
 /** @internal The schema the program says its types by (purr_schema_json). */
 export interface Schema {
     readonly typesHash: string;
     readonly types: readonly SchemaType[];
+    /** What each field's value is, and what that holds: `SchemaField.shape`'s. */
+    readonly shapes: readonly SchemaShape[];
     readonly enums: readonly SchemaEnum[];
     /** The workers the page starts, each one's place its number: its inputs' type and its result's, -1 for none. */
     readonly workers?: readonly {
         readonly name: string;
         readonly inputs: number;
         readonly result: number;
+        readonly shape?: string;
     }[];
     /** The type of a player's input, -1 for a game with none. */
     readonly input?: number;
@@ -279,6 +203,8 @@ export declare class Simulation implements SimulatedHost {
     schemaGen: number;
     /** The fields bound classes read, by component and name (fieldAt), and those every entity's place is read by. */
     private readonly fields;
+    /** `componentField`'s, by the component's name in the game: found once a schema. */
+    private readonly namedFields;
     private place;
     private readonly singletonTypeCache;
     private classGen;
@@ -300,16 +226,13 @@ export declare class Simulation implements SimulatedHost {
             readonly elements: ArrayLike<number>;
         };
     } | null;
-    /** The last input the page set, a copy: given again to a build that replaces the running one. */
-    private givenInput;
     /** Where PurrPageCamera's fields are: toWorld0..3, position, forward, screen (-1 for one it hasn't). */
     private cameraOffsets;
-    /** The game's PurrCameraNow, the camera every input carries (notes/player-camera.md); -1 for a build without it. */
-    private cameraNowNumber;
-    /** Where PurrCameraNow's numbers are, in PLAYER_CAMERA_PARTS' order (-1 for one it hasn't). */
-    private cameraNowOffsets;
-    /** The player's camera as the input sends it, in PLAYER_CAMERA_PARTS' order: kept while no camera is known. */
-    private readonly sentCamera;
+    /** Whether the game's inputs carry the page's camera (notes/player-camera.md). */
+    private sendsCamera;
+    /** The camera last drawn with, as purr_embed_player_camera takes it, and whether there has been one. */
+    private readonly playerCamera;
+    private cameraKnown;
     private page;
     private readonly options;
     private readonly previousHashes;
@@ -320,9 +243,9 @@ export declare class Simulation implements SimulatedHost {
     private readonly detachConsole?;
     private readonly packet;
     private readonly typeOf;
+    /** Each local part's component: the packet has the part where it has the component, and is asked for that. */
+    private readonly partOf;
     private schema;
-    /** Deepest class first. Keep sibling types too for events heard on the frame an entity disappears. */
-    private readonly classOfEntity;
     private readonly bundled;
     /** The page's methods that hear each event, by its type; made again when more classes are bound. */
     private hearers;
@@ -364,7 +287,7 @@ export declare class Simulation implements SimulatedHost {
     private statusFrame;
     /** A player's next build is joining the match again: till then, and no longer than this, the page shows the last frame. */
     private heldUntil;
-    private sharing;
+    private editsHeard;
     private registers;
     /** The build the dev server was asked to register, "" for none. */
     private registering;
@@ -404,6 +327,8 @@ export declare class Simulation implements SimulatedHost {
     inspect(): Uint8Array | null;
     /** Saves the match as a checkpoint. Returns null if it can't. */
     saveCheckpoint(): Uint8Array | null;
+    /** Why there's no checkpoint, or none was loaded, on the page's console. */
+    private checkpointFailed;
     /**
      * Restores a checkpoint, converting it if the game's data layout changed. Returns false if it can't be restored.
      * Call `frame(0)`, or wait for the next `frame()`, before reading fields.
@@ -416,24 +341,21 @@ export declare class Simulation implements SimulatedHost {
     reload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
     /** @internal Boots `nextGame` beside the running build, for reload to put it in with no wait. */
     prepare(nextGame: Game): Promise<PreparedGame>;
-    /** What `write` takes from the program's memory, with `bytes` in it until the next call: false where it has no room. */
-    private pass;
-    /** A copy of what the program gives by a pointer and then its size. */
-    private bytesOf;
-    /**
-     * @internal The host's edits in every page of its match (purr/share.h), for a dev server's page: what is heard comes
-     * after a frame. False for a program built without it, as every one that ships is.
-     */
-    share(machine: string, answer: number, heard: ShareHeard): boolean;
-    /** @internal A purr_share_word, and its bytes. */
-    shareSay(word: number, bytes?: Uint8Array): boolean;
+    /** @internal Edits shared in a match (purr_embed_edits_next), for a dev server's page: its lines, after a frame. */
+    hearEdits(heard: (line: string) => void): void;
+    /** @internal What the dev server's tool answered (purr_embed_edits_take): false for a line that's the page's to do. */
+    takeEdits(line: string): boolean;
+    /** @internal Has the match's systems and views timed, for a dev server's page of it (purr_embed_profile). */
+    timed(on: boolean): void;
+    /** @internal Where the time of the last `seconds` went, or of all since this was asked to `clear` for 0. */
+    timeSpent(seconds: number, clear: boolean): Uint8Array | null;
     /** @internal Its Consensus rooms take a build their project doesn't know, once this has registered it. */
     registered(by: Registers): void;
     /** @internal In a Consensus room, or opening one: everyone in it runs the same build until they leave it. */
     get hostless(): boolean;
     /** The build a room waits for, asked of the dev server once. */
     private askToRegister;
-    private hearShare;
+    private takeEditsSaid;
     /** Swaps a new build into the page's running simulation, keeping its state. Returns false if none is running. */
     static hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
     /** State of time travel and replay. */
@@ -488,30 +410,27 @@ export declare class Simulation implements SimulatedHost {
      * on press and release. Changing the object alone sends nothing. Throws if `input` isn't this game's input.
      */
     setInput(input: Input): void;
-    private giveInput;
-    /** Another build of the game runs: the last input the page set is set in it too, as a page may set one only once. */
-    private giveInputAgain;
     /** The named camera, as its world matrix was last worked out (as Three.js does to draw it). */
     private askNamedCamera;
     /**
-     * The camera every input carries, from the camera the page draws with, quantized as the input sends it (compile.c,
-     * add_player_camera): its place in tenths of a millimetre; its turn by the convention every engine sends, Unity's
-     * (looking along its +z, up its +y: a Three.js camera's world quaternion times half a turn about its own y), as
-     * Three.js's Euler in the order 'YXZ' (pitch, yaw, roll: Y times X times Z, as purr_euler_q puts them together,
-     * read back for Three.js by PurrCameraLookingBack) in 1/16777216 of a turn, each kept unwrapped
-     * (the one nearest the last), so passing a whole turn is a small change; its lens in hundredths of a degree, 1/10000
-     * and millimetres. A Three.js camera's lens is its own numbers (`fov`, `aspect`, `near`, `far`, and for an
+     * The camera every input carries, from the camera the page draws with, as the platform wants one said on every engine
+     * (notes/player-camera.md): its place; its turn by Unity's convention (looking along its +z, up its +y: a Three.js
+     * camera's world quaternion times half a turn about its own y), as Three.js's Euler in the order 'YXZ' (pitch, yaw,
+     * roll: Y times X times Z, as purr_euler_q puts them together, read back for Three.js by PurrCameraLookingBack) in
+     * degrees; its lens. A Three.js camera's lens is its own numbers (`fov`, `aspect`, `near`, `far`, and for an
      * orthographic one `(top - bottom) / 2 / zoom`); a camera of matrices alone has its lens read from its projection.
      */
     private takeCamera;
-    /** PurrCameraNow, this frame's: the camera last drawn with (or named), or the last one known. */
-    private writeCameraNow;
     /** PurrPageCamera, this frame's: the camera the page last drew with and the screen's size. */
     private writeCamera;
+    private scratch;
+    /** `size` bytes, all 0, for a value written and given to the game at once. */
+    private scratchOf;
+    private giveLocal;
     /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
     backgroundFrame(): void;
     private syncPacket;
-    /** Each match gone from since the last frame (one left for another it started or joined isn't counted). One that ended in a frame where another began is heard as left. */
+    /** Each match gone from since the last frame, with its own reason. */
     private hearDisconnects;
     private takeInHand;
     /**
@@ -520,6 +439,10 @@ export declare class Simulation implements SimulatedHost {
      * thread, its memory growing (as a command is sent) leaves the bytes in another buffer, and they're found there.
      */
     protected atHand(): void;
+    /** What a binding shows of the frame, there and in its place before the page's handlers and views run. */
+    protected placeFrame(_packet: FramePacket): void;
+    /** The classes of the entities the frame has. */
+    private meet;
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
     private hear;
     /** What `event` carries, a record of its fields made once for all who hear it. */
@@ -531,7 +454,16 @@ export declare class Simulation implements SimulatedHost {
      * which extends Unit, has both components, and is a Harvester).
      */
     private classify;
-    /** The entity's class, found now where it wasn't yet (a reference read before the entity's first frame here). */
+    /**
+     * An entity's classes are its for life: one that has others now is another entity at the same identity, as where a tick
+     * run again made something else there. The one there was is gone, with its object and its model, and the page meets the
+     * other. Only the classes whose entities aren't the last frame's are looked at.
+     */
+    private findTurned;
+    /**
+     * The entity's class, found now where it wasn't yet (a reference read before the entity's first frame here). One that's
+     * gone keeps its own, by which it hears what happened in its last frame.
+     */
     private classOf;
     private bindHearers;
     /** What a handler of `type`'s events is called with: the event, its fields read from the packet one by one. */
@@ -596,10 +528,13 @@ export declare class Simulation implements SimulatedHost {
     typeNumber(type: ComponentOf<unknown> | Singleton | Command | string, asking: string, kind?: "component" | "singleton" | "command"): number;
     /** @internal SimulatedHost's. */
     fieldAt(component: Component, name: string): FieldAt | null;
+    private classField;
     /** @internal SimulatedHost's: read from the packet in place, so a number costs no object. */
     fieldOf(entity: object, field: FieldAt | null): unknown;
     /** @internal SimulatedHost's: an entity's component by schema name (e.g. "Box3D.Body"), or undefined if absent. */
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
+    /** @internal SimulatedHost's. */
+    componentField(entity: object, componentName: string, name: string): unknown;
     /** @internal SimulatedHost's: one of an entity's built-in components, with the members TypeScript has of it. */
     componentOf(entity: object, componentName: string, part?: string | null): object | undefined;
     /** @internal SimulatedHost's: live Simulated object for an entity. */
@@ -709,6 +644,6 @@ declare global {
 }
 export declare function workerHost(game: Game): WorkerHost;
 /** Use the same loader and thread/memory negotiation as a match, without running main. */
-export declare function nativeProgram(game: Game): Promise<WebAssembly.Exports>;
+export declare function nativeProgram(game: Game): Promise<PageHost>;
 export {};
 //# sourceMappingURL=simulation.d.ts.map

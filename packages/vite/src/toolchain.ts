@@ -1,53 +1,63 @@
-// Which purr builds the game: the one the plugin's options name, then the one PURR_COMMAND names, then this
-// package's own (the one its purr.json names, fetched once a machine and version into the folder the Unity package
-// and the Godot addon keep theirs in: notes/three/purr-fetch.md), then, only where the package names none (a
-// checkout's), the `purr` on PATH.
+// Which purr builds the game: the one given to this one build (purr-server --purr), then the one the environment names
+// (PURR_COMMAND, then PURR: a run's, so before what the project's files say), then the one the plugin's options name,
+// then this package's own (the one its purr.json names, fetched once a machine and version into the folder every engine's
+// package keeps its own in: notes/frontends/purr-fetch.md), then, only where the package names none (a checkout's), the
+// `purr` on PATH.
 
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchPurr, type Job } from "./fetch.js";
+import { rules, says } from "./fetch-words.js";
 
 /** Where the archives are, in place of the release's `source` (a mirror, a test's server). */
 const SOURCE_VARIABLE = "PURR_RELEASES";
 /** The folder fetched purrs are kept in, in place of the user's own. */
 const FOLDER_VARIABLE = "PURR_TOOLCHAINS";
-const NAME_ANOTHER = "set another purr with purr({ purr }) in vite.config or PURR_COMMAND";
 
 interface Release {
     /** The release file's path, said where it can't be read. */
     readonly file: string;
     readonly version: string;
-    /** The first wait before asking again, in milliseconds (a test's is shorter). */
-    readonly retryMs: number;
+    /** The first wait before asking again and the silence that ends an ask, in milliseconds (a test's are shorter). */
+    readonly waitMs: number;
+    readonly silenceMs: number;
 }
 
 let release: Release | null = null;
 /** Each folder's fetch while it goes on: a build that asks meanwhile waits for the same one. */
 const fetching = new Map<string, Promise<void>>();
+/** What was found of each named purr as it was: "", or why it isn't this package's. */
+const others = new Map<string, Promise<string>>();
 
 /**
  * Which release file and version the package's own purr is read from: its own purr.json and package.json's version
  * unless a test names others (`file` null goes back to the package's own).
  */
-export function useRelease(file: string | null, version?: string, retryMs = 1000): void {
-    release = file === null ? null : { file: resolve(file), version: version ?? packageVersion(), retryMs };
+export function useRelease(file: string | null, version?: string, waitMs: number = rules.waitsMs[0], silenceMs: number = rules.silenceMs): void {
+    release = file === null ? null : { file: resolve(file), version: version ?? packageVersion(), waitMs, silenceMs };
 }
 
-/** The purr to run, or a refusal that says how to get one. Waits for the package's own while it's fetched. */
-export async function findPurr(named: string | undefined, root: string): Promise<string> {
-    const given = named ?? process.env.PURR_COMMAND ?? process.env.PURR;
-    if (given) {
-        const path = isAbsolute(given) ? given : resolve(root, given);
+/**
+ * The purr to run, or a refusal that says how to get one. Waits for the package's own while it's fetched.
+ * `setting` is vite.config's, and `given` this one build's.
+ */
+export async function findPurr(setting: string | undefined, root: string, given?: string): Promise<string> {
+    const variable = given ? undefined : ["PURR_COMMAND", "PURR"].find(name => process.env[name]);
+    const named = given || (variable ? process.env[variable] : setting);
+    if (named) {
+        const path = isAbsolute(named) ? named : resolve(root, named);
+        const source = given ? "--purr, or buildDedicatedServer({ purr })," : variable ? `The environment variable ${variable}` : "purr({ purr }) in vite.config";
         if (!existsSync(path)) {
-            const source = named ? "purr({ purr })" : process.env.PURR_COMMAND ? "PURR_COMMAND" : "PURR";
-            throw new Error(`purr: ${source} is ${path}, which doesn't exist. Set it to the bin/purr of a purr installation.`);
+            throw new Error(`purr: ${says.absent(source, path)}`);
         }
+        const other = await notOurs(path, source);
+        if (other) throw new Error(`purr: ${other}`);
         return path;
     }
-    const job = ownPurr(root);
+    const job = ownPurr();
     if (job) {
         if (!existsSync(job.command)) {
             let going = fetching.get(job.folder);
@@ -68,6 +78,42 @@ export async function findPurr(named: string | undefined, root: string): Promise
         "purr({ purr: \"<path to bin/purr>\" }) in vite.config or the PURR_COMMAND environment variable.");
 }
 
+// Why a purr that `source` names isn't of this package's version, which `purr --for` says; "" where it is one, and for any in
+// a checkout, whose package names no purr
+async function notOurs(path: string, source: string): Promise<string> {
+    const { version } = ownRelease();
+    try {
+        if (!readRelease()) return "";
+    } catch {
+        // Its purr.json can't be read, which is why another is named: that one is still held to the version
+    }
+    const stamp = `${path}|${source}|${version}|${statSync(path).mtimeMs}`;
+    let known = others.get(stamp);
+    if (!known) {
+        known = new Promise(done => {
+            // A .cmd is run by the shell, as Windows has it. One that can't be started is the build's to say
+            const shell = /\.(cmd|bat)$/i.test(path);
+            const asked = spawn(shell ? `"${path}"` : path, ["--for", version], { shell, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+            let said = "";
+            asked.stdout.on("data", (data: Buffer) => (said += data));
+            asked.on("error", () => done(""));
+            asked.on("close", code => {
+                const has = /^purr \d\S*/.exec(said); // One from before --for says nothing there
+                done(code === 0 ? "" : says.other(source, path, has ? ` (${has[0]})` : "", version));
+            });
+        });
+        others.set(stamp, known);
+    }
+    return known;
+}
+
+function ownRelease(): Release {
+    return release ?? {
+        file: fileURLToPath(new URL("../purr.json", import.meta.url)), version: packageVersion(),
+        waitMs: rules.waitsMs[0], silenceMs: rules.silenceMs,
+    };
+}
+
 /** Older installations print this before listing the commands they know. Keep game errors on their usual path. */
 export function webCommandError(command: string, output: string): string | null {
     if (!/^purr: unknown command ['"]web['"]\s*$/m.test(output)) return null;
@@ -76,53 +122,54 @@ export function webCommandError(command: string, output: string): string | null 
         "or update purr({ purr }) in vite.config if set.\n" + output.trim();
 }
 
-/** The package's own purr, from its purr.json: null where it names none (a checkout's); a refusal where it can't be had. */
-function ownPurr(root: string): Job | null {
-    const { file, version, retryMs } = release ?? {
-        file: fileURLToPath(new URL("../purr.json", import.meta.url)), version: packageVersion(), retryMs: 1000,
-    };
+/** What the package's purr.json names: null for no purr (a checkout's); a refusal where it can't be read. */
+function readRelease(): { source: string; archives: Record<string, unknown>[] } | null {
+    const { file } = ownRelease();
     if (!existsSync(file)) return null;
     let read: { source?: unknown; archives?: unknown };
     try {
         read = JSON.parse(readFileSync(file, "utf8"));
         if (!read || typeof read !== "object" || (read.archives !== undefined && !Array.isArray(read.archives))) throw 0;
     } catch {
-        throw new Error(`purr: can't read @purrnet/vite's purr.json (${file}). Reinstall @purrnet/vite, or ${NAME_ANOTHER}.`);
+        throw new Error(`purr: ${says.unread()}`);
     }
     const archives = (read.archives ?? []) as Record<string, unknown>[];
-    if (archives.length === 0) return null;
+    return archives.length === 0 ? null : { source: String(read.source ?? ""), archives };
+}
+
+/** The package's own purr, from its purr.json: null where it names none; a refusal where it can't be had. */
+function ownPurr(): Job | null {
+    const read = readRelease();
+    if (!read) return null;
+    const { version, waitMs, silenceMs } = ownRelease();
+    const { archives } = read;
     const host = hostName();
     const of = (name: string) => archives.find(a => a && typeof a === "object" && a.host === name);
     // An x64 purr runs on Windows on Arm
     const archive = of(host) ?? (host === "windows-arm64" ? of("windows-x64") : undefined);
     if (!archive) {
-        throw new Error(`purr: purr ${version} has no release for this system (${host}). Build purr from source and set its path ` +
-            "with purr({ purr }) in vite.config or the PURR_COMMAND environment variable.");
+        throw new Error(`purr: ${says.missing(version, host)}`);
     }
     const sha256 = String(archive.sha256 ?? "").trim().toLowerCase();
     const name = String(archive.name ?? "");
     const bytes = Number(archive.bytes ?? 0);
     if (!/^[0-9a-f]{64}$/.test(sha256) || !(Number.isSafeInteger(bytes) && bytes > 0) || !name || /[\\/]/.test(name)) {
-        throw new Error(`purr: @purrnet/vite's purr.json (${file}) has a bad entry for ${host}. ` +
-            `Reinstall @purrnet/vite, or ${NAME_ANOTHER}.`);
+        throw new Error(`purr: ${says.invalid(host)}`);
     }
-    const source = process.env[SOURCE_VARIABLE] || String(read.source ?? "");
+    const source = process.env[SOURCE_VARIABLE] || read.source;
     const url = source.includes("{name}")
         ? source.replaceAll("{version}", version).replaceAll("{name}", name)
         : `${source.replace(/\/+$/, "")}/v${version}/${name}`;
     const folder = join(resolve(process.env[FOLDER_VARIABLE] || join(localData(), "PurrNet", "Cheetah", "purr")),
         `${version}-${sha256.slice(0, 12)}`);
-    // What is half fetched is a project's own: two projects fetching one version write two files, and the first to
-    // finish makes the folder
-    const mark = createHash("sha256").update(resolve(root)).digest("hex").slice(0, 8);
     const executable = process.platform === "win32" ? "purr.exe" : "purr";
     return {
-        version, url, folder, bytes, sha256, executable, retryMs,
+        version, url, folder, bytes, sha256, executable, waitMs, silenceMs,
         command: join(folder, "bin", executable),
-        part: `${folder}.${mark}.part`,
-        unpacking: `${folder}.${mark}.unpacking`,
-        otherwise: "The next build tries again (a dev server start, a save or vite build). You can also " +
-            `unpack ${url} to ${folder}, or ${NAME_ANOTHER}.`,
+        // The machine's, not a project's: what another program had of it is gone on from (lock.ts)
+        part: `${folder}.part`,
+        unpacking: `${folder}.unpacking`,
+        lock: `${folder}.lock`,
     };
 }
 
@@ -137,8 +184,7 @@ function hostName(): string {
     return `${system}-${cpu}`;
 }
 
-// The user's local application data, as .NET's LocalApplicationData names it, so the Unity package's purr, the Godot
-// addon's and this package's are one folder
+// The user's local application data, as .NET's LocalApplicationData names it, so every engine's purr is one folder
 function localData(): string {
     if (process.platform === "win32") return process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
     if (process.platform !== "darwin" && process.env.XDG_DATA_HOME) return process.env.XDG_DATA_HOME;

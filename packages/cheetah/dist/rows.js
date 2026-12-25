@@ -13,13 +13,15 @@ export class ComponentRows {
     packet;
     type;
     layout;
+    shapes;
     refresh;
     frame;
     /** @internal */
-    constructor(packet, type, layout, refresh) {
+    constructor(packet, type, layout, shapes, refresh) {
         this.packet = packet;
         this.type = type;
         this.layout = layout;
+        this.shapes = shapes;
         this.refresh = refresh;
         this.frame = packet.frame;
     }
@@ -38,7 +40,7 @@ export class ComponentRows {
     /** Pack one scalar or vector per row into the start of destination. Returns the row count. */
     copyTo(destination, name) {
         const section = this.section();
-        const { offset, width, scalar } = numericField(this.layout, name);
+        const { offset, width, scalar } = numericField(this.layout, this.shapes, name);
         if (!section)
             return 0;
         const { count, stride, values } = section;
@@ -72,7 +74,7 @@ export class ComponentRows {
         let live = true;
         try {
             visit({ count, field: name => {
-                    const { offset, width, scalar } = numericField(this.layout, name);
+                    const { offset, width, scalar } = numericField(this.layout, this.shapes, name);
                     return (row, axis = 0) => {
                         if (!live || packet.view !== view || packet.sectionByType[type] !== section)
                             throw new PurrError("PWB0012", "Read these fields inside read(), before requesting another packet.");

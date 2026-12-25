@@ -1,4 +1,4 @@
-import type { PageExports } from "./simulation.js";
+import type { PageHost } from "./page.js";
 import type { Game } from "./types.js";
 /** The result of checking a joining player: `AuthenticationResult.accept(account)` or `.deny("why")`. */
 export declare class AuthenticationResult {
@@ -43,28 +43,18 @@ export declare function keepAuthenticator(from: Game, to: Game): void;
 export declare function namedAuthenticator(game: Game): MatchAuthenticator<unknown> | null;
 /** @internal The class a module exports that checks who joins, made: `file` is the module's, as the settings name it. */
 export declare function authenticatorOf(module: Record<string, unknown>, file: string): MatchAuthenticator<unknown>;
-/** @internal What a player reads whose check broke: what broke is the host's to read, in its console. */
-export declare const BROKE = "The host couldn't check this player. Try again.";
-/** @internal Runs a check, whatever the class does: what came of it, or `broke`. */
-export declare function validated(authenticator: MatchAuthenticator<unknown>, payload: string, broke: string): Promise<AuthenticationResult>;
-/** The program's side of it, as the page reaches it. */
-type Running = {
-    readonly exports: () => PageExports | null;
-    readonly memory: () => WebAssembly.Memory | null;
-};
+/** @internal Runs a check, whatever the class does: what came of it, or null for one that broke, which the console says. */
+export declare function validated(authenticator: MatchAuthenticator<unknown>, payload: string): Promise<AuthenticationResult | null>;
 /** @internal A running game's: what the match asks, answered. */
 export declare class Authentication {
     private readonly authenticator;
-    private readonly page;
+    private readonly host;
     private readonly answers;
     private proof;
-    constructor(authenticator: MatchAuthenticator<unknown>, page: Running);
+    constructor(authenticator: MatchAuthenticator<unknown>, host: PageHost);
     /** After the game's frame: what it asks now, and the answers that came. */
     frame(): void;
     private prove;
     private check;
-    /** Text as the program takes it: its bytes in the program's memory, and a 0 after. */
-    private handed;
 }
-export {};
 //# sourceMappingURL=authentication.d.ts.map

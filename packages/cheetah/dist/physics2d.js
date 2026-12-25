@@ -1,11 +1,8 @@
 // 2D physics (Box2D) surface for simulated TypeScript (packages/box2d/box2d.purr).
 // Mirrors Physics3D identically for 2D worlds.
 import { PHYSICS_COMPONENT, } from "./authoring.js";
-import { PurrError } from "./errors.js";
 import { Vec2 } from "./math.js";
-function simulatedOnly(what) {
-    return new PurrError("PWB0015", `${what} only works in simulated code. Call it in a @simulate, @on or @command method.`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 /** 2D deterministic physics (Box2D). */
 export var Physics2D;
 (function (Physics2D) {
@@ -192,7 +189,8 @@ export var Physics2D;
     Physics2D.ChainCollider = ChainCollider;
     /**
      * A grid of solid tiles, merged into as few box colliders as possible at build time. Cell `(col, row)` is at index
-     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`.
+     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`. The tiles are the same for as long
+     * as the entity is there; `enabled` turns them all off and on.
      */
     class TilemapCollider {
         [PHYSICS_COMPONENT] = "Box2D.Tilemap";
@@ -204,6 +202,8 @@ export var Physics2D;
         friction;
         bounce;
         trigger;
+        /** Off, nothing of the match meets the tiles, and no query finds them. */
+        enabled;
         constructor(options) {
             this.columns = options.columns;
             this.rows = options.rows;
@@ -213,6 +213,7 @@ export var Physics2D;
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
     Physics2D.TilemapCollider = TilemapCollider;

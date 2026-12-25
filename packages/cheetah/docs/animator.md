@@ -13,7 +13,12 @@ back and replayed with the match, it follows the match's time scale, and the bon
 
 Write the state machine in code with `AnimatorController.define`, and give the entity a `PurrAnimator` that uses it.
 A state's clip can come from a `.glb` or `.gltf` file (`clips: "./knight.glb"` on the controller, `clip: "Swing"` on
-the state), and the bones of the Three.js model follow the match.
+the state), and the bones of the Three.js model follow the match. A state plays the file's animation of its own name
+where it doesn't say another.
+
+**To move the entity by its animation**, set `applyRootMotion`: `new PurrAnimator({ controller: KnightRig, applyRootMotion: true })`.
+What the model's first bone travels along the ground, and how it turns, moves the entity instead of the bone. It needs a
+`clips` file whose animations move that bone.
 
 ## Driving it from simulated code
 
@@ -79,6 +84,13 @@ Take `PurrAnimator` as a parameter of a `@simulate`, `@on` or `@command` method;
 `AutomatonEntity.spawn({ automaton: {} })`. It has `setFloat`, `setBool`, `setInteger`, `setTrigger`, `resetTrigger`,
 `getCurrentStateInfo`, `getNextStateInfo`, `getTransitionInfo`, `isInTransition`, `play`, `crossFade` and layer
 weights.
+
+### Reading it from this machine's code
+
+A HUD, a sound or a `@view` method reads the `PurrAnimator` by the same functions, `hero.anim.getFloat("speed")` of an
+entity whose animator is `anim`: they answer as the last frame showed the match's animator, where it is in a blend included.
+It changes nothing of the match there, so a change (`setFloat`, `play`) throws. Send a [command](commands.md) to ask the
+match for it.
 
 ## Clip events
 

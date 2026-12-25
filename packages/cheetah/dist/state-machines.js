@@ -1,7 +1,5 @@
 // State machines for simulated TypeScript (packages/statemachines, notes/state-machines.md).
-function simulatedOnly(what) {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 /**
  * A state machine over an enum field of a `Simulated` class, declared as a `static readonly` field:
  *

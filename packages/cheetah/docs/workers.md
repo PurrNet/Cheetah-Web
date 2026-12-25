@@ -60,6 +60,8 @@ export class Chunk extends Simulated {
   the line.
 - **A worker returns what it made**, and only that comes back.
 - **What a worker and the match both need** goes in a plain helper both call. A worker itself is only awaited.
+- **If the game is built again while a worker runs**, the new build starts it again with the same values, and the
+  `await` goes on with its result.
 
 - **A worker takes and returns values**: numbers, booleans, strings, enums, `Vec2`, `Vec3`, `Int3`, `Quat`,
   `PlayerID`, structs, and arrays, `Map`s and `Set`s of them. A struct is a type of fields:

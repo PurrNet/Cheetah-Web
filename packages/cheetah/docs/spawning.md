@@ -16,7 +16,9 @@ alongside those objects.
 In Unity, the **Player Spawner** component does this without code: give it a player prefab and, if you like, spawn
 points. To do more than that, write your own.
 
-Hear each player join, make their object, and give it to them:
+Hear each player join, make their object, and give it to them. A player who comes back, or who joins a match loaded
+from a checkpoint, may still have theirs ([A player who comes back](events.md#a-player-who-comes-back)), so look for it
+first:
 
 ```ts
 import { Events, on, Simulated, Vec3, type i32 } from "@purrnet/cheetah";
@@ -26,6 +28,9 @@ export class Arena extends Simulated {
     static joined: i32 = 0;
 
     @on(Events.PlayerJoined) static join(e: Events.PlayerJoined) {
+        for (const body of Player.findAll())
+            if (body.owner === e.player) return;         // they still have theirs
+
         Player.spawn({                                   // its fields, its place and its owner
             number: Arena.joined,
             position: new Vec3(Arena.joined * 4, 1, 0),
@@ -135,6 +140,15 @@ export class Turret extends Simulated {
 This machine's code finds them too, to show them:
 
 `sim.entities(Target)` on the page: the same object each frame while it lives.
+
+A reference to an object that is gone, or that was never set, names nothing. A read through it gives zeros, a change
+through it does nothing and the match goes on. While you develop, the line logs an error once that names the reference.
+Test it first, and it says nothing:
+
+```ts
+if (!this.target?.alive) return;
+this.target.hurt(1);
+```
 
 ## Changing the parent
 

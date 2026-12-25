@@ -1,106 +1,74 @@
-// The host's edits in every dev server's page of its match (notes/shared-play.md), the page's side of it, which the dev
-// server alone puts in: what the match says goes to the dev server to be built (edits.ts), what it built is started
-// beside the running build and put in when the match says so, and the person is asked. Numbers are purr/share.h's.
-const HOLD = 1, RELEASE = 2, ASK = 3, BUILD = 4, SWAP = 5, DROP = 6, NOTE = 7, WARN = 8;
-const ACCEPT = 1, DECLINE = 2, OFFER = 3, READY = 4, FAILED = 5;
-const IDENTITY = 64;
+// Edits in every dev server's page of a match (notes/shared-play.md), the page's side of it, which the dev server alone
+// puts in: what the match says goes to the dev server's `purr edits` (edits.ts), and what that answers goes into the
+// match, but for what is the page's own: a build started beside the running one and put in when the match says so, and
+// what its person is asked and told.
 const hot = import.meta.hot;
-const encoder = new TextEncoder(), decoder = new TextDecoder();
 
 let sim = null;
-let machine = '', always = false;
 let held = false;   // The match runs only what every machine in it has
-let running = '';   // ...which is this build
 let swapping = false;
 let settled = 0;    // The timer that lets go of a match nobody came back to after an edit
-const next = new Map(); // Builds started beside the running one, by identity
+const next = new Map(); // Builds started beside the running one, by simulation
 
-const send = data => hot.send('purr:edits', data);
-const base64 = bytes => {
-    let text = '';
-    for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
-    return btoa(text);
-};
-const joined = (text, bytes) => {
-    const all = new Uint8Array(text.length + bytes.length);
-    all.set(encoder.encode(text));
-    all.set(bytes, text.length);
-    return all;
-};
+const tell = line => hot.send('purr:edits', { line });
 
 function drop(keep = 0) {
-    for (const [identity, build] of next) {
+    for (const [simulation, build] of next) {
         if (next.size <= keep) return;
-        next.delete(identity);
+        next.delete(simulation);
         build.page.dispose?.();
     }
 }
 
-async function start(identity, url) {
+async function load(simulation, url) {
     const of = sim;
-    const { game } = await import(/* @vite-ignore */ url);
-    const build = await of.prepare(game);
-    if (sim !== of) {
-        build.page.dispose?.();
-        return false;
+    try {
+        const { game } = await import(/* @vite-ignore */ url);
+        const build = await of.prepare(game);
+        if (sim !== of) {
+            build.page.dispose?.();
+            return;
+        }
+        next.get(simulation)?.page.dispose?.();
+        next.delete(simulation);
+        next.set(simulation, build);
+        drop(2); // The one going in now, and this
+        tell(`loaded\t${simulation}`);
+    } catch (error) {
+        if (sim === of) tell(`unloaded\t${simulation}\t${String(error?.message ?? error).replace(/[\t\r\n]+/g, ' ')}`);
     }
-    next.get(identity)?.page.dispose?.();
-    next.delete(identity);
-    next.set(identity, build);
-    return true;
 }
 
-// In the terminal and over the page
-function warn(text) {
-    send({ op: 'said', text });
-    note(text, true);
-}
-
-function heard(event, bytes) {
-    const text = event === BUILD ? '' : decoder.decode(bytes);
-    if (event === HOLD) {
+// What the match says
+function heard(line) {
+    if (line.startsWith('hold\t')) {
         clearTimeout(settled);
         held = true;
-        running = text.slice(0, IDENTITY);
-        if (sim.status.server) send({ op: 'edit', running }); // One saved before anyone came, or as the last went in
-    } else if (event === RELEASE) {
+    } else if (line === 'release') {
         release();
-    } else if (event === ASK) {
-        ask();
-    } else if (event === BUILD) {
-        send({ op: 'build', running, identity: decoder.decode(bytes.subarray(0, IDENTITY)), bytes: base64(bytes.subarray(IDENTITY)) });
-    } else if (event === SWAP) {
-        void swap(text);
-    } else if (event === DROP) {
-        drop();
-    } else if (event === NOTE) {
-        note(text);
-    } else if (event === WARN) {
-        warn(text);
+        return;
     }
+    tell(line);
 }
 
-// Alone again, or out of the match: it runs the project's newest build, and who is met next is asked about anew
+// Alone again, or out of the match: it runs the project's newest build, which the tool has the dev server send
 function release() {
     clearTimeout(settled);
     held = false;
-    dismiss();
     drop();
-    sim.share(machine, always ? 1 : 0, heard);
-    send({ op: 'newest', running });
+    tell('release');
 }
 
-async function swap(identity) {
-    const build = next.get(identity);
+async function swap(simulation) {
+    const build = next.get(simulation);
     if (!build) {
-        sim.shareSay(FAILED, encoder.encode('the page no longer has the build'));
+        sim.takeEdits('say\tfailed\tthe page no longer has the build');
         return;
     }
-    next.delete(identity);
+    next.delete(simulation);
     drop();
-    running = identity;
     swapping = true;
-    // The new program's match says HOLD once it has the others again
+    // The new program's match says it is held once it has the others again
     settled = setTimeout(() => { if (held && !swapping) release(); }, 20000);
     try {
         if (!await sim.constructor.hotReload(build.game, build.page)) throw new Error('the match could not go on in the new build');
@@ -113,32 +81,16 @@ async function swap(identity) {
     }
 }
 
-hot.on('purr:edits', async said => {
-    if (!sim) return;
-    if (said.op === 'start') {
-        ({ machine, always } = said);
-        sim.share(machine, always ? 1 : 0, heard);
-    } else if (said.op === 'edit') {
-        try {
-            if (!held || !await start(said.identity, said.url)) return;
-            drop(2); // The one going in now, and this
-            sim.shareSay(OFFER, joined(said.identity + said.running, Uint8Array.from(atob(said.bytes), c => c.charCodeAt(0))));
-        } catch (error) {
-            warn(`your edit can't be started in this page: ${error?.message ?? error}`);
-        }
-    } else if (said.op === 'held') {
-        warn(`your edit waits and the match plays on without it: ${said.why}. It goes in once you are alone in the match, ` +
-            'or in the next one.');
-    } else if (said.op === 'built') {
-        try {
-            if (!await start(said.identity, said.url)) return;
-            if (!sim.shareSay(READY, encoder.encode(said.identity))) drop(); // The host has another by now
-        } catch (error) {
-            sim.shareSay(FAILED, encoder.encode(String(error?.message ?? error)));
-        }
-    } else if (said.op === 'failed') {
-        sim.shareSay(FAILED, encoder.encode(said.why));
-    }
+// What the tool says
+hot.on('purr:edits', ({ line }) => {
+    if (!sim || sim.takeEdits(line)) return;
+    const [what, ...said] = line.split('\t').map(text => text.replaceAll('\v', '\n'));
+    if (what === 'load') void load(said[0], said[1]);
+    else if (what === 'swap') void swap(said[0]);
+    else if (what === 'ask') ask(said);
+    else if (what === 'dismiss') dismiss();
+    else if (what === 'warn') note(said[0], true);
+    else if (what === 'note' && said[0]) note(said[0]);
 });
 
 // A Consensus room takes the builds its project knows: the dev server registers this one, with the account signed in
@@ -146,8 +98,7 @@ hot.on('purr:edits', async said => {
 const asked = new Map(); // Who waits to hear of a build
 const register = (projectKey, build, players) => new Promise(done => {
     asked.set(build, done);
-    hot.send('purr:consensus', { projectKey, build, players });
-    setTimeout(() => done('The dev server did not register the build in 30 seconds. Check the network connection and try again.'), 30000);
+    hot.send('purr:consensus', { projectKey, build, players }); // The match says it itself where no answer comes in time
 });
 
 hot.on('purr:consensus', ({ build, why }) => {
@@ -162,7 +113,8 @@ addEventListener('purr:loaded', event => {
     sim = event.detail;
     held = false;
     sim.registered(register);
-    send({ op: 'start' });
+    sim.hearEdits(heard);
+    hot.send('purr:edits', {});
 });
 
 // Everyone in a Consensus room runs the same code: a build waits until this page has left it
@@ -179,20 +131,18 @@ function waitToLeave() {
         if (sim === of && of.hostless) return;
         clearInterval(waits);
         waits = 0;
-        if (sim === of && !of.closed) send({ op: 'newest', running: '' });
+        if (sim === of && !of.closed) hot.send('purr:edits', { newest: true });
     }, 250);
 }
 
-// The project was built: a match with others in it takes the host's from every machine at once, and a player's own
-// when they left it
+// The project was built: a match with others in it takes an edit from every machine at once, as the tool says, and a
+// player's own when they left it
 addEventListener('purr:reload', event => {
     if (sim?.hostless) {
         event.preventDefault();
         waitToLeave();
     }
-    if (!held) return;
-    event.preventDefault();
-    if (!swapping && sim.status.server) send({ op: 'edit', running });
+    if (held) event.preventDefault();
 });
 
 // ---- What the person sees, apart from the page's own styles ----
@@ -234,30 +184,22 @@ function dismiss() {
     question = null;
 }
 
-function ask() {
+function ask([title, what, means, yes, always, no, ...tips]) {
     dismiss();
     document.exitPointerLock?.();
     question = document.createElement('div');
     question.setAttribute('role', 'dialog');
-    question.setAttribute('aria-label', "Host's edits");
+    question.setAttribute('aria-label', title);
     question.append(
-        Object.assign(document.createElement('b'), { textContent: "The host changed the game's code. Run their edits on this machine?" }),
-        Object.assign(document.createElement('p'), { textContent: 'Only accept from someone you trust: this compiles and runs ' +
-            "their code on this machine. Your project's files stay as they are." }));
-    const button = (text, answer) => {
-        const b = Object.assign(document.createElement('button'), { textContent: text, type: 'button' });
-        b.onclick = () => {
+        Object.assign(document.createElement('b'), { textContent: what }),
+        Object.assign(document.createElement('p'), { textContent: means }));
+    for (const [i, [text, answer]] of [[yes, 'yes'], [always, 'always'], [no, 'no']].entries()) {
+        const button = Object.assign(document.createElement('button'), { textContent: text, type: 'button', title: tips[i] });
+        button.onclick = () => {
             dismiss();
-            if (answer === 'always') {
-                always = true;
-                send({ op: 'always' });
-            }
-            sim.shareSay(answer === 'no' ? DECLINE : ACCEPT);
+            tell(`answer\t${answer}`);
         };
-        question.append(b);
-    };
-    button('This match', 'match');
-    button('Always in this project', 'always');
-    button('No', 'no');
+        question.append(button);
+    }
     root().append(question);
 }

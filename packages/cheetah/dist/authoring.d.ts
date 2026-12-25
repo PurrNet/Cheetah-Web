@@ -28,9 +28,9 @@ export declare const Match: {
     readonly time: f32;
     /** Match time at the last fixed step, in seconds. */
     readonly fixedTime: f32;
-    /** Unscaled length of this tick in seconds. Only in a match that sets `Match.timeScale`. */
+    /** Unscaled length of this tick in seconds. */
     readonly unscaledDeltaTime: f32;
-    /** Unscaled seconds since the match started. Only in a match that sets `Match.timeScale`. */
+    /** Unscaled seconds since the match started. */
     readonly unscaledTime: f32;
     /** Speed of the match. 0 pauses, 1 is normal speed, and values between slow it down. */
     timeScale: f32;
@@ -44,6 +44,8 @@ export declare const Match: {
     wait(seconds: f32): Promise<void>;
     /** Waits one tick. Use it in `async` simulated methods. */
     nextTick(): Promise<void>;
+    /** Ends the match for everyone, once this tick is over. Its result is what the `@matchResult` static holds then. */
+    finish(): void;
 };
 /** Built-in events to hear with `@on(Events.X)`. */
 export declare namespace Events {
@@ -66,6 +68,8 @@ export declare namespace Events {
     /** A player joined the match. */
     class PlayerJoined {
         readonly player: PlayerID;
+        /** Whether they were in this match before. False for somebody new, even one given the number of a player who left. */
+        readonly rejoined: boolean;
     }
     /** A player left the match. */
     class PlayerLeft {
@@ -370,6 +374,14 @@ export declare function position(_member: undefined, _context: ClassFieldDecorat
 /** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
 export declare function rotation(_member: undefined, _context: ClassFieldDecoratorContext): void;
 /**
+ * What the match came to, on one static of a type of your own: who won, the scores, the places.
+ * `@matchResult static result: RaceResult = { winner: noPlayer, placements: [] }`
+ *
+ * Set or change it on any tick. What it holds when the match finishes is the result, and a replay of the match gives
+ * the same one.
+ */
+export declare function matchResult(_member: undefined, _context: ClassFieldDecoratorContext): void;
+/**
  * With `@on(...) @local`: waits until the server confirms the event, so it never runs for a wrong prediction.
  * `@on(Died) @local @verified showDeath(d: Died)`
  */
@@ -569,11 +581,13 @@ export interface SimulatedHost {
     /** Incremented whenever the schema layout changes (hot reload), invalidating cached type numbers. */
     readonly schemaGen: number;
     matchesGame(game: Game): boolean;
-    /** `component`'s field by its name in the game, for `fieldOf`: found once a schema (`schemaGen`). */
+    /** `component`'s field by its name in the game, for `fieldOf`: found once a schema (`schemaGen`). Throws for one the page isn't given. */
     fieldAt(component: Component, name: string): FieldAt | null;
     /** An entity's field as the last frame showed it, undefined where the entity hasn't the component or is gone. */
     fieldOf(entity: object, field: FieldAt | null): unknown;
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
+    /** One field of an entity's built-in component by its name in the game, or of what only this machine keeps of it (`local`). */
+    componentField(entity: object, componentName: string, name: string): unknown;
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     parentOf(entity: object): Entity | null;

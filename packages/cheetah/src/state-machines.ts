@@ -1,10 +1,7 @@
 // State machines for simulated TypeScript (packages/statemachines, notes/state-machines.md).
 
 import type { i32 } from "./math.js";
-
-function simulatedOnly(what: string): Error {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 /** A state's methods, each an arrow that calls a method of the class (`g => g.chase()`); any may be left out. */
 export interface StateMethods<T> {

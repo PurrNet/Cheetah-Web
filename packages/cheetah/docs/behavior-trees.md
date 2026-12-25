@@ -80,3 +80,5 @@ place in the tree:
 ```ts
 Guard.brain.reset(this);
 ```
+
+Given another guard, it starts that one over.

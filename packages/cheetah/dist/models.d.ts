@@ -38,6 +38,8 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     private readonly instancing;
     /** The pass (`passes`) each entity row was last given an instance in: a model from a later call is not made for it. */
     private instancedIn;
+    /** Some of `shown` are gone, and stay until the frame's handlers have run. */
+    private leaving;
     /** The packet's `arrangement`, and the root, that `shown` was made from. */
     private arrangement;
     private under;
@@ -57,6 +59,10 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     private animPoseElem;
     private animBonesOffset;
     private animBonesElem;
+    private animControllerOffset;
+    private animControllerSize;
+    /** Counts the builds shown: another may number its controllers otherwise, or have other bones in one. */
+    private animLayout;
     private readonly textDecoder;
     private readonly with;
     private passes;
@@ -128,13 +134,16 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     modelOf(entity: Entity): Model | undefined;
     close(): void;
     /**
-     * Shows the frame. Which models there are and what each is in is worked out when the packet's entities, or which of
+     * Places the frame's models. Which there are and what each is in is worked out when the packet's entities, or which of
      * them have a component the page gave a model for, aren't what they were; every frame puts each model back where the
-     * match has it, whatever the page did with it.
+     * match has it, whatever the page did with it. What's gone keeps its model till the handlers have run, as one of those
+     * may hear why it went.
      */
+    protected placeFrame(packet: FramePacket): void;
+    /** The rest of the frame, once its handlers have run: takes out what's gone, and runs the @view methods. */
     private show;
     private rearranged;
-    /** The models: made for entities seen for the first time. */
+    /** The models: made for entities seen for the first time, and for those that another call shows now. */
     private collectModels;
     /** A kind drawn by instances: which of its entities they are, and their @view methods. */
     private collectInstances;
@@ -163,6 +172,8 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
      * overrides it, and then no number is handed from function to function, for which V8 may make an object of each.
      */
     protected placeAt(model: Model, f: Float32Array, p: number, r: number, s: number): void;
+    /** Which controller an animator's bones are of, by its number in the running build. */
+    private controllerAt;
     /** Applies deterministic `Animator.Animated` bone poses (`view Shown`) onto the model's matching parts. */
     private applyBones;
 }

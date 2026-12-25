@@ -10,6 +10,7 @@ import { Instances, type ModelInstances, type Places } from "./instances.js";
 import type { FramePacket, PacketEntity } from "./packet.js";
 import { Simulation, type LoadOptions, type PurrPage, type Schema } from "./simulation.js";
 import type { Component, Entity, Game } from "./types.js";
+import type { SchemaField } from "./values.js";
 
 interface Shown<Model> {
     readonly entity: PacketEntity;
@@ -18,18 +19,36 @@ interface Shown<Model> {
     under: Model;
     /** Each simulated component's object for the entity, and its @view methods, run each frame with the model. */
     readonly views: readonly { readonly of: Simulated; readonly names: readonly string[] }[];
-    /** The page's model (models()), or a group that stands for a parent the page gave none. */
-    readonly model: boolean;
+    /** The models() call that made it, or null for a group that stands for a parent the page gave no model. */
+    readonly by: Factory<Model> | null;
     seen: number;
     /** Cached named bones/joints inside `object`, mapped by controller bone index. */
     boneLookup: ReadonlyMap<string, Model> | null;
     bones: (Model | null)[] | null;
     boneCount: number;
+    /** The controller `bones` are of, and the build that numbers it so (`animLayout`). */
+    boneController: number;
+    boneLayout: number;
     /** While the model has none of the bones, as one still being loaded: the frames until it's searched again. */
     boneWait: number;
     /** What else of it the match moves (`makeParts`), as of `partsOf`, its version. */
     parts: unknown;
     partsOf: number;
+}
+
+/** A call of `models` or `instances`. */
+interface Factory<Model> {
+    type: number;
+    name: string;
+    /** Makes an entity's model, or null for a kind that `instances` draws. */
+    create: ((entity: Entity) => Model) | null;
+    instances: Instances<Model> | null;
+    /** The simulated class it was given, whose objects it's handed. */
+    simulated: (abstract new () => Simulated) | null;
+    /** The defined entity bundle it was given, whose live entity objects it's handed. */
+    defined: DefinedEntityInfo | null;
+    /** The packet's TypeRows.version of `type` that `shown` was made from. */
+    version: number;
 }
 
 /** What of a model the match moves beside the model itself, as a car's wheels: a binding's own (`makeParts`). */
@@ -61,19 +80,7 @@ export type Shows = Component | (abstract new () => Simulated) | DefinedEntity;
 
 /** Runs the game and shows its entities with models of the renderer's `Model` type. */
 export abstract class ModelSimulation<Model extends object> extends Simulation {
-    private readonly factories: {
-        type: number;
-        name: string;
-        /** Makes an entity's model, or null for a kind that `instances` draws. */
-        create: ((entity: Entity) => Model) | null;
-        instances: Instances<Model> | null;
-        /** The simulated class it was given, whose objects it's handed. */
-        simulated: (abstract new () => Simulated) | null;
-        /** The defined entity bundle it was given, whose live entity objects it's handed. */
-        defined: DefinedEntityInfo | null;
-        /** The packet's TypeRows.version of `type` that `shown` was made from. */
-        version: number;
-    }[] = [];
+    private readonly factories: Factory<Model>[] = [];
     /** What is shown, in the order it first was. An entity has its own in `PacketEntity.shown`. */
     private readonly shown: Shown<Model>[] = [];
     /** Those of `shown` with @view methods. */
@@ -82,6 +89,8 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     private readonly instancing: Instances<Model>[] = [];
     /** The pass (`passes`) each entity row was last given an instance in: a model from a later call is not made for it. */
     private instancedIn = new Int32Array(0);
+    /** Some of `shown` are gone, and stay until the frame's handlers have run. */
+    private leaving = false;
     /** The packet's `arrangement`, and the root, that `shown` was made from. */
     private arrangement = -1;
     private under: Model | null = null;
@@ -101,6 +110,10 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     private animPoseElem = 0;
     private animBonesOffset = -1;
     private animBonesElem = 0;
+    private animControllerOffset = -1;
+    private animControllerSize = 0;
+    /** Counts the builds shown: another may number its controllers otherwise, or have other bones in one. */
+    private animLayout = 0;
     private readonly textDecoder = new TextDecoder();
     private readonly with: PacketEntity[] = [];
     private passes = 0;
@@ -174,6 +187,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         for (const factory of this.factories) factory.type = schema.types.findIndex(type => type.name === factory.name);
         if (this.factories.length) this.wantShown();
         for (const instances of this.instancing) instances.forget();
+        for (const shown of this.shown) shown.bones = null; // Its rigs may have as many bones, others or in another order
         this.arrangement = -1;
     }
 
@@ -199,12 +213,17 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         const animType = this.animatedType >= 0 ? schema.types[this.animatedType] : undefined;
         this.animatedLocalType = typeof animType?.local === "number" ? animType.local : -1;
         const animLocal = this.animatedLocalType >= 0 ? schema.types[this.animatedLocalType] : undefined;
+        const itemSize = (list?: SchemaField): number => schema.shapes[schema.shapes[list?.shape ?? -1]?.item ?? -1]?.size ?? 0;
         const poseField = animLocal?.fields.find(f => f.name === "pose");
         const bonesField = animLocal?.fields.find(f => f.name === "boneNames");
         this.animPoseOffset = poseField?.offset ?? -1;
-        this.animPoseElem = poseField?.element ?? 0;
+        this.animPoseElem = itemSize(poseField);
         this.animBonesOffset = bonesField?.offset ?? -1;
-        this.animBonesElem = bonesField?.element ?? 0;
+        this.animBonesElem = itemSize(bonesField);
+        const controllerField = animLocal?.fields.find(f => f.name === "shownController");
+        this.animControllerOffset = controllerField?.offset ?? -1;
+        this.animControllerSize = controllerField?.size ?? 0;
+        this.animLayout++;
         this.places = {
             transform: this.transformType, body3d: this.body3dType, body2d: this.body2dType,
             read: (packet, entity, floats, into) => this.readPlace(packet, entity, floats, into),
@@ -291,7 +310,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     /** The model showing `entity`, or undefined, as for one that is an instance. */
     modelOf(entity: Entity): Model | undefined {
         const shown = this.entity(entity, "modelOf").shown as Shown<Model> | undefined;
-        return shown?.model ? shown.object : undefined;
+        return shown?.by ? shown.object : undefined;
     }
 
     override close(): void {
@@ -306,16 +325,17 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     }
 
     /**
-     * Shows the frame. Which models there are and what each is in is worked out when the packet's entities, or which of
+     * Places the frame's models. Which there are and what each is in is worked out when the packet's entities, or which of
      * them have a component the page gave a model for, aren't what they were; every frame puts each model back where the
-     * match has it, whatever the page did with it.
+     * match has it, whatever the page did with it. What's gone keeps its model till the handlers have run, as one of those
+     * may hear why it went.
      */
-    private show(packet: FramePacket): void {
+    protected override placeFrame(packet: FramePacket): void {
         if (this.factories.length) this.parts?.ready();
         if (this.rearranged(packet)) {
             this.collectModels(packet);
             this.attachParents();
-            this.dropUnseen();
+            this.leaving = true;
             this.arrangement = packet.arrangement;
             this.under = this.root;
             for (const factory of this.factories) factory.version = packet.rowsOf(factory.type).version;
@@ -328,7 +348,13 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         }
         this.placeModels(packet);
         if (this.instancing.length) this.placeInstances(packet);
-        // The @view methods, once every model is where the match has it
+    }
+
+    /** The rest of the frame, once its handlers have run: takes out what's gone, and runs the @view methods. */
+    private show(packet: FramePacket): void {
+        if (this.rearranged(packet)) this.placeFrame(packet); // A handler gave a component a model
+        if (this.leaving) this.dropUnseen();
+        this.leaving = false;
         const viewed = this.viewed;
         for (let i = 0; i < viewed.length; i++) {
             const { views, object } = viewed[i]!;
@@ -351,7 +377,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         return false;
     }
 
-    /** The models: made for entities seen for the first time. */
+    /** The models: made for entities seen for the first time, and for those that another call shows now. */
     private collectModels(packet: FramePacket): void {
         const pass = ++this.passes;
         if (this.instancing.length && this.instancedIn.length < packet.entities.length) {
@@ -367,6 +393,10 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
                 const entity = entities[i]!;
                 if (this.instancedIn[entity.row] === pass) continue; // An earlier call's
                 let shown = entity.shown as Shown<Model> | undefined;
+                if (shown && shown.by !== factory && !(shown.by && shown.seen === pass)) {
+                    this.takeOut(shown); // Of a component it hasn't any more, or a group from when nothing showed it
+                    shown = undefined;
+                }
                 if (!shown) {
                     const defObj = factory.defined ? this.definedObjectOf(factory.defined, entity) : null;
                     const of = factory.simulated ? this.objectOf(factory.simulated, entity) : null;
@@ -386,7 +416,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
                             if (v.names.length) views.push({ of: this.objectOf(v.simulated, entity), names: v.names });
                         }
                     }
-                    shown = this.showWith(entity, object, true, views);
+                    shown = this.showWith(entity, object, factory, views);
                     if (views.length) this.viewed.push(shown);
                 }
                 shown.seen = pass;
@@ -395,7 +425,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     }
 
     /** A kind drawn by instances: which of its entities they are, and their @view methods. */
-    private collectInstances(packet: FramePacket, factory: ModelSimulation<Model>["factories"][number], instances: Instances<Model>): void {
+    private collectInstances(packet: FramePacket, factory: Factory<Model>, instances: Instances<Model>): void {
         const pass = this.passes, { views } = instances;
         const entities = packet.entitiesWith(factory.type, instances.entities);
         instances.arrange();
@@ -406,7 +436,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         const animated = this.animatedType >= 0 && packet.sectionByType[this.animatedType] !== undefined;
         for (let i = 0; i < entities.length; i++) {
             const entity = entities[i]!, shown = entity.shown as Shown<Model> | undefined;
-            if (this.instancedIn[entity.row] === pass || (shown?.model && shown.seen === pass)) {
+            if (this.instancedIn[entity.row] === pass || (shown?.by && shown.seen === pass)) {
                 instances.drawn[i] = 0; // An earlier call shows it
                 continue;
             }
@@ -415,7 +445,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
                     `model, and an instance has none. Show it with sim.models(${factory.name}, ...).`);
             }
             this.instancedIn[entity.row] = pass;
-            if (shown?.model) this.takeOut(shown); // What a later call showed it with, before it was one of these
+            if (shown?.by) this.takeOut(shown); // What a later call showed it with, before it was one of these
             if (viewed) {
                 const of = this.objectOf(type, entity), { names } = this.viewsOf(of.constructor, factory.name);
                 if (names.length) views.push({ of, names });
@@ -437,10 +467,10 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     }
     private readonly instanceViews = new Map<Function, { readonly names: readonly string[] }>();
 
-    private showWith(entity: PacketEntity, object: Model, model: boolean, views: Shown<Model>["views"]): Shown<Model> {
+    private showWith(entity: PacketEntity, object: Model, by: Factory<Model> | null, views: Shown<Model>["views"]): Shown<Model> {
         const shown: Shown<Model> = {
-            entity, object, under: this.root, model, seen: this.passes, views,
-            boneLookup: null, bones: null, boneCount: 0, boneWait: 0, parts: null, partsOf: -1,
+            entity, object, under: this.root, by, seen: this.passes, views,
+            boneLookup: null, bones: null, boneCount: 0, boneController: -1, boneLayout: 0, boneWait: 0, parts: null, partsOf: -1,
         };
         this.standing.add(object);
         entity.shown = shown;
@@ -452,10 +482,10 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     private attachParents(): void {
         const pass = this.passes, root = this.root;
         for (const shown of this.shown) {
-            if (shown.seen !== pass || !shown.model) continue;
+            if (shown.seen !== pass || !shown.by) continue;
             let child = shown;
             for (let parent = child.entity.parent; parent; parent = parent.parent) {
-                const up = parent.shown as Shown<Model> | undefined ?? this.showWith(parent, this.makeGroup(), false, []);
+                const up = parent.shown as Shown<Model> | undefined ?? this.showWith(parent, this.makeGroup(), null, []);
                 up.seen = pass;
                 child.under = up.object;
                 if (this.modelParent(child.object) !== up.object) {
@@ -508,9 +538,10 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         const floats = floatsOf(view);
         const first = transforms ? transforms.values >> 2 : 0, stride = transforms ? transforms.stride >> 2 : 0;
         const posed = this.animatedLocalType >= 0 && packet.localSections.has(this.animatedLocalType);
-        const shown = this.shown, parts = this.parts;
+        const shown = this.shown, parts = this.parts, leaving = this.leaving, pass = this.passes;
         for (let i = 0; i < shown.length; i++) {
             const each = shown[i]!, { entity, object } = each;
+            if (leaving && each.seen !== pass) continue; // Its row is another's
             const at = index[entity.row] ?? -1;
             // Packet Transform stores local TRS, even on the frame the parent changes.
             if (at >= 0) {
@@ -520,7 +551,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
             if (posed) this.applyBones(packet, each, floats);
             if (!parts) continue;
             if (each.partsOf !== parts.version) {
-                each.parts = each.model ? parts.of(packet, entity) : null;
+                each.parts = each.by ? parts.of(packet, entity) : null;
                 each.partsOf = parts.version;
             }
             if (each.parts) parts.place(packet, entity, object, each.parts);
@@ -586,6 +617,13 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
         if (s >= 0) this.resize(model, f[s]!, f[s + 1]!, f[s + 2]!);
     }
 
+    /** Which controller an animator's bones are of, by its number in the running build. */
+    private controllerAt(v: DataView, localAt: number): number {
+        const at = localAt + this.animControllerOffset;
+        if (this.animControllerOffset < 0) return -1;
+        return this.animControllerSize === 1 ? v.getUint8(at) : this.animControllerSize === 2 ? v.getUint16(at, true) : v.getUint32(at, true);
+    }
+
     /** Applies deterministic `Animator.Animated` bone poses (`view Shown`) onto the model's matching parts. */
     private applyBones(packet: FramePacket, shown: Shown<Model>, floats: Float32Array): void {
         if (this.animPoseOffset < 0 || this.animPoseElem !== 40 || !packet.view) return;
@@ -599,7 +637,8 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
             shown.bones = null;
             shown.boneLookup = null;
         }
-        if (!shown.bones || shown.boneCount !== bcount) {
+        const controller = this.controllerAt(v, localAt);
+        if (!shown.bones || shown.boneCount !== bcount || shown.boneController !== controller || shown.boneLayout !== this.animLayout) {
             const lookup = shown.boneLookup ??= this.bonesOf(shown.object);
             const resolved: (Model | null)[] = new Array(bcount).fill(null);
             if (this.animBonesOffset >= 0 && this.animBonesElem > 0) {
@@ -619,6 +658,8 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
             shown.bones = resolved;
             shown.boneWait = resolved.some(bone => bone) ? 0 : 10;
             shown.boneCount = bcount;
+            shown.boneController = controller;
+            shown.boneLayout = this.animLayout;
         }
         const bones = shown.bones;
         for (let i = 0; i < bcount; i++) {

@@ -5,11 +5,17 @@ import { entityOfObject } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
 const VECTOR = ["x", "y", "z", "w"];
+const COLOR = ["r", "g", "b", "a"];
+const RECT = ["x", "y", "width", "height"];
 const EMPTY_FROZEN_ARRAY = Object.freeze([]);
 const EMPTY_FROZEN_OBJECT = Object.freeze({});
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 const textScratch = new Uint8Array(4096);
+function notGiven(type, field) {
+    return new PurrError("PWB0076", `${type}'s ${field.name} is a ${field.type}, which the page isn't given. ` +
+        "Keep what the page shows of it in a list or a map beside it, and read that.");
+}
 function decodeText(view, start, length) {
     const buf = view.buffer;
     if (typeof SharedArrayBuffer !== "undefined" && buf instanceof SharedArrayBuffer) {
@@ -24,29 +30,34 @@ function decodeText(view, start, length) {
 }
 const SCALAR_BOOL = { size: 1, isNumber: false, get: (v, at) => v.getUint8(at) !== 0, set: (v, at, x) => v.setUint8(at, x ? 1 : 0) };
 const SCALAR_I64 = { size: 8, isNumber: false, get: (v, at) => v.getBigInt64(at, true), set: (v, at, x) => v.setBigInt64(at, BigInt(x), true) };
-const SCALAR_U64 = { size: 8, isNumber: false, get: (v, at) => v.getBigUint64(at, true), set: (v, at, x) => v.setBigUint64(at, BigInt(x), true) };
 const SCALAR_F64 = { size: 8, isNumber: true, get: (v, at) => v.getFloat64(at, true), set: (v, at, x) => v.setFloat64(at, Number(x), true) };
 const SCALAR_F32 = { size: 4, isNumber: true, typed: Float32Array, get: (v, at) => v.getFloat32(at, true), set: (v, at, x) => v.setFloat32(at, Number(x), true) };
-const SCALAR_I8 = { size: 1, isNumber: true, get: (v, at) => v.getInt8(at), set: (v, at, x) => v.setInt8(at, Number(x)) };
 const SCALAR_U8 = { size: 1, isNumber: true, get: (v, at) => v.getUint8(at), set: (v, at, x) => v.setUint8(at, Number(x)) };
-const SCALAR_I16 = { size: 2, isNumber: true, get: (v, at) => v.getInt16(at, true), set: (v, at, x) => v.setInt16(at, Number(x), true) };
 const SCALAR_U16 = { size: 2, isNumber: true, get: (v, at) => v.getUint16(at, true), set: (v, at, x) => v.setUint16(at, Number(x), true) };
 const SCALAR_I32 = { size: 4, isNumber: true, typed: Int32Array, get: (v, at) => v.getInt32(at, true), set: (v, at, x) => v.setInt32(at, Number(x), true) };
 const SCALAR_U32 = { size: 4, isNumber: true, typed: Uint32Array, get: (v, at) => v.getUint32(at, true), set: (v, at, x) => v.setUint32(at, Number(x), true) };
 const READ_BOOL = (_p, v, at) => v.getUint8(at) !== 0;
 const READ_I64 = (_p, v, at) => v.getBigInt64(at, true);
-const READ_U64 = (_p, v, at) => v.getBigUint64(at, true);
 const READ_F64 = (_p, v, at) => v.getFloat64(at, true);
 const READ_F32 = (_p, v, at) => v.getFloat32(at, true);
-const READ_I8 = (_p, v, at) => v.getInt8(at);
 const READ_U8 = (_p, v, at) => v.getUint8(at);
-const READ_I16 = (_p, v, at) => v.getInt16(at, true);
 const READ_U16 = (_p, v, at) => v.getUint16(at, true);
 const READ_I32 = (_p, v, at) => v.getInt32(at, true);
 const READ_U32 = (_p, v, at) => v.getUint32(at, true);
 const READ_VEC2_F32 = (_p, v, at) => new Vec2(v.getFloat32(at, true), v.getFloat32(at + 4, true));
 const READ_VEC3_F32 = (_p, v, at) => new Vec3(v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true));
 const READ_QUAT_F32 = (_p, v, at) => new Quat(v.getFloat32(at, true), v.getFloat32(at + 4, true), v.getFloat32(at + 8, true), v.getFloat32(at + 12, true));
+// A code point past Unicode's, which no text has
+const READ_CHAR = (_p, v, at) => {
+    const code = v.getUint32(at, true);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+};
+const READ_COLOR = (_p, v, at) => Object.freeze({
+    r: v.getFloat32(at, true), g: v.getFloat32(at + 4, true), b: v.getFloat32(at + 8, true), a: v.getFloat32(at + 12, true),
+});
+const READ_RECT = (_p, v, at) => Object.freeze({
+    x: v.getFloat32(at, true), y: v.getFloat32(at + 4, true), width: v.getFloat32(at + 8, true), height: v.getFloat32(at + 12, true),
+});
 const READ_TEXT = (packet, view, at) => {
     const handle = view.getUint32(at, true);
     if (!handle || packet.strings < 0 || handle > packet.stringsCount)
@@ -59,6 +70,7 @@ const READ_TEXT = (packet, view, at) => {
     return decodeText(view, view.byteOffset + packet.stringsData + offset, length);
 };
 const READ_ENTITY_RAW = (packet, view, at) => packet.entityOf(view.getUint32(at, true), view.getUint32(at + 4, true), view.getUint32(at + 8, true), view.getUint32(at + 12, true));
+const READ_LOCAL_ENTITY = (packet, view, at) => packet.localEntityOf(view.getUint32(at, true), view.getUint32(at + 4, true), view.getUint32(at + 8, true), view.getUint32(at + 12, true));
 function scalarFieldReader(scalar) {
     if (scalar === SCALAR_I32)
         return READ_I32;
@@ -72,94 +84,63 @@ function scalarFieldReader(scalar) {
         return READ_F64;
     if (scalar === SCALAR_I64)
         return READ_I64;
-    if (scalar === SCALAR_U64)
-        return READ_U64;
     if (scalar === SCALAR_U8)
         return READ_U8;
-    if (scalar === SCALAR_I8)
-        return READ_I8;
-    if (scalar === SCALAR_I16)
-        return READ_I16;
     if (scalar === SCALAR_U16)
         return READ_U16;
     const get = scalar.get;
     return (_p, v, at) => get(v, at);
 }
-function scalarOf(kind, type, size) {
-    const base = type.replace(/[0-9]+$/, ""); // float3's numbers are floats
-    if (kind === "bool" || base === "bool")
-        return SCALAR_BOOL;
-    if (kind === "long" || base === "long" || base === "ulong")
-        return base === "ulong" ? SCALAR_U64 : SCALAR_I64;
-    if (kind === "double" || base === "double" || (kind === "float" && size === 8))
-        return SCALAR_F64;
-    if (kind === "float" || base === "float")
-        return SCALAR_F32;
-    if (kind === "byte" || base === "byte" || size === 1)
-        return base === "sbyte" ? SCALAR_I8 : SCALAR_U8;
-    if (size === 2)
-        return kind === "enum" || base === "ushort" ? SCALAR_U16 : SCALAR_I16; // (`enum Reach : ushort`)
-    if (size === 4)
-        return base === "uint" || base === "PlayerID" ? SCALAR_U32 : SCALAR_I32;
-    return null;
+/** The numbers a value of `shape` is made of, side by side, or null for one that isn't of numbers or bools. */
+function scalarOf(shape) {
+    switch (shape.kind) {
+        case "bool": return SCALAR_BOOL;
+        case "byte": return SCALAR_U8;
+        case "int": return SCALAR_I32;
+        case "long":
+        case "object": return SCALAR_I64;
+        case "double":
+        case "doubleMatrix": return SCALAR_F64;
+        case "float":
+        case "quaternion":
+        case "color":
+        case "rect":
+        case "matrix": return SCALAR_F32;
+        case "player":
+        case "prefab": return SCALAR_U32;
+        case "enum": return shape.size === 1 ? SCALAR_U8 : shape.size === 2 ? SCALAR_U16 : SCALAR_I32;
+        default: return null;
+    }
 }
 /** @internal Only numeric storage, never a string, collection handle or entity masquerading as an integer. */
-export function numericField(type, name) {
-    const field = type.fields.find(f => f.name === name);
-    if (field && /^(float|double|int|uint|byte|enum)$/.test(field.kind)) {
-        const width = Math.max(1, field.dim);
-        const scalar = scalarOf(field.kind, field.type, field.size / width);
-        if (scalar?.isNumber && width * scalar.size === field.size && field.offset >= 0 && field.offset + field.size <= type.size)
-            return { offset: field.offset, width, scalar };
+export function numericField(type, shapes, name) {
+    const field = type.fields.find(f => f.name === name), shape = field && shapes[field.shape];
+    if (shape && !/^(long|object|player|prefab)$/.test(shape.kind)) {
+        const scalar = scalarOf(shape);
+        if (scalar?.isNumber && field.offset >= 0 && field.offset + field.size <= type.size)
+            return { offset: field.offset, width: field.size / scalar.size, scalar };
     }
     throw new PurrError("PWB0006", `Choose a numeric field or vector of ${type.name} instead of '${name}'. Use sim.get for other values.`);
 }
-/** Drops layout-version tags (e.g. "Map<string, int>#map-order-2" -> "Map<string, int>"). */
-function baseType(type) {
-    const hash = type.indexOf("#");
-    return hash >= 0 ? type.slice(0, hash) : type;
-}
-/** The element type of a list's name ("List<int>": "int"). */
-function inner(type) {
-    const t = baseType(type);
-    const open = t.indexOf("<");
-    return open >= 0 && t.endsWith(">") ? t.slice(open + 1, -1).trim() : t;
-}
-/** Splits a Map's inner "K, V" at its top-level comma. */
-function splitMapTypes(text) {
-    let depth = 0;
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        if (ch === "<")
-            depth++;
-        else if (ch === ">")
-            depth--;
-        else if (ch === "," && depth === 0)
-            return [text.slice(0, i).trim(), text.slice(i + 1).trim()];
-    }
-    return null;
-}
-/** Whether a list's element is a number, a bool or a vector of them: read and written with one reader for the whole list. */
-function plainScalar(element) {
-    if (element.kind === "enum" || element.kind === "text" || element.kind === "entity" || element.type === "quaternion")
-        return null;
-    const dim = Math.max(1, element.dim);
-    return dim > 3 ? null : scalarOf(element.kind, element.type, element.size / dim);
+/** Whether a list's item is a number, a bool or a vector of them: read and written with one reader for the whole list. */
+function plainScalar(item) {
+    return /^(bool|byte|int|long|float|double|player|prefab|object)$/.test(item.kind) && item.dim <= 3 ? scalarOf(item) : null;
 }
 /**
  * Writes a list of 4-byte numbers, or of vectors of them, into `bytes` (new, so aligned) as one array. False, with
- * nothing decided, where an element isn't a finite number or a vector of them: writing each alone says which.
+ * nothing decided, where an item isn't a finite number or a vector of them: writing each alone says which.
  */
-function plainListInto(bytes, given, element) {
-    const scalar = plainScalar(element);
-    const dim = Math.max(1, element.dim);
-    if (!scalar?.typed || element.size !== dim * 4)
+function plainListInto(bytes, given, item) {
+    const scalar = plainScalar(item);
+    const dim = Math.max(1, item.dim);
+    if (scalar !== SCALAR_F32 && scalar !== SCALAR_I32)
         return false;
+    const whole = scalar === SCALAR_I32;
     const typed = new scalar.typed(bytes.buffer);
     if (dim === 1) {
         for (let i = 0; i < given.length; i++) {
             const value = given[i];
-            if (typeof value !== "number" || !Number.isFinite(value))
+            if (typeof value !== "number" || !Number.isFinite(value) || (whole && (value | 0) !== value))
                 return false;
             typed[i] = value;
         }
@@ -171,7 +152,7 @@ function plainListInto(bytes, given, element) {
             return false;
         for (let part = 0; part < dim; part++) {
             const value = vector[VECTOR[part]];
-            if (typeof value !== "number" || !Number.isFinite(value))
+            if (typeof value !== "number" || !Number.isFinite(value) || (whole && (value | 0) !== value))
                 return false;
             typed[i * dim + part] = value;
         }
@@ -244,7 +225,8 @@ function plainOf(read) {
 /** @internal The game's values, read and written by the schema. */
 export class Values {
     types;
-    enums = new Map();
+    shapes;
+    enums;
     flags;
     simulated;
     freeze;
@@ -253,10 +235,12 @@ export class Values {
     recordReaders;
     structReaders;
     compilingStructs = new Set();
-    constructor(types, enums, flags, options = false) {
+    /** What a record of a type with fields the page isn't given is made from: reading one of those says so. */
+    holders = new Map();
+    constructor(types, shapes, enums, flags, options = false) {
         this.types = types;
-        for (const e of enums)
-            this.enums.set(e.name, e);
+        this.shapes = shapes;
+        this.enums = enums;
         this.flags = new Set(flags);
         if (typeof options === "boolean") {
             this.simulated = options;
@@ -287,26 +271,52 @@ export class Values {
         }
         return reader(packet, packet.view, at);
     }
-    /** The names of `type`'s fields that are read on the page: a grid isn't. */
-    fieldNames(type) {
-        return (this.types[type]?.fields ?? []).filter(f => f.kind !== "grid").map(f => f.name);
+    /** Whether the page is given a value: a grid's it isn't, nor a C library's, nor what holds one of those. */
+    shown(at) {
+        const shape = this.shapes[at];
+        return shape.kind !== "grid" && shape.kind !== "other" && (shape.item < 0 || this.shown(shape.item)) && (shape.value < 0 || this.shown(shape.value));
     }
-    /** Type `type`'s field `name`, or null for one it hasn't or that isn't decoded. */
+    /** The names of `type`'s fields that are read on the page. */
+    fieldNames(type) {
+        return (this.types[type]?.fields ?? []).filter(f => this.shown(f.shape)).map(f => f.name);
+    }
+    /** Type `type`'s field `name`, or null for one it hasn't or that the page isn't given. */
     field(type, name) {
         const field = this.types[type]?.fields.find(f => f.name === name);
-        if (!field || field.kind === "grid")
+        if (!field || !this.shown(field.shape))
             return null;
-        const read = this.compileField(field);
-        const copies = !this.cloneMaps || field.kind !== "map" ? 0 : baseType(field.type).startsWith("Set<") ? 2 : 1;
+        const read = this.compileShape(field.shape), kind = this.shapes[field.shape].kind;
+        const copies = !this.cloneMaps ? 0 : kind === "set" ? 2 : kind === "map" ? 1 : 0;
         return new FieldAt(type, field.offset, plainOf(read), read, copies, !this.freeze);
     }
-    /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that isn't decoded. */
+    /** Throws where type `type` has a field `name` that the page isn't given. */
+    given(type, name) {
+        const of = this.types[type], field = of?.fields.find(f => f.name === name);
+        if (field && !this.shown(field.shape))
+            throw notGiven(of.name, field);
+    }
+    /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that the page isn't given. */
     reader(type, name) {
         const field = this.types[type]?.fields.find(f => f.name === name);
-        if (!field || field.kind === "grid")
+        if (!field || !this.shown(field.shape))
             return null;
-        const read = this.compileField(field), offset = field.offset;
+        const read = this.compileShape(field.shape), offset = field.offset;
         return offset ? (packet, view, at) => read(packet, view, at + offset) : read;
+    }
+    /** What a record of `type` is made from, where it has fields the page isn't given; else null. */
+    holderOf(type) {
+        const { name, fields } = this.types[type];
+        const unshown = fields.filter(f => !this.shown(f.shape));
+        if (!unshown.length)
+            return null;
+        let holder = this.holders.get(type);
+        if (!holder) {
+            this.holders.set(type, holder = Object.create(Object.prototype));
+            for (const f of unshown) {
+                Object.defineProperty(holder, f.name, { get() { throw notGiven(name, f); } });
+            }
+        }
+        return holder;
     }
     structReader(type) {
         let reader = this.structReaders[type];
@@ -337,21 +347,20 @@ export class Values {
         const mapKinds = []; // 0 = normal, 1 = Map, 2 = Set
         let hasClonedMap = false;
         for (const field of rawFields) {
-            if (field.kind === "grid")
-                continue; // Not decoded on the page yet
+            if (!this.shown(field.shape))
+                continue;
             names.push(field.name);
             offsets.push(field.offset);
-            readers.push(this.compileField(field));
-            if (cloneMaps && field.kind === "map") {
-                const isSet = baseType(field.type).startsWith("Set<");
-                mapKinds.push(isSet ? 2 : 1);
-                hasClonedMap = true;
-            }
-            else {
-                mapKinds.push(0);
-            }
+            readers.push(this.compileShape(field.shape));
+            const kind = this.shapes[field.shape].kind;
+            mapKinds.push(!cloneMaps ? 0 : kind === "set" ? 2 : kind === "map" ? 1 : 0);
+            hasClonedMap ||= mapKinds[mapKinds.length - 1] !== 0;
         }
-        const n = names.length;
+        const n = names.length, holder = this.holderOf(type);
+        if (holder) {
+            const plain = this.recordOf(names, offsets, readers, mapKinds, false, () => Object.create(holder));
+            return freeze ? (p, v, at) => Object.freeze(plain(p, v, at)) : plain;
+        }
         if (n === 0)
             return freeze ? () => EMPTY_FROZEN_OBJECT : () => ({});
         if (!hasClonedMap) {
@@ -443,8 +452,13 @@ export class Values {
                     return out;
                 };
         }
+        return this.recordOf(names, offsets, readers, mapKinds, freeze, () => ({}));
+    }
+    /** A record of any fields, a Map or a Set of its own copied at each read. */
+    recordOf(names, offsets, readers, mapKinds, freeze, make) {
+        const n = names.length;
         return (p, v, at) => {
-            const out = {};
+            const out = make();
             for (let i = 0; i < n; i++) {
                 const val = readers[i](p, v, at + offsets[i]);
                 const kind = mapKinds[i];
@@ -463,19 +477,25 @@ export class Values {
             return freeze ? Object.freeze(out) : out;
         };
     }
-    compileField(field) {
-        const freeze = this.freeze;
-        switch (field.kind) {
+    compileShape(which) {
+        const freeze = this.freeze, shape = this.shapes[which];
+        switch (shape.kind) {
             case "struct":
-                return this.structReader(field.ref);
+                return this.structReader(shape.ref);
+            case "optional": { // Its value, and null for none
+                const [value, ok] = this.types[shape.ref].fields;
+                const valueAt = value.offset, okAt = ok.offset;
+                const read = this.compileShape(value.shape);
+                return (packet, view, at) => view.getUint8(at + okAt) ? read(packet, view, at + valueAt) : null;
+            }
             case "text":
                 return READ_TEXT;
             case "list": {
-                const stride = field.element;
+                const element = this.shapes[shape.item], stride = element.size;
                 if (!stride)
                     return freeze ? () => EMPTY_FROZEN_ARRAY : () => [];
-                const ref = field.ref;
-                if (ref >= 0) {
+                if (element.kind === "struct") {
+                    const ref = element.ref;
                     let elemRead;
                     return (packet, view, at) => {
                         const handle = view.getUint32(at, true);
@@ -495,7 +515,6 @@ export class Values {
                         return freeze ? Object.freeze(items) : items;
                     };
                 }
-                const element = this.elementField(inner(field.type), stride);
                 const scalar = plainScalar(element);
                 if (scalar) {
                     const dim = Math.max(1, element.dim);
@@ -569,7 +588,7 @@ export class Values {
                         };
                     }
                 }
-                const elemRead = this.compileField(element);
+                const elemRead = this.compileShape(shape.item);
                 return (packet, view, at) => {
                     const handle = view.getUint32(at, true);
                     if (!handle || packet.strings < 0 || handle > packet.stringsCount) {
@@ -587,43 +606,40 @@ export class Values {
                     return freeze ? Object.freeze(items) : items;
                 };
             }
-            case "map": {
-                const type = baseType(field.type);
-                const isSet = type.startsWith("Set<") && type.endsWith(">");
-                if (isSet) {
-                    const keyField = this.typeField(inner(type));
-                    const keySize = keyField.size;
-                    if (!keySize)
-                        return () => new Set();
-                    let keyRead;
-                    return (packet, view, at) => {
-                        const out = new Set();
-                        const handle = view.getUint32(at, true);
-                        if (!handle || packet.strings < 0 || handle > packet.stringsCount)
-                            return out;
-                        const entryAt = packet.stringsEntries + (handle - 1) * 8;
-                        const length = view.getUint32(entryAt + 4, true);
-                        if (length < 8)
-                            return out;
-                        const dataAt = packet.stringsData + view.getUint32(entryAt, true);
-                        const count = view.getUint32(dataAt, true);
-                        if (!count)
-                            return out;
-                        const readKey = keyRead ?? (keyRead = this.compileField(keyField));
-                        const limit = Math.min(count, Math.floor((length - 8) / keySize));
-                        for (let i = 0, p = dataAt + 8; i < limit; i++, p += keySize)
-                            out.add(readKey(packet, view, p));
+            case "array": {
+                const count = shape.count, stride = this.shapes[shape.item].size, read = this.compileShape(shape.item);
+                return (packet, view, at) => {
+                    const items = new Array(count);
+                    for (let i = 0, p = at; i < count; i++, p += stride)
+                        items[i] = read(packet, view, p);
+                    return freeze ? Object.freeze(items) : items;
+                };
+            }
+            case "set": {
+                const keySize = this.shapes[shape.item].size;
+                let keyRead;
+                return (packet, view, at) => {
+                    const out = new Set();
+                    const handle = view.getUint32(at, true);
+                    if (!handle || packet.strings < 0 || handle > packet.stringsCount)
                         return out;
-                    };
-                }
-                const pair = splitMapTypes(inner(type));
-                if (!pair)
-                    return () => new Map();
-                const keyField = this.typeField(pair[0]);
-                const valField = this.typeField(pair[1]);
-                const keySize = keyField.size, valSize = valField.size;
-                if (!keySize || !valSize)
-                    return () => new Map();
+                    const entryAt = packet.stringsEntries + (handle - 1) * 8;
+                    const length = view.getUint32(entryAt + 4, true);
+                    if (length < 8)
+                        return out;
+                    const dataAt = packet.stringsData + view.getUint32(entryAt, true);
+                    const count = view.getUint32(dataAt, true);
+                    if (!count)
+                        return out;
+                    const readKey = keyRead ?? (keyRead = this.compileShape(shape.item));
+                    const limit = Math.min(count, Math.floor((length - 8) / keySize));
+                    for (let i = 0, p = dataAt + 8; i < limit; i++, p += keySize)
+                        out.add(readKey(packet, view, p));
+                    return out;
+                };
+            }
+            case "map": {
+                const keySize = this.shapes[shape.item].size, valSize = this.shapes[shape.value].size;
                 let keyRead;
                 let valRead;
                 return (packet, view, at) => {
@@ -639,8 +655,8 @@ export class Values {
                     const count = view.getUint32(dataAt, true);
                     if (!count)
                         return out;
-                    const readKey = keyRead ?? (keyRead = this.compileField(keyField));
-                    const readVal = valRead ?? (valRead = this.compileField(valField));
+                    const readKey = keyRead ?? (keyRead = this.compileShape(shape.item));
+                    const readVal = valRead ?? (valRead = this.compileShape(shape.value));
                     const keysBytes = (count * keySize + 7) & ~7;
                     const valsBase = dataAt + 8 + keysBytes;
                     const availVals = length - 8 - keysBytes;
@@ -661,12 +677,27 @@ export class Values {
                 }
                 return READ_ENTITY_RAW;
             }
+            case "localEntity": return READ_LOCAL_ENTITY;
+            case "char": return READ_CHAR;
+            case "color": return READ_COLOR;
+            case "rect": return READ_RECT;
+            case "quaternion": return READ_QUAT_F32;
+            case "matrix":
+            case "doubleMatrix": { // Column by column, as a THREE.Matrix4's `elements` are and its fromArray takes
+                const count = shape.dim * shape.dim, { get, size } = scalarOf(shape);
+                return (_p, view, at) => {
+                    const columns = new Array(count);
+                    for (let i = 0; i < count; i++)
+                        columns[i] = get(view, at + i * size);
+                    return Object.freeze(columns);
+                };
+            }
             case "enum": {
-                const scalar = scalarOf("enum", "enum", field.size);
-                if (this.flags.has(field.type) || this.typescriptEnum(field.type)) {
+                const scalar = scalarOf(shape);
+                if (this.flags.has(shape.type) || this.typescriptEnum(shape.type)) {
                     return scalarFieldReader(scalar);
                 }
-                const e = this.enums.get(field.type);
+                const e = this.enums[shape.ref];
                 if (!e)
                     return scalarFieldReader(scalar);
                 const get = scalar.get;
@@ -679,20 +710,15 @@ export class Values {
                 };
             }
             default: {
-                if (field.type === "quaternion" && field.size === 16)
-                    return READ_QUAT_F32;
-                const dim = Math.max(1, field.dim);
-                const scalar = scalarOf(field.kind, field.type, field.size / dim);
+                const scalar = scalarOf(shape);
                 if (!scalar)
-                    return () => undefined;
+                    throw new Error(`a ${shape.type} was to be read, which the page isn't given`); // `shown` says so before
+                const dim = Math.max(1, shape.dim);
                 if (dim === 1)
                     return scalarFieldReader(scalar);
                 const get = scalar.get;
                 const step = scalar.size;
                 if (scalar.isNumber) {
-                    if (field.type === "quaternion") {
-                        return (_p, view, at) => new Quat(get(view, at), get(view, at + step), get(view, at + 2 * step), get(view, at + 3 * step));
-                    }
                     if (dim === 2) {
                         if (scalar === SCALAR_F32)
                             return READ_VEC2_F32;
@@ -714,49 +740,6 @@ export class Values {
             }
         }
     }
-    /** A list's element of a number, vector, text, reference or container type, as a field of its own. */
-    elementField(type, size) {
-        if (/^(List|Map|Set)</.test(type))
-            return this.typeField(type);
-        const dim = /[234]$/.test(type) && !/^u?(short|long)$/.test(type) ? Number(type.slice(-1)) : 1;
-        const kind = this.enums.has(type) ? "enum" : type === "string" ? "text"
-            : type === "Entity" || type.startsWith("Entity<") ? "entity" : type.replace(/[0-9]+$/, "");
-        return { name: "", type, kind, dim, ref: -1, offset: 0, size, element: 0 };
-    }
-    /** A Purr type name (inside a Map or Set) as a synthetic SchemaField with its C byte size. */
-    typeField(rawType) {
-        const type = baseType(rawType);
-        if (type === "string")
-            return { name: "", type, kind: "text", dim: 1, ref: -1, offset: 0, size: 8, element: 0 };
-        if (type === "Entity" || type.startsWith("Entity<")) {
-            return { name: "", type, kind: "entity", dim: 1, ref: -1, offset: 0, size: 16, element: 0 };
-        }
-        if (type.startsWith("List<") && type.endsWith(">")) {
-            const elem = this.typeField(inner(type));
-            return { name: "", type, kind: "list", dim: 1, ref: elem.ref, offset: 0, size: 8, element: elem.size };
-        }
-        if ((type.startsWith("Map<") || type.startsWith("Set<")) && type.endsWith(">")) {
-            return { name: "", type, kind: "map", dim: 1, ref: -1, offset: 0, size: 32, element: 0 };
-        }
-        const en = this.enums.get(type);
-        if (en)
-            return { name: "", type, kind: "enum", dim: 1, ref: -1, offset: 0, size: en.size, element: 0 };
-        const structIdx = this.types.findIndex(t => t.name === type);
-        if (structIdx >= 0) {
-            return { name: "", type, kind: "struct", dim: 1, ref: structIdx, offset: 0, size: this.types[structIdx].size, element: 0 };
-        }
-        if (type === "quaternion")
-            return { name: "", type, kind: "float", dim: 4, ref: -1, offset: 0, size: 16, element: 0 };
-        const dim = /[234]$/.test(type) && !/^u?(short|long)$/.test(type) ? Number(type.slice(-1)) : 1;
-        const base = type.replace(/[0-9]+$/, "");
-        const scalarSize = (base === "bool" || base === "byte" || base === "sbyte") ? 1
-            : (base === "short" || base === "ushort") ? 2
-                : (base === "long" || base === "ulong" || base === "double") ? 8 : 4;
-        const kind = base === "bool" ? "bool" : base === "byte" || base === "sbyte" ? "byte"
-            : base === "long" || base === "ulong" ? "long" : base === "double" ? "double"
-                : base === "float" ? "float" : "int";
-        return { name: "", type, kind, dim, ref: -1, offset: 0, size: scalarSize * dim, element: 0 };
-    }
     /**
      * The bytes `values` are sent as for the command `type` (`name` in messages): its value, its declared defaults
      * where `values` leaves a field out, then its text and lists, as purr_embed_command takes them. `written` has
@@ -769,7 +752,7 @@ export class Values {
             for (let i = 0; i < schema.size; i++)
                 value[i] = parseInt(schema.defaults.slice(i * 2, i * 2 + 2), 16) || 0;
         }
-        const tail = [];
+        const to = { name, path: [], tail: [] }, tail = to.tail;
         const view = new DataView(value.buffer);
         const known = new Set(schema.fields.map(f => f.name));
         for (const key of Object.keys(values)) {
@@ -779,11 +762,12 @@ export class Values {
         }
         for (const field of schema.fields) {
             let given = values[field.name];
-            if (given === undefined && field.kind === "text" && texts[field.name] !== undefined)
+            if (given === undefined && texts[field.name] !== undefined)
                 given = texts[field.name];
             if (given === undefined)
                 continue; // Its declared default, or zero
-            this.writeField(view, field, field.offset, given, `${name}'s ${written?.[field.name] ?? field.name}`, tail);
+            to.path[0] = written?.[field.name] ?? field.name;
+            this.writeShape(view, field.shape, field.offset, given, to);
         }
         // The tail: a count, its {offset, length} entries, then their bytes, each from a multiple of 8
         if (!tail.length)
@@ -820,73 +804,159 @@ export class Values {
             if (!field) {
                 throw new PurrError("PWB0007", `${name}.${written} isn't in the running game. Build the game again and reload the page.`);
             }
-            this.writeField(view, field, field.offset, values[written], `${name}.${written}`, []);
+            this.writeShape(view, field.shape, field.offset, values[written], { name, path: [written], tail: [] });
         }
     }
-    writeField(view, field, at, given, what, tail) {
-        const wrong = (expected) => new PurrError("PWB0013", `${what} must be ${expected}, not ${described(given)}`);
-        switch (field.kind) {
+    /** What the page takes for `shape`, as a sentence says it. */
+    label(shape) {
+        const like = shape.dim < 4 ? `, like a THREE.Vector${shape.dim}` : "";
+        switch (shape.kind) {
+            case "bool": return "a boolean";
+            case "char": return "a string of one character";
+            case "byte":
+            case "int": return shape.dim > 1 ? `an object of whole numbers ${VECTOR.slice(0, shape.dim).join(", ")}${like}` : "a whole number";
+            case "float":
+            case "double": return shape.dim > 1 ? `an object with ${VECTOR.slice(0, shape.dim).join(", ")}${like}` : "a finite number";
+            case "long":
+            case "object": return "a bigint";
+            case "quaternion": return "an object with x, y, z, w, like a THREE.Quaternion";
+            case "color": return "an object with r, g, b, like a THREE.Color";
+            case "rect": return "an object with x, y, width, height";
+            case "matrix":
+            case "doubleMatrix": return `an array of ${shape.dim * shape.dim} finite numbers${shape.dim > 2 ? `, or a THREE.Matrix${shape.dim}` : ""}`;
+            case "player": return "a player's number";
+            case "prefab": return "a prefab's number";
+            case "text": return "a string";
+            case "list": return `an array (\`${shape.type}\`)`;
+            case "array": return `an array of ${shape.count} (\`${shape.type}\`)`;
+            case "map": return `a Map (\`${shape.type}\`)`;
+            case "set": return `a Set (\`${shape.type}\`)`;
+            case "struct": return `an object (\`${shape.type}\`)`;
+            case "optional": return `${this.label(this.shapes[shape.item])}, or null`;
+            case "entity": return "an entity from sim.entities or sim.get, or null";
+            case "enum": {
+                const e = this.enums[shape.ref];
+                if (this.flags.has(shape.type))
+                    return `a number, as \`${shape.type}\` is a flags enum,`;
+                if (!e || this.typescriptEnum(shape.type))
+                    return `a member of \`${shape.type}\``;
+                return `one of ${e.members.map(m => JSON.stringify(m)).join(", ")}`;
+            }
+            default: return `a \`${shape.type}\``;
+        }
+    }
+    unlike(shape, given, to, words = described(given)) {
+        const path = to.path.join("");
+        if (shape.kind === "grid" || shape.kind === "other" || shape.kind === "localEntity") {
+            return new PurrError("PWB0013", `${to.name} takes ${this.label(shape)} for \`${path}\`, which can't be given from here. Take ${shape.kind === "grid"
+                ? "a list, and fill the grid from it," : "numbers, vectors, text, entities, or structs and lists of those"} in its place`);
+        }
+        return new PurrError("PWB0013", `${to.name} takes ${this.label(shape)} for \`${path}\`, not ${words}`);
+    }
+    /** A number for `shape`, or the refusal: a finite one, and a whole one its bytes have room for where it isn't a float. */
+    number(shape, given, to, part) {
+        const float = shape.kind === "float" || shape.kind === "double" || shape.dim === 0 && scalarOf(shape) === SCALAR_F32 || shape.kind.endsWith("atrix");
+        if (typeof given === "number" && (float ? Number.isFinite(given) : Number.isInteger(given))) {
+            if (float)
+                return given;
+            const bits = shape.size / Math.max(1, shape.dim) * 8, signed = shape.kind === "int" || shape.kind === "enum" && bits === 32;
+            const least = signed ? -(2 ** 31) : 0, most = signed ? 2 ** 31 - 1 : 2 ** bits - 1;
+            if (given >= least && given <= most)
+                return given;
+            if (part)
+                to.path.push(part);
+            const takes = shape.kind === "byte" || shape.kind === "int" ? "a whole number" : this.label(shape).replace(/,$/, "");
+            throw new PurrError("PWB0013", `${to.name} takes ${takes} from ${least} to ${most} for \`${to.path.join("")}\`, not ${given}`);
+        }
+        if (part === undefined)
+            throw this.unlike(shape, given, to);
+        to.path.push(part);
+        throw new PurrError("PWB0013", `${to.name} takes ${float ? "a finite number" : "a whole number"} for \`${to.path.join("")}\`, not ${described(given)}`);
+    }
+    writeShape(view, which, at, given, to) {
+        const shape = this.shapes[which], { path, tail } = to;
+        switch (shape.kind) {
             case "struct": {
                 if (!given || typeof given !== "object")
-                    throw wrong(`an object with ${field.type}'s fields`);
-                const struct = this.types[field.ref];
-                for (const f of struct?.fields ?? []) {
-                    const v = given[f.name];
-                    if (v !== undefined)
-                        this.writeField(view, f, at + f.offset, v, `${what}.${f.name}`, tail);
+                    throw this.unlike(shape, given, to);
+                for (const f of this.types[shape.ref].fields) {
+                    const value = given[f.name];
+                    path.push(`.${f.name}`);
+                    if (value === undefined) {
+                        throw new PurrError("PWB0013", `${to.name} was given no \`${path.join("")}\`: a \`${shape.type}\` needs each of its fields`);
+                    }
+                    this.writeShape(view, f.shape, at + f.offset, value, to);
+                    path.pop();
                 }
+                return;
+            }
+            case "optional": {
+                const [value, ok] = this.types[shape.ref].fields;
+                new Uint8Array(view.buffer, view.byteOffset + at, shape.size).fill(0); // Over its default
+                if (given === null)
+                    return;
+                view.setUint8(at + ok.offset, 1);
+                this.writeShape(view, value.shape, at + value.offset, given, to);
                 return;
             }
             case "text": {
                 if (typeof given !== "string")
-                    throw wrong("a string");
+                    throw this.unlike(shape, given, to);
                 if (given.length) {
                     tail.push(encoder.encode(given));
                     view.setUint32(at, tail.length, true);
                 }
                 return;
             }
+            case "array": {
+                if (!Array.isArray(given))
+                    throw this.unlike(shape, given, to);
+                if (given.length !== shape.count)
+                    throw this.unlike(shape, given, to, `${given.length} value${given.length === 1 ? "" : "s"}`);
+                const { size } = this.shapes[shape.item];
+                for (let i = 0; i < given.length; i++)
+                    this.writeItem(view, shape.item, at + i * size, given[i], to, i);
+                return;
+            }
             case "list": {
                 if (!Array.isArray(given))
-                    throw wrong(`an array (${field.type})`);
+                    throw this.unlike(shape, given, to);
                 if (!given.length)
                     return;
-                const bytes = new Uint8Array(given.length * field.element);
-                const items = new DataView(bytes.buffer);
-                const element = field.ref >= 0
-                    ? { ...field, kind: "struct", offset: 0, size: field.element }
-                    : this.elementField(inner(field.type), field.element);
+                const item = this.shapes[shape.item];
+                const bytes = new Uint8Array(given.length * item.size);
                 // Numbers and vectors go as one array; where one of them is wrong, each is written alone to say which
-                if (field.ref >= 0 || !plainListInto(bytes, given, element)) {
-                    given.forEach((item, i) => this.writeField(items, element, i * field.element, item, `${what}[${i}]`, tail));
+                if (!plainListInto(bytes, given, item)) {
+                    const items = new DataView(bytes.buffer);
+                    for (let i = 0; i < given.length; i++)
+                        this.writeItem(items, shape.item, i * item.size, given[i], to, i);
                 }
                 tail.push(bytes);
                 view.setUint32(at, tail.length, true);
                 return;
             }
+            case "set":
             case "map": {
                 // Its count, 0, its keys side by side (to 8 bytes), then its values; a Set its keys alone (a worker's inputs)
-                const type = baseType(field.type);
-                const isSet = type.startsWith("Set<");
-                if (!(isSet ? given instanceof Set : given instanceof Map))
-                    throw wrong(`a ${isSet ? "Set" : "Map"} (${type})`);
+                if (!(shape.kind === "set" ? given instanceof Set : given instanceof Map))
+                    throw this.unlike(shape, given, to);
                 const entries = given;
                 if (!entries.size)
                     return;
-                const pair = isSet ? null : splitMapTypes(inner(type));
-                const keyField = this.typeField(isSet ? inner(type) : pair?.[0] ?? "");
-                const valueField = pair ? this.typeField(pair[1]) : null;
-                if (!keyField.size || (!isSet && !valueField?.size))
-                    throw new PurrError("PWB0013", `${what} is a ${type}, which the page can't send`);
-                const keys = (entries.size * keyField.size + 7) & ~7;
-                const bytes = new Uint8Array(8 + keys + (valueField ? entries.size * valueField.size : 0));
+                const keySize = this.shapes[shape.item].size, valueSize = shape.kind === "map" ? this.shapes[shape.value].size : 0;
+                const keys = (entries.size * keySize + 7) & ~7;
+                const bytes = new Uint8Array(8 + keys + entries.size * valueSize);
                 const items = new DataView(bytes.buffer);
                 items.setUint32(0, entries.size, true);
                 let i = 0;
                 for (const [key, value] of entries.entries()) {
-                    this.writeField(items, keyField, 8 + i * keyField.size, key, `a key of ${what} (${described(key)})`, tail);
-                    if (valueField)
-                        this.writeField(items, valueField, 8 + keys + i * valueField.size, value, `${what}.get(${described(key)})`, tail);
+                    if (valueSize) {
+                        this.writeItem(items, shape.item, 8 + i * keySize, key, to, i, "'s key");
+                        this.writeItem(items, shape.value, 8 + keys + i * valueSize, value, to, i, "'s value");
+                    }
+                    else {
+                        this.writeItem(items, shape.item, 8 + i * keySize, key, to, i);
+                    }
                     i++;
                 }
                 tail.push(bytes);
@@ -897,60 +967,83 @@ export class Values {
                 if (given === null)
                     return;
                 const resolved = entityOfObject(given) ?? given;
-                const words = resolved.words;
-                if (!words || resolved.local) {
-                    throw wrong("an entity from sim.entities or sim.get, or null");
-                }
+                const words = resolved?.words;
+                if (!words || resolved.local)
+                    throw this.unlike(shape, given, to);
                 words.forEach((word, i) => view.setUint32(at + i * 4, word, true));
                 return;
             }
             case "enum": {
-                const scalar = scalarOf("enum", "enum", field.size);
-                if (this.flags.has(field.type)) {
-                    if (typeof given !== "number")
-                        throw wrong(`a number, because ${field.type} is a flags enum`);
-                    scalar.set(view, at, given);
+                const scalar = scalarOf(shape);
+                if (this.flags.has(shape.type) || this.typescriptEnum(shape.type)) {
+                    scalar.set(view, at, this.number(shape, given, to));
                     return;
                 }
-                if (this.typescriptEnum(field.type)) {
-                    if (typeof given !== "number" || !Number.isInteger(given) || given < -2147483648 || given > 2147483647) {
-                        throw wrong(`a 32-bit integer for ${field.type}`);
-                    }
-                    scalar.set(view, at, given);
-                    return;
-                }
-                const e = this.enums.get(field.type);
-                const i = e ? e.members.indexOf(given) : -1;
-                if (!e || i < 0)
-                    throw wrong(`one of ${e ? e.members.map(m => JSON.stringify(m)).join(", ") : field.type}`);
+                const e = this.enums[shape.ref], i = e ? e.members.indexOf(given) : -1;
+                if (i < 0)
+                    throw this.unlike(shape, given, to);
                 scalar.set(view, at, e.values[i]);
                 return;
             }
+            case "bool":
+                if (typeof given !== "boolean")
+                    throw this.unlike(shape, given, to);
+                view.setUint8(at, given ? 1 : 0);
+                return;
+            case "char": {
+                const code = typeof given === "string" ? given.codePointAt(0) : undefined;
+                if (code === undefined || String.fromCodePoint(code) !== given)
+                    throw this.unlike(shape, given, to);
+                view.setUint32(at, code, true);
+                return;
+            }
+            case "long":
+            case "object":
+                if (typeof given !== "bigint")
+                    throw this.unlike(shape, given, to);
+                if (BigInt.asIntN(64, given) !== given) {
+                    throw new PurrError("PWB0013", `${to.name} takes a bigint from ${-(2n ** 63n)} to ${2n ** 63n - 1n} for \`${path.join("")}\`, not ${given}`);
+                }
+                view.setBigInt64(at, given, true);
+                return;
+            case "matrix":
+            case "doubleMatrix": {
+                const columns = given?.elements ?? given;
+                const scalar = scalarOf(shape), count = shape.dim * shape.dim;
+                if (!Array.isArray(columns) || columns.length !== count)
+                    throw this.unlike(shape, given, to);
+                for (let i = 0; i < count; i++)
+                    scalar.set(view, at + i * scalar.size, this.number(shape, columns[i], to, `[${i}]`));
+                return;
+            }
+            case "other":
+            case "grid":
+            case "localEntity": throw this.unlike(shape, given, to);
             default: {
-                const isQuat = field.type === "quaternion" && field.size === 16;
-                const dim = isQuat ? 4 : Math.max(1, field.dim);
-                const scalar = isQuat ? scalarOf("float", "float", 4) : scalarOf(field.kind, field.type, field.size / dim);
-                if (!scalar)
-                    throw new PurrError("PWB0013", `${what} is a ${field.type}, which the page can't send`);
-                const one = (v, place, part) => {
-                    const expected = typeof scalar.get(view, place);
-                    if (typeof v !== expected || (expected === "number" && !Number.isFinite(v))) {
-                        throw new PurrError("PWB0013", `${what}${part} must be a ${expected === "bigint" ? "bigint" : expected === "boolean" ? "boolean" : "finite number"}, not ${described(v)}`);
-                    }
-                    scalar.set(view, place, v);
-                };
-                if (dim === 1) {
-                    one(given, at, "");
+                const scalar = scalarOf(shape);
+                const parts = shape.kind === "color" ? COLOR : shape.kind === "rect" ? RECT : shape.kind === "quaternion" ? VECTOR : null;
+                const lanes = parts ? 4 : Math.max(1, shape.dim);
+                if (lanes === 1) {
+                    scalar.set(view, at, this.number(shape, given, to));
                     return;
                 }
-                if (!given || typeof given !== "object") {
-                    throw wrong(`an object with ${VECTOR.slice(0, dim).join(", ")}${dim > 3 ? "" : `, like a THREE.Vector${dim}`}`);
-                }
-                for (let i = 0; i < dim && i < 4; i++) {
-                    one(given[VECTOR[i]], at + i * scalar.size, `.${VECTOR[i]}`);
+                if (!given || typeof given !== "object")
+                    throw this.unlike(shape, given, to);
+                for (let i = 0; i < lanes; i++) {
+                    const part = (parts ?? VECTOR)[i];
+                    let value = given[part];
+                    if (value === undefined && part === "a")
+                        value = 1; // A THREE.Color has none
+                    scalar.set(view, at + i * scalar.size, this.number(shape, value, to, `.${part}`));
                 }
             }
         }
+    }
+    /** One of a container's: the `i`th, or of a map its key or its value. */
+    writeItem(view, which, at, given, to, i, part = "") {
+        to.path.push(`[${i}]${part}`);
+        this.writeShape(view, which, at, given, to);
+        to.path.pop();
     }
 }
 //# sourceMappingURL=values.js.map

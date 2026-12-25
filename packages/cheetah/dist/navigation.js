@@ -1,9 +1,7 @@
 // Deterministic navigation mesh (`Navigation.NavMesh`, `PathStatus`) in simulated TypeScript.
 // Lowers to packages/navigation (`Navigation.NavMesh`, `Navigation.PathStatus`).
 import { Vec3 } from "./math.js";
-function simulatedOnly(what) {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 /** Result status of a navigation pathfinding query. */
 var NavPathStatus;
 (function (NavPathStatus) {
@@ -52,7 +50,7 @@ export var Navigation;
         }
         /** Number of triangles in the mesh. */
         triangleCount() {
-            throw simulatedOnly("Navigation.NavMesh.triangleCount");
+            return Math.floor(this.indices.length / 3);
         }
         /** Builds triangle adjacency and spatial buckets. Returns false if invalid. */
         build() {

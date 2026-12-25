@@ -1,6 +1,7 @@
 // The simulated classes of a TypeScript program, as the lowering reads them (notes/three/typescript.md): each class
 // that extends Simulated or Input, its fields, statics and methods, and what each method is.
 import ts from "@typescript/typescript6";
+import { BUILTIN, ENGINE, GENERIC, LEADING, WORDS } from "./words.g.js";
 export const FLOAT = { k: "float" };
 export const INT = { k: "int" };
 export const BOOL = { k: "bool" };
@@ -43,7 +44,7 @@ export function purrType(type) {
         case "int3": return "int3";
         case "quat": return "quaternion";
         case "player": return "PlayerID";
-        case "enum": return purrWord(type.of.name.text);
+        case "enum": return purrTypeName(type.of.name.text);
         case "void": return "void";
         case "shared": return type.name;
         case "struct": return type.of.name;
@@ -216,6 +217,15 @@ export function viewCallRoot(method) {
     }
     return root;
 }
+/**
+ * Whether what a handler hears is said to the match and not to one entity, so that each entity it's of hears it, which
+ * purrc's `[Each]` does. A static method that takes no component is of none, and runs once.
+ */
+export function heardByEach(method) {
+    if (method.kind !== "on" || method.isStatic && !method.params.some(p => p.component))
+        return false;
+    return !!method.eventChunk || method.event === "PlayerJoined" || method.event === "PlayerLeft" || !!method.changedField?.isStatic;
+}
 export function problemAt(code, node, message) {
     const file = node.getSourceFile();
     const { line, character } = file.getLineAndCharacterOfPosition(node.getStart(file));
@@ -228,34 +238,39 @@ export function docOf(node) {
         return "";
     return docs.map(d => (typeof d.comment === "string" ? d.comment : ts.getTextOfJSDocComment(d.comment) ?? "")).join("\n").trim();
 }
-/** Purr's words a TypeScript name may be: a name that is one gets a _ in Purr. */
-export const KEYWORDS = new Set([
-    "fail", "try", "var", "mut", "foreach", "in", "system", "component", "singleton", "event", "command", "input", "struct", "enum",
-    "query", "with", "without", "default", "this", "scene", "settings", "string", "float", "int", "bool", "double",
-    "long", "byte", "out", "ref", "switch", "case", "break", "continue", "return", "if", "else", "while", "for",
-    "parallel", "indexed", "by", "offset", "true", "false", "null", "new", "async", "await", "void", "Entity", "World",
-    "Time", "Math", "Spawn", "Owner", "Transform", "PlayerID", "Devices", "quaternion", "float2", "float3", "float4",
-    "int2", "int3", "int4", "is", "as", "using", "namespace", "extern", "const", "static", "local", "view", "prefab",
-    "data", "function", "match", "Random", "Debug", "Main", "Input", "Events", "Rect", "Color", "List", "Map", "Set",
-    "Grid", "Text", "char", "uint", "short", "ushort", "sbyte", "ulong", "object", "private", "public", "readonly",
-]);
-/** A name of the TypeScript in Purr: a Purr keyword gets a _. */
+// A name a developer gave, as Purr has it (words.g.ts, notes/spec.md, Names that are words). Purr takes any ASCII
+// identifier: one of its words is `@fail`, which it, its schema and its messages call `fail`. What the language has
+// built in shares its names with types and locals, which get a _ there.
+/** What a type or a local can't be called: Purr's built-in types and groups, and what every match declares. */
+export function isBuiltin(name) {
+    return BUILTIN.has(name) || GENERIC.has(name) || ENGINE.has(name) || name === "Main";
+}
+/** A field's or an enum member's name in Purr. */
 export function purrWord(name) {
-    // Encode the escape prefix itself and the spelling of an escaped keyword too:
-    // "fail", "fail_" and a user-supplied encoded spelling must stay distinct.
-    if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || name.startsWith("purr_") || name.startsWith("PurrEsc_")
-        || (name.endsWith("_") && KEYWORDS.has(name.slice(0, -1)))) {
+    // The prefix of an encoded name is encoded too, so that no two names come out the same
+    if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || name.startsWith("purr_") || name.startsWith("PurrEsc_"))
         return encodedName(name);
-    }
-    return KEYWORDS.has(name) ? `${name}_` : name;
+    return WORDS.has(name) ? `@${name}` : name;
 }
 function encodedName(name) {
     return "PurrEsc_" + Array.from(name, c => c.codePointAt(0).toString(16)).join("_");
 }
-/** A local's or a parameter's name in Purr: a Purr keyword or a class's name gets a _. */
-export function purrLocal(name, classes) {
-    if (name.endsWith("_") && classes.some(c => c.name === name.slice(0, -1)))
+/** `name` where `taken` is what it can't be: with a _, and one that has the _ already is encoded. */
+function besides(name, taken) {
+    if (name.endsWith("_") && taken(name.slice(0, -1)))
         return encodedName(name);
-    return classes.some(c => c.name === name) ? `${purrWord(name)}_` : purrWord(name);
+    return taken(name) ? `${name}_` : purrWord(name);
+}
+/** An enum's name in Purr. */
+export function purrTypeName(name) {
+    return LEADING.has(name) ? `@${name}` : besides(name, isBuiltin);
+}
+/** A local's or a parameter's name in Purr, which isn't a class's either. */
+export function purrLocal(name, classes) {
+    return besides(name, n => isBuiltin(n) || classes.some(c => c.name === n));
+}
+/** A name of the Purr as its schema has it: without the @ of one that's a word. */
+export function schemaName(purr) {
+    return purr.replace(/^@/, "");
 }
 //# sourceMappingURL=model.js.map

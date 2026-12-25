@@ -99,8 +99,10 @@ export class Lowest extends Simulated {
 A joint holds two bodies to each other, or a body to the world: a weld, a hinge, a slider, a ball joint, a spring, a
 rope. Its anchors are where the scene has them as the game starts, and its angles count from there, and it says
 whether the two bodies it joins touch each other. A joint can **break** past
-a force or a torque: the step it breaks in holds, the next holds nothing, and the joined body hears it, on every
-machine, in the tick it breaks.
+a force or a torque: the step it breaks in holds, the next holds nothing, and it is heard, on every machine, in the
+tick it breaks.
+
+Both bodies it joined hear it, each with the other, and with the force and torque it was itself held by.
 
 ```ts
 import { defineEntity, Events, on, Physics3D, Simulated, Vec3, type f32 } from "@purrnet/cheetah";

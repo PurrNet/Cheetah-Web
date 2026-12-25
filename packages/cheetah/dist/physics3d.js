@@ -5,9 +5,7 @@
 import { PHYSICS_COMPONENT, } from "./authoring.js";
 import { PurrError } from "./errors.js";
 import { Quat, Vec3 } from "./math.js";
-function simulatedOnly(what) {
-    return new PurrError("PWB0015", `${what} only works in simulated code. Call it in a @simulate, @on or @command method.`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 /** 3D deterministic physics (Box3D). */
 export var Physics3D;
 (function (Physics3D) {
@@ -43,15 +41,15 @@ export var Physics3D;
         group;
         force;
         torque;
+        sleepSpeed;
+        enabled;
+        sleeping;
         lockPositionX;
         lockPositionY;
         lockPositionZ;
         lockRotationX;
         lockRotationY;
         lockRotationZ;
-        sleepSpeed;
-        enabled;
-        sleeping;
         constructor(options = {}) {
             this.type = options.type ?? "dynamic";
             this.position = options.position ?? Vec3.zero;
@@ -72,15 +70,15 @@ export var Physics3D;
             this.group = options.group ?? 0;
             this.force = Vec3.zero;
             this.torque = Vec3.zero;
+            this.sleepSpeed = options.sleepSpeed ?? 0.05;
+            this.enabled = options.enabled ?? true;
+            this.sleeping = options.sleeping ?? true;
             this.lockPositionX = options.lockPositionX ?? false;
             this.lockPositionY = options.lockPositionY ?? false;
             this.lockPositionZ = options.lockPositionZ ?? false;
             this.lockRotationX = options.lockRotationX ?? false;
             this.lockRotationY = options.lockRotationY ?? false;
             this.lockRotationZ = options.lockRotationZ ?? false;
-            this.sleepSpeed = options.sleepSpeed ?? 0.05;
-            this.enabled = options.enabled ?? true;
-            this.sleeping = options.sleeping ?? true;
         }
     }
     Physics3D.Body = Body;
@@ -211,10 +209,10 @@ export var Physics3D;
         stepOffset;
         skinWidth;
         minMoveDistance;
-        enabled;
-        detectCollisions;
         velocity;
         collisionFlags;
+        enabled;
+        detectCollisions;
         constructor(options = {}) {
             this.radius = options.radius ?? 0.5;
             this.height = options.height ?? 2;
@@ -223,10 +221,10 @@ export var Physics3D;
             this.stepOffset = options.stepOffset ?? 0.3;
             this.skinWidth = options.skinWidth ?? 0.08;
             this.minMoveDistance = options.minMoveDistance ?? 0.001;
-            this.enabled = options.enabled ?? true;
-            this.detectCollisions = options.detectCollisions ?? true;
             this.velocity = Vec3.zero;
             this.collisionFlags = 0;
+            this.enabled = options.enabled ?? true;
+            this.detectCollisions = options.detectCollisions ?? true;
         }
         /** True when the last `move` or `simpleMove` touched ground below. */
         get isGrounded() {
@@ -341,7 +339,7 @@ export var Physics3D;
     class Hit {
     }
     Physics3D.Hit = Hit;
-    /** A breakable 3D joint broke. Heard with `@on(Physics3D.JointBroke)`. */
+    /** A breakable 3D joint broke, told to both bodies it held. Heard with `@on(Physics3D.JointBroke)`. */
     class JointBroke {
     }
     Physics3D.JointBroke = JointBroke;

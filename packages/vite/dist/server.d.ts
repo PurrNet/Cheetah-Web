@@ -35,7 +35,6 @@ export interface BuildServerOptions {
 export interface BuiltServer {
     readonly executable: string;
     readonly purrFile: string;
-    readonly packages: readonly string[];
     readonly outDir: string;
     /** The module the server checks who joins with, "" for none. */
     readonly authenticator: string;

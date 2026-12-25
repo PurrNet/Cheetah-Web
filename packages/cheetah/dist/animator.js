@@ -2,10 +2,7 @@
 // Attach to an entity with `defineEntity({ anim: new PurrAnimator(), ... })` and access in simulated methods
 // as a sibling parameter (`@simulate drive(anim: PurrAnimator)`).
 import { PHYSICS_COMPONENT } from "./authoring.js";
-import { PurrError } from "./errors.js";
-function simulatedOnly(what) {
-    return new PurrError("PWB0015", `${what} only works in simulated code. Use PurrAnimator in a @simulate, @on or @command method.`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 /** Deterministic animator controller baked at build time by `@purrnet/vite` into `Animator.Controller`. */
 export class AnimatorController {
     definition;

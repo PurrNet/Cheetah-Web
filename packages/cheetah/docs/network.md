@@ -60,12 +60,17 @@ The host also decides who stays:
 | `Session.Close()` | `Session.close()` | `Session.close()` | Nobody new joins. Players already in it stay |
 | `Session.End()` | `Session.end()` | `Session.end()` | Ends the match for everyone |
 
+Only the machine that runs the match can do these. Anywhere else, in a Consensus room, or for a player who isn't in the match,
+the call does nothing and says why.
+
+The call throws `PWB0014` with the reason, like `Session.kick: another machine runs this match, so this does nothing.`
+
 A machine that leaves a match, is removed from one or can't join one hears why: see
 [Show why a join failed](who-joins.md#show-why-a-join-failed).
 
 ## How many can play
 
-`purr({ maxPlayers: 8 })` in `vite.config.ts`.
+`purr({ maxPlayers: 8 })` in `vite.config.ts`. 16 unless you set it.
 
 Every machine in a match needs a build with the same number. The game's other settings are in
 [A game's settings](settings.md).
@@ -131,6 +136,30 @@ season clock stored in the simulated world continues from its previous value.
 No player holds the whole world in a game that hides state from players, so host migration doesn't go with
 [Visibility](visibility.md) or [chunks](chunks.md).
 
+## When a player's game freezes
+
+Loading a level, compiling shaders or building models can lock the game for seconds. While it's locked it sends
+nothing and hears nothing. What that does depends on who runs the match:
+
+| Freeze of over 5 seconds | In a [Consensus room](consensus.md) | In a match a player hosts |
+|---|---|---|
+| A guest | Stays in, and catches up. If the room does lose them, joining with the same code gives their seat back | The host drops them |
+| The host | Nobody hosts: like any other player | The guests lose the match, or move to a new host with host migration |
+
+After a freeze of over 5 seconds in a match with others, that machine logs a warning with how long it lasted. If a
+player times out, look for that warning on both machines before you suspect the network or the relay. Freezes under
+5 seconds drop nobody, but the player still sees a hitch.
+
+To avoid it, do the heavy work behind a loading screen, **before** you open or join a match.
+
+Build the scene and compile its shaders first. In Three.js:
+
+```ts
+await renderer.compileAsync(scene, camera); // Behind the loading screen
+renderer.render(scene, camera);             // The first draw uploads the textures
+Session.open();                             // Or Session.join(code)
+```
+
 ## Dedicated servers
 
 A dedicated server runs the match with no engine and no player in it, where players reach it.
@@ -147,8 +176,8 @@ published site. To rebuild either side independently, use `npx purr-server build
 and publish only the page's `dist` folder. Rebuild both sides after changing simulation code or settings.
 
 If you have several Cheetah installations, set `PURR_COMMAND` to the absolute path of the same
-executable in every shell that builds the page or server. To pin it explicitly on Windows, use
-`purr({ purr: "D:/tools/purr/bin/purr.exe" })` in the Vite plugins list and run
+executable in every shell that builds the page or server. To pin it in the project instead, on Windows for example, use
+`purr({ purr: "D:/tools/purr/bin/purr.exe" })` in the Vite plugins list, with `PURR_COMMAND` unset, and run
 `npx purr-server build --purr "D:/tools/purr/bin/purr.exe" --release --out server-build`.
 If either build fails, stop before launching the server. An executable left by an earlier build
 can still start and reject the new page as a different simulation.

@@ -4,6 +4,7 @@
 import { boundEntities, entityOfObject } from "./authoring.js";
 import { PurrError } from "./errors.js";
 import { Quat, Vec3 } from "./math.js";
+import { ANIMATED, animatorView } from "./page-animator.js";
 import { Physics3D } from "./physics3d.js";
 const FILTER = { layer: ["category", 1], mask: ["mask", -1], group: ["group", 0] };
 const SETTINGS = {
@@ -27,6 +28,8 @@ export function componentsRead(componentName) {
 const views = new WeakMap();
 /** An entity's physics component as the page reads it, frozen: the match's of the last frame. */
 export function componentView(host, entity, componentName) {
+    if (componentName === ANIMATED)
+        return animatorView(host, entity);
     const row = host.valuesByName(entity, componentName);
     if (!row)
         return componentName.endsWith("D.Body") ? Object.freeze({}) : undefined;

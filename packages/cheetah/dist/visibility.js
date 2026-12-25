@@ -1,8 +1,6 @@
 // Direct state hiding (`Visibility`, `Audience`, `VisibilityGroup`) in simulated TypeScript.
 // Lowers directly to Purr's built-in Visibility / Audience / VisibilityGroup types.
-function simulatedOnly(what) {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 /** A set of players who receive something. */
 export class Audience {
     /** Every player in the match. */

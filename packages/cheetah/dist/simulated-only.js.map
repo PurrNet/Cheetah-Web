@@ -1,0 +1,1 @@
+{"version":3,"file":"simulated-only.js","sourceRoot":"","sources":["../src/simulated-only.ts"],"names":[],"mappings":"AAAA,sHAAsH;AACtH,qDAAqD;AAErD,OAAO,EAAE,SAAS,EAAE,MAAM,aAAa,CAAC;AAExC,4EAA4E;AAC5E,MAAM,UAAU,aAAa,CAAC,IAAY,EAAE,GAAG,GAAG,iDAAiD;IAC/F,OAAO,IAAI,SAAS,CAAC,SAAS,EAAE,GAAG,IAAI,kCAAkC,GAAG,EAAE,CAAC,CAAC;AACpF,CAAC"}

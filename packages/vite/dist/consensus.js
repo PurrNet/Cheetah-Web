@@ -1,16 +1,14 @@
 // The builds a project's Consensus rooms take (notes/standalone-consensus.md): registered with purrnet.dev by the dev
 // server, as a page opens a room, and by `vite build`, as it builds. Sent with the account signed in on this machine, or
 // on a build machine with the project's publisher token. The page never has either.
-import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { runPurr } from "./output.js";
 /** A build machine's own credential, from the project's Relay page. */
 export const PUBLISHER = "PURR_CONSENSUS_PUBLISHER_TOKEN";
 const KEY = /^[0-9a-f]{64}$/;
-const SECONDS = 15;
-const UPLOAD_SECONDS = 90; // purrnet.dev waits as long for a replay file
 const SIGN_IN_SECONDS = 600;
 /** purrnet.dev, or a test's own. */
 function site() {
@@ -43,78 +41,24 @@ function keep(key) {
     chmodSync(file, 0o600); // One written before keeps its mode
 }
 /**
- * Registers a build with its project. "" or why it isn't registered, with what to do; `signIn` says how to sign in.
- * `vite build` gives `offered`, which hears that purrnet.dev wants the build's replay file.
+ * Registers a build, `what` naming it and its project as `purr register` takes them, by the purr that built it: every
+ * engine's builds are registered by the same code. purr is handed the account's key on its input, where no other program
+ * of the machine reads it, or with `publisher` takes the publisher token out of the environment itself.
  */
-export async function register(game, signIn, publisher = "", offered) {
-    if (!isKey(game.project, "pk_pub_")) {
-        return "Consensus needs a PurrNet project. Create one on purrnet.dev and give Simulation.load its public key " +
-            "(pk_pub_ and 64 letters and digits) as projectKey.";
-    }
-    if (game.players > 64)
-        return "Consensus takes up to 64 players. Set purr({ maxPlayers }) to 64 or fewer in vite.config, or use hosting: \"player-hosted\".";
-    if (game.players < 2 || !KEY.test(game.build))
-        return "Set purr({ maxPlayers }) to at least 2 in vite.config and build the game again.";
-    if (publisher && !isKey(publisher, "pcp_"))
-        return `${PUBLISHER} isn't a publisher token. Copy it from the project's Relay page on purrnet.dev again.`;
-    const token = publisher || account();
-    if (!token)
-        return signIn();
-    let status, said;
-    try {
-        // No redirect is followed: the key goes to purrnet.dev alone
-        const answer = await fetch(`${site()}/api/editor/consensus/builds`, {
-            method: "POST", redirect: "error", signal: AbortSignal.timeout(SECONDS * 1000),
-            headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json", "Accept": "application/json", "x-purr-platform": "web",
-                ...(offered && { "x-purr-replay-accept": "wasm-v1" }) },
-            body: JSON.stringify({ projectKey: game.project, build: game.build, maxPlayers: game.players }),
-        });
-        status = answer.status;
-        said = await answer.json().catch(() => null);
-    }
-    catch {
-        return "Couldn't reach purrnet.dev to register the build. Check the connection and try again.";
-    }
-    switch (status) {
-        case 200:
-            if (said?.build !== game.build || said.maxPlayers !== game.players)
-                return "purrnet.dev answered without the registered build. Try again in a moment.";
-            if (offered && said.format === "wasm-v1" && said.platform === "web" && typeof said.uploadToken === "string" && KEY.test(said.uploadToken)) {
-                offered({ game, key: token, token: said.uploadToken, limit: Number(said.uploadLimit) || 0 });
-            }
-            return "";
-        case 401:
-            return publisher ? `purrnet.dev didn't accept ${PUBLISHER}. Check that the token wasn't revoked.` : signIn();
-        case 403:
-            return `Check that ${publisher ? "the publisher token" : "the signed-in account"} can register builds for this project and that the project has relay access.`;
-        case 409:
-            return "This build was registered with another player limit. Check purr({ maxPlayers }) in vite.config and build again.";
-        case 429:
-            return "Too many builds were registered in a short time. Wait a minute and try again.";
-        default:
-            return `purrnet.dev answered HTTP ${status}. Try again in a moment.`;
-    }
+export async function register(purr, what, root, publisher = false) {
+    const { code, messages } = await runPurr(purr, ["register", ...what, ...(publisher ? [] : ["--token-stdin"])], root, publisher ? "" : account() + "\n");
+    if (code === 0)
+        return { word: "", why: "" };
+    const said = messages.find(m => m.kind === "error");
+    return said.code ? { word: said.code, why: SETTINGS[said.code] ?? said.words } : { word: "purr", why: said.text };
 }
-/** Sends the file purrnet.dev plays a build's Consensus matches again with (`purr replay`). "" or why it isn't there. */
-export async function sendReplay(offer, file) {
-    const bytes = readFileSync(file), megabytes = (size) => (size / 1048576).toFixed(1);
-    if (bytes.length > offer.limit) {
-        return `The replay file, the match with the assets it reads, is ${megabytes(bytes.length)} MB, and purrnet.dev takes ` +
-            `${megabytes(offer.limit)} MB. Read smaller assets in simulated code.`;
-    }
-    const digest = createHash("sha256").update(bytes).digest("hex");
-    try {
-        const answer = await fetch(`${site()}/api/editor/consensus/player`, {
-            method: "POST", redirect: "error", signal: AbortSignal.timeout(UPLOAD_SECONDS * 1000), body: bytes,
-            headers: { "Authorization": `Bearer ${offer.key}`, "Content-Type": "application/octet-stream", "project_key": offer.game.project,
-                "build": offer.game.build, "x-purr-platform": "web", "x-purr-format": "wasm-v1", "x-purr-upload": offer.token, "x-purr-sha256": digest },
-        });
-        return answer.status === 201 && await answer.text() === digest ? "" : `purrnet.dev didn't take the replay file (HTTP ${answer.status}).`;
-    }
-    catch {
-        return "Couldn't reach purrnet.dev to send the replay file. Check the connection.";
-    }
-}
+/** What to do where a setting of the page's is what's wrong, by purr's word for it. */
+const SETTINGS = {
+    project: "Consensus needs a PurrNet project. Create one on purrnet.dev and give Simulation.load its public key " +
+        "(pk_pub_ and 64 letters and digits) as projectKey.",
+    players: "Consensus takes 2 to 64 players. Set purr({ maxPlayers }) to a number from 2 to 64 in vite.config and build again, " +
+        "or use hosting: \"player-hosted\".",
+};
 /**
  * Signing in from a dev server, which opens no browser by itself: a link to purrnet.dev, whose page hands the account's
  * key to a listener on this machine once the person signed in there. One link at a time, which lasts ten minutes.

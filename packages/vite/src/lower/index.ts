@@ -2,10 +2,10 @@
 // checker, lowered to one Purr file that purr builds. Each Purr line knows the TypeScript it came from, and what the
 // lowering refuses is said at its TypeScript place. Also what the page's bundle keeps of each class (Binding).
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "@typescript/typescript6";
-import { collectAnimatorAssets, emitAnimatorControllers } from "./animator.js";
+import { animatorAssets } from "./animator.js";
 import { Shared, editorShared } from "../shared.js";
 import { Classes, holdsSimulated, ownName } from "./classes.js";
 import {
@@ -13,10 +13,12 @@ import {
     type Compile, type Context,
 } from "./code.js";
 import {
-    problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot,
+    heardByEach, problemAt, purrLocal, purrType, purrTypeName, purrWord, sameType, schemaName, spoken, viewCallEvent, viewCallRoot,
     type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimField, type SimMethod, type SimParam,
+    type SimTreeNode,
 } from "./model.js";
 import { loadsOf, opensRooms, type Load } from "./loads.js";
+import { TILES } from "./physics.js";
 import { Out, type Origin } from "./out.js";
 import { Tree, type Dispatch, type Region, type Variant } from "./tree.js";
 import { unmarkedMethods } from "./unmarked.js";
@@ -45,7 +47,7 @@ const PAGE_CAMERA = [
     "}",
 ];
 
-export type { Origin } from "./out.js";
+export { originAt, type Origin } from "./out.js";
 export type { Problem } from "./model.js";
 export { holdsSimulated, SIMULATED_TEXT } from "./classes.js";
 
@@ -128,13 +130,9 @@ export interface Lowered {
     /** Binary asset files to write beside `game.purr` (e.g. `clips/*.clip` sampled from GLB/glTF). */
     readonly assets: ReadonlyMap<string, Uint8Array>;
     readonly assetSources: readonly string[];
-    /** Built-in Purr packages needed by this game (e.g. `["box3d"]` or `["box2d"]`). */
-    readonly packages: readonly string[];
-    /** Where each of its lines came from: `origins[line - 1]`. */
-    readonly origins: readonly (Origin | null)[];
+    /** Its `game.purr.map`: which TypeScript each of its lines came from (notes/language/lines-map.md). */
+    readonly map: string;
     readonly problems: readonly Problem[];
-    /** What builds and is likely a mistake. */
-    readonly warnings: readonly Problem[];
     /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
     readonly files: ReadonlyMap<string, readonly Binding[]>;
     /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */
@@ -253,6 +251,9 @@ export class Frontend {
             if (!problems.some(p => p.file === late.file && p.line === late.line && p.column === late.column
                 && p.code === late.code && p.message === late.message)) problems.push(late);
         }
+        // Only of a game that lowered whole: a method refused above may be the one that sets it
+        const unset = problems.length ? null : classes.resultUnset();
+        if (unset) problems.push(unset);
         for (const node of [...classes.enums, ...[...classes.structs].filter(([, struct]) => !struct.own).map(([node]) => node)]) {
             const file = node.getSourceFile();
             if (!withClasses.has(file)) {
@@ -317,30 +318,49 @@ export class Frontend {
                 visit(file);
             }
         }
-        const packages: string[] = [];
-        if (classes.physics === 3) packages.push("box3d");
-        else if (classes.physics === 2) packages.push("box2d");
-        if (classes.usesGeometry) packages.push("geometry");
-        if (classes.usesNavigation) packages.push("navigation");
-        if (classes.usesChunks) packages.push("chunks");
-        if (classes.usesBehaviorTrees) packages.push("behaviortrees");
-        if (classes.usesStateMachines) packages.push("statemachines");
-        if (classes.usesAnimator) packages.push("animator");
-        const assets = collectAnimatorAssets(classes.animatorControllers);
+        const assets = animatorAssets(classes.animatorControllers, classes.playedAnimators(), [...classes.animatorUses.values()]);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
-        const warnings = problems.length ? [] : unmarkedMethods(checker, classes.all, writer.tree, sources);
-        return { purr: out.text(), assets, assetSources, packages, origins: out.origins, problems, warnings, files: bindings, texts,
+        if (!problems.length) problems.push(...unmarkedMethods(checker, classes.all, writer.tree, sources, m => writer.changes(m)));
+        return { purr: out.text(), assets, assetSources, map: out.map(), problems, files: bindings, texts,
                  empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program),
                  opensRooms: opensRooms(program) };
     }
 }
 
 function failed(file: string, code: string, message: string, line = 1, column = 1): Lowered {
-    return { purr: "", assets: new Map(), assetSources: [], packages: [], origins: [], problems: [{ code, file, line, column, message }], warnings: [], files: new Map(),
+    return { purr: "", assets: new Map(), assetSources: [], map: "", problems: [{ code, file, line, column, message }], files: new Map(),
              texts: new Map(), empty: true, loads: [], opensRooms: false };
 }
 
-/** Both the page and the native server need every clip referenced by the lowered program. */
+/**
+ * The game's Purr, and its map, by which purr speaks of the TypeScript (notes/language/lines-map.md): each left alone where
+ * it's as it was. `setting` finds the config's own line of one of the simulation's settings, which no simulated class wrote.
+ */
+export function writePurr(folder: string, lowered: Lowered, setting: (key: string) => Origin | null): void {
+    mkdirSync(folder, { recursive: true });
+    const [host, ...rest] = lowered.map.split("\n");
+    const map = [host, ...settingsMap(lowered.purr, setting), ...rest].join("\n");
+    for (const [name, text] of [["game.purr", lowered.purr], ["game.purr.map", map]] as const) {
+        const file = join(folder, name);
+        if (!existsSync(file) || readFileSync(file, "utf8") !== text) writeFileSync(file, text);
+    }
+}
+
+/** The map's entries of the Purr's `settings`: each line's place in the config, and no place for the others. */
+function settingsMap(purr: string, setting: (key: string) => Origin | null): string[] {
+    const lines = purr.split("\n");
+    const start = lines.indexOf("settings");
+    if (start < 0) return [];
+    return lines.slice(start, lines.indexOf("}", start) + 1).map((line, i) => {
+        const at = setting(/^\s*(\w+) = /.exec(line)?.[1] ?? "");
+        return at ? `${start + i + 1}\t${at.file}\t${at.line}\t${at.column}` : `${start + i + 1}\t\t0\t0`;
+    });
+}
+
+/**
+ * Writes what the lowered program has beside its game.purr, for the page and the native server alike, and removes what an
+ * earlier one had there. Whether the game is another for it: where its messages are (a .map) is not.
+ */
 export function writeAssets(folder: string, lowered: Lowered): boolean {
     let changed = false;
     for (const [path, bytes] of lowered.assets) {
@@ -348,6 +368,13 @@ export function writeAssets(folder: string, lowered: Lowered): boolean {
         if (existsSync(target) && readFileSync(target).equals(bytes)) continue;
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, bytes);
+        changed ||= !path.endsWith(".map");
+    }
+    const clips = join(folder, "clips");
+    const had = existsSync(clips) ? readdirSync(clips).filter(name => /^C_\w+_\d+\.clip$/.test(name)).map(name => `clips/${name}`) : [];
+    for (const path of [...had, "animators.purrbake", "animators.purrbake.map"]) {
+        if (lowered.assets.has(path) || !existsSync(join(folder, path))) continue;
+        rmSync(join(folder, path));
         changed = true;
     }
     return changed;
@@ -357,27 +384,9 @@ function flatten(text: string | ts.DiagnosticMessageChain): string {
     return ts.flattenDiagnosticMessageText(text, "\n");
 }
 
-const PHYSICS_STEP = "PhysicsStages.Step";
-const ANIMATOR_STEP = "Animator.AnimatorStages.Step";
-
-/** Whether a @simulate method changes a body, a collider or a wheel, or asks the physics: it's before the step, as FixedUpdate. */
-function changesPhysics(method: SimMethod, needs: Needs): boolean {
-    return needs.body === 2 || needs.capsule === 2 || needs.physics > 0 || needs.edits.has(WHEEL_COMPONENT)
-        || method.params.some(p => p.component === "physics" && (needs.paramAccess.get(p.name) === 2 || !!p.part && needs.edits.has(purrType(p.type))));
-}
-
 /** The component of its entity that a parameter asks for: a class, a body, a collider, or the one that keeps a part of it. */
 function asked(p: SimParam): string {
     return p.part ?? (p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type));
-}
-
-/** What a method does with its entity's animator: 2 sets or plays it, 1 only reads it, 0 neither. */
-function animatorAccess(method: SimMethod, needs: Needs): number {
-    let access = 0;
-    for (const p of method.params) {
-        if (p.component === "animator") access = Math.max(access, needs.paramAccess.get(p.name) ?? 0);
-    }
-    return access;
 }
 
 class Writer {
@@ -392,15 +401,6 @@ class Writer {
     private readonly pending: (Variant | Dispatch)[] = [];
     /** Each entry's systems or handlers, by the entry's Purr name: what @after and @before name. */
     private readonly systemsOf = new Map<string, string[]>();
-    /** Each @simulate system by its Purr name: the method, and the region of classes it's written for. */
-    private readonly ticks = new Map<string, { method: SimMethod; region: Region | null }>();
-    /** The systems (and steps) each tick system is after, and before, by its marks and the others'. */
-    private readonly afterOf = new Map<string, Set<string>>();
-    private readonly beforeOf = new Map<string, Set<string>>();
-    private readonly tickNeedsOf = new Map<string, Needs>();
-    /** Each `@after(Stages.Tick)` system before a step: the systems after that step, which it isn't after (refineLates). */
-    private readonly lateLeft = new Map<string, Set<string>>();
-    private latesRefined = false;
     /** Each `View(...)` call of a class's simulated methods, numbered in the order they're written. */
     private readonly shownIndex = new Map<ts.CallExpression, number>();
     /** The functions of SUPPORT the game's code calls, written once after it. */
@@ -448,8 +448,6 @@ class Writer {
             this.declareEntity(ent);
         }
         this.declareParts();
-        emitAnimatorControllers(out, this.classes.animatorControllers);
-        if (this.classes.timeScaled) this.writeMatchTime();
         this.planSystems();
         for (const [node, local] of this.classes.localCommands) {
             const owner = this.classes.all.find(c => c.node === node.parent);
@@ -484,29 +482,7 @@ class Writer {
         for (const cls of this.classes.all) {
             for (const method of cls.methods) if (method.kind === "viewCall" && viewCallRoot(method) === method) this.calledEvent(method);
         }
-        this.writeBehaviorTrees();
-        this.writeStateMachines();
-        if (this.classes.usesChunks && this.classes.physics === 3) {
-            out.blank();
-            out.line(0, "// Physics bodies carry Box3D.Body without Transform; include their Chunks.Viewer rows in Chunks.Streaming.wanted", null);
-            out.line(0, "[After(Chunks.Want)]", null);
-            out.line(0, "[Before(Chunks.Keep)]", null);
-            out.line(0, "system PurrWeb_ChunksBodyViewers3D(mut Chunks.Streaming s, query (Chunks.Viewer viewer, Box3D.Body body, without Transform) viewers)", null);
-            out.line(0, "{", null);
-            out.line(1, "foreach (var row in viewers)", null);
-            out.line(2, "Chunks.WantAt(s, row.viewer, row.body.position);", null);
-            out.line(0, "}", null);
-        } else if (this.classes.usesChunks && this.classes.physics === 2) {
-            out.blank();
-            out.line(0, "// Physics bodies carry Box2D.Body without Transform; include their Chunks.Viewer rows in Chunks.Streaming.wanted", null);
-            out.line(0, "[After(Chunks.Want)]", null);
-            out.line(0, "[Before(Chunks.Keep)]", null);
-            out.line(0, "system PurrWeb_ChunksBodyViewers2D(mut Chunks.Streaming s, query (Chunks.Viewer viewer, Box2D.Body body, without Transform) viewers)", null);
-            out.line(0, "{", null);
-            out.line(1, "foreach (var row in viewers)", null);
-            out.line(2, "Chunks.WantAt(s, row.viewer, float3(row.body.position.x, row.body.position.y, 0.0));", null);
-            out.line(0, "}", null);
-        }
+        this.writeForms();
         for (const ent of this.attachParts) this.attachPartsFunction(ent);
         if (this.camera) {
             out.blank();
@@ -524,7 +500,7 @@ class Writer {
         if (this.classes.enums.size) {
             const names = new Set([...this.classes.all, ...this.classes.entities].map(c => c.name));
             for (const node of this.classes.enums) {
-                const name = purrWord(node.name.text);
+                const name = purrTypeName(node.name.text);
                 if (names.has(name)) {
                     this.problems.push(problemAt("PTS0008", node.name,
                         `${name} is already the name of a simulated type. Rename one.`));
@@ -567,7 +543,7 @@ class Writer {
         const out = this.out;
         const names = new Map<string, string>();
         for (const type of [...this.classes.all, ...this.classes.entities]) names.set(type.name, "a simulated type");
-        for (const node of this.classes.enums) names.set(purrWord(node.name.text), "an enum");
+        for (const node of this.classes.enums) names.set(purrTypeName(node.name.text), "an enum");
         for (const struct of this.classes.structs.values()) {
             const other = names.get(struct.name);
             if (other) {
@@ -578,7 +554,7 @@ class Writer {
             if (struct.broken || struct.own === "package") continue; // Said where it is declared; a package's own is its
             if (struct.own) {
                 out.blank();
-                out.line(0, `struct ${struct.name} { ${struct.fields.map(f => `${purrType(f.type)} ${f.name};`).join(" ")} }`, null);
+                out.line(0, `struct ${struct.name} { ${struct.fields.map(f => `${purrType(f.type)} ${purrWord(f.name)};`).join(" ")} }`, null);
                 continue;
             }
             out.blank();
@@ -587,7 +563,7 @@ class Writer {
             out.line(0, "{", struct.node);
             for (const field of struct.fields) {
                 out.doc(1, field.doc, field.node);
-                out.line(1, `${purrType(field.type)} ${field.name};`, field.node);
+                out.line(1, `${purrType(field.type)} ${purrWord(field.name)};`, field.node);
             }
             out.line(0, "}", struct.node);
         }
@@ -608,6 +584,11 @@ class Writer {
             for (const slot of ent.slots) {
                 if (slot.kind !== "physics" || !slot.part?.kept || declared.has(slot.part.kept)) continue;
                 declared.add(slot.part.kept);
+                if (slot.tsName === "TilemapCollider" && !declared.has("PurrTiles")) {
+                    declared.add("PurrTiles");
+                    this.out.blank();
+                    for (const line of TILES) this.out.line(0, line, slot.node);
+                }
                 this.out.blank();
                 this.out.line(0, `/// The ${slot.key} of an entity: a ${slot.tsName} that is a part of it, on an entity of its own`, slot.node);
                 this.out.line(0, `component ${slot.part.kept} { Entity<${isWheel(slot) ? WHEEL_COMPONENT : slot.purr}> of; }`, slot.node);
@@ -639,79 +620,6 @@ class Writer {
         for (const line of lines) out.line(1, line, ent.node.name);
         out.line(1, "return owner;", ent.node.name);
         out.line(0, "}", null);
-    }
-
-    /** Emits PurrMatchTime, its tick system, clamping/wait helpers, and physics hold when Match.timeScale is written. */
-    private writeMatchTime(): void {
-        const out = this.out;
-        const at = this.classes.timeScaleOrigin;
-        out.blank();
-        out.line(0, "// The match's own time scale (Match.timeScale), the same on every machine.", at);
-        out.line(0, "singleton PurrMatchTime", at);
-        out.line(0, "{", null);
-        out.line(1, "[Snap] float timeScale = 1;", at);
-        out.line(1, "float deltaTime;", at);
-        out.line(1, "float time;", at);
-        out.line(1, "float fixedTime;", at);
-        out.line(1, "double ticks;", at);
-        out.line(1, "float owed;", at);
-        out.line(1, "long steps;", at);
-        out.line(1, "bool fixedStep;", at);
-        out.line(0, "}", null);
-        out.blank();
-        out.line(0, "system PurrMatchTimeTicks(mut PurrMatchTime clock, Time time)", at);
-        out.line(0, "{", null);
-        out.line(1, "clock.deltaTime = clock.timeScale * time.dt;", at);
-        out.line(1, "clock.time = float(clock.ticks) * time.dt;", at);
-        out.line(1, "clock.fixedTime = float(clock.steps) * time.dt;", at);
-        out.line(1, "clock.ticks = clock.ticks + clock.timeScale;", at);
-        out.line(1, "clock.owed = clock.owed + clock.timeScale;", at);
-        out.line(1, "clock.fixedStep = clock.owed >= 1;", at);
-        out.line(1, "if (clock.fixedStep)", at);
-        out.line(1, "{", null);
-        out.line(2, "clock.owed = clock.owed - 1;", at);
-        out.line(2, "clock.steps = clock.steps + 1;", at);
-        out.line(1, "}", null);
-        out.line(0, "}", null);
-        out.blank();
-        out.line(0, "float purrMatchTimeSet(float was, float wanted)", at);
-        out.line(0, "{", null);
-        out.line(1, "if (wanted != wanted || wanted < 0 || wanted > 100) return was;", at);
-        out.line(1, "if (wanted > 1) return 1;", at);
-        out.line(1, "return wanted + 0;", at);
-        out.line(0, "}", null);
-        out.blank();
-        out.line(0, "float purrMatchTimeWait(float seconds, float dt)", at);
-        out.line(0, "{", null);
-        out.line(1, "if (!(seconds > 0)) return 1;", at);
-        out.line(1, "float ticks = seconds / dt;", at);
-        out.line(1, "if (!(ticks < 2147483520)) return 2147483520;", at);
-        out.line(1, "return Math.Max(1, Math.Floor(ticks + 0.5));", at);
-        out.line(0, "}", null);
-        if (this.classes.physics) {
-            const dim = this.classes.physics;
-            const nativeFn = dim === 3 ? "b3t_hold" : "b2t_hold";
-            out.blank();
-            out.line(0, `namespace Box${dim}D`, at);
-            out.line(0, "{", null);
-            out.line(1, "[After(PurrMatchTimeTicks), Before(Simulate)]", at);
-            out.line(1, "system HoldForTimeScale(PurrMatchTime clock)", at);
-            out.line(1, "{", null);
-            out.line(2, "if (!clock.fixedStep) HoldStep();", at);
-            out.line(1, "}", null);
-            out.blank();
-            out.line(1, `[NativeName("${nativeFn}")]`, at);
-            out.line(1, "extern void HoldStep();", at);
-            out.line(0, "}", null);
-        }
-        if (this.classes.usesAnimator) {
-            out.blank();
-            out.line(0, "[After(PurrMatchTimeTicks), Before(Animator.AnimatorStages.Step)]", at);
-            out.line(0, "system PurrWeb_ScaleAnimatorForTimeScale(PurrMatchTime clock, mut Animator.Clock animatorClock)", at);
-            out.line(0, "{", null);
-            out.line(1, "animatorClock.timeScale = clock.timeScale;", at);
-            out.line(0, "}", null);
-        }
     }
 
     /** The `View(...)` calls of a class's simulated methods, in the order they're written. */
@@ -782,8 +690,9 @@ class Writer {
         out.line(0, `${cls.kind === "simulated" ? "component" : cls.kind} ${cls.name}`, cls.node.name ?? cls.node);
         out.line(0, "{", null);
         for (const field of cls.fields) this.field(field, cls.kind !== "input");
-        // Each state machine's own state: which state it last entered, and since when (notes/state-machines.md)
-        for (const sm of cls.stateMachines) out.line(1, `StateMachines.Machine ${sm.machine};`, sm.node.name);
+        // Where the entity is in each of the class's trees, and which state of each machine it last entered and since when
+        for (const bt of cls.behaviorTrees) out.line(1, `BehaviorTrees.Mind ${bt.place};`, bt.node.name);
+        for (const sm of cls.stateMachines) out.line(1, `StateMachines.Machine ${sm.place};`, sm.node.name);
         const sample = cls.methods.find(m => m.kind === "sample");
         if (sample) {
             if (cls.fields.length) out.blank();
@@ -815,7 +724,7 @@ class Writer {
     private field(field: SimField, withDefault: boolean): void {
         this.out.doc(1, field.doc, field.node);
         const value = withDefault && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
-        const mark = field.correction ? `[${field.correction}] ` : field.guess ? `[${field.guess}] ` : "";
+        const mark = field.correction ? `[${field.correction}] ` : field.guess ? `[${field.guess}] ` : field.result ? "[MatchResult] " : "";
         this.out.line(1, `${mark}${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
     }
 
@@ -997,7 +906,7 @@ class Writer {
                 const before = this.problems.length;
                 const constant = this.constant(value, field.type);
                 if (this.problems.length !== before) return null;
-                if (constant !== null) parts.push(`${field.name} = ${constant}`);
+                if (constant !== null) parts.push(`${purrWord(field.name)} = ${constant}`);
             }
             return parts.length ? `${struct.name} { ${parts.join(", ")} }` : null;
         }
@@ -1082,6 +991,11 @@ class Writer {
         }
     }
 
+    /** Whether a method with no mark changes the match, itself or through those it calls, once they're settled. */
+    changes(m: SimMethod): boolean {
+        return this.helperNeeds.get(this.tree.variant(m, m.owner, "function").key)?.changes() ?? false;
+    }
+
     private compileOf(v: Variant): Compile {
         return { view: v.view, form: v.form === "base" ? "base" : "function" };
     }
@@ -1115,135 +1029,11 @@ class Writer {
                 this.systemsOf.set(m.purr, names);
             }
         }
-        for (const cls of this.classes.all) {
-            for (const m of cls.methods) {
-                if (m.kind !== "simulate" || m.isAbstract) continue;
-                if (m.isStatic) this.ticks.set(m.purr, { method: m, region: null });
-                else for (const r of this.tree.regions(m)) if (r.written) this.ticks.set(r.purr, { method: m, region: r });
-            }
-        }
-        this.orderTicks(new Set());
-    }
-
-    /**
-     * Who each tick system is after and before, by its own marks and by the others' (`@before(...)` of it), but the
-     * `@after(Stages.Tick)` of those in `without`, and none of the systems each late one leaves out (lateLeft).
-     */
-    private orderTicks(without: ReadonlySet<string>): void {
-        this.afterOf.clear();
-        this.beforeOf.clear();
-        for (const [name, { method }] of this.ticks) {
-            const after = without.has(name) ? method.ownAfter ?? [] : method.after;
-            for (const [dir, names] of [["after", after], ["before", method.before]] as const) {
-                const left = dir === "after" ? this.lateLeft.get(name) : undefined;
-                for (const other of this.ordered(names, name)) {
-                    if (left?.has(other)) continue;
-                    const mine = dir === "after" ? this.afterOf : this.beforeOf;
-                    const theirs = dir === "after" ? this.beforeOf : this.afterOf;
-                    if (!mine.has(name)) mine.set(name, new Set());
-                    mine.get(name)!.add(other);
-                    if (!this.ticks.has(other)) continue;
-                    if (!theirs.has(other)) theirs.set(other, new Set());
-                    theirs.get(other)!.add(name);
-                }
-            }
-        }
-    }
-
-    /**
-     * A `@after(Stages.Tick)` system that is before a step (it changes a body or asks the physics; it sets its
-     * animator) is after every other @simulate system but those after that step, and keeps its side of the step (the
-     * owner, 2026-12-18: notes/csharp/order.md). Those are found by the orders without its `Stages.Tick`; one whose
-     * own orders put it after the step is after every one. Worked out once, before the first system's order.
-     */
-    private refineLates(): void {
-        if (this.latesRefined) return;
-        this.latesRefined = true;
-        const lates = new Map<string, { physics: boolean; animator: boolean }>();
-        for (const [name, { method }] of this.ticks) {
-            if (!method.afterTick) continue;
-            const tick = this.tickNeeds(name)!;
-            const named = method.after.includes(PHYSICS_STEP) || method.before.includes(PHYSICS_STEP);
-            const physics = !!this.classes.physics && !named && changesPhysics(method, tick.needs);
-            const animator = !method.after.includes(PHYSICS_STEP) && animatorAccess(method, tick.needs) === 2;
-            if (physics || animator) lates.set(name, { physics, animator });
-        }
-        if (!lates.size) return;
-        // A late tick's `Stages.Tick` names entries; those it names by its own marks too are its own
-        this.orderTicks(new Set(lates.keys()));
-        for (const [name, { physics, animator }] of lates) {
-            const p = physics && !this.afterTheStep(name, new Set());
-            const a = animator && !this.afterTheAnimator(name, new Set());
-            const left = new Set<string>();
-            for (const [other, { method }] of this.ticks) {
-                if (other === name || method.afterTick) continue;
-                if (p && this.afterTheStep(other, new Set()) || a && this.afterTheAnimator(other, new Set())) left.add(other);
-            }
-            if (left.size) this.lateLeft.set(name, left);
-        }
-        this.orderTicks(new Set());
     }
 
     /** The systems `@after`/`@before` names name, each entry's as its regions' and its overrides', but `self`. */
     private ordered(names: readonly string[], self: string): string[] {
         return [...new Set(names.flatMap(n => this.systemsOf.get(n) ?? [n]))].filter(n => n !== self);
-    }
-
-    /** A tick system's needs, as its entry is written, worked out once where its order asks for them. */
-    private tickNeeds(name: string): { method: SimMethod; needs: Needs } | undefined {
-        const tick = this.ticks.get(name);
-        if (!tick) return undefined;
-        let needs = this.tickNeedsOf.get(name);
-        if (!needs) {
-            const code = this.code(tick.method, new Out(), [], { view: tick.region?.root ?? tick.method.owner, form: "entry" }, false);
-            code.body(1);
-            needs = code.needs;
-            this.tickNeedsOf.set(name, needs);
-        }
-        return { method: tick.method, needs };
-    }
-
-    /**
-     * Whether a tick system runs after the physics step by its order: `@after(Stages.Physics)`, after a system that
-     * does, or before none but one that does (`@before` of it from one after the step). Followed through each system
-     * once, so a loop of marks ends.
-     */
-    private afterTheStep(name: string, seen: Set<string>): boolean {
-        this.refineLates();
-        if (seen.has(name)) return false;
-        seen.add(name);
-        for (const other of this.afterOf.get(name) ?? []) {
-            if (other === PHYSICS_STEP || this.afterTheStep(other, seen)) return true;
-        }
-        return false;
-    }
-
-    /**
-     * Whether a tick system runs after the animator's step: after the physics step (a system that reads its animator
-     * is between them), after a system that does, or by itself, where it only reads its animator and nothing puts it
-     * before.
-     */
-    private afterTheAnimator(name: string, seen: Set<string>): boolean {
-        this.refineLates();
-        if (seen.has(`${name}/after`)) return false;
-        seen.add(`${name}/after`);
-        for (const other of this.afterOf.get(name) ?? []) {
-            if (other === PHYSICS_STEP || other === ANIMATOR_STEP || this.afterTheAnimator(other, seen)) return true;
-        }
-        const tick = this.tickNeeds(name);
-        return !!tick && animatorAccess(tick.method, tick.needs) === 1 && !this.beforeTheAnimator(name, seen);
-    }
-
-    /** ...and before it: before a system that is, or by itself, where it sets its animator and nothing puts it after. */
-    private beforeTheAnimator(name: string, seen: Set<string>): boolean {
-        this.refineLates();
-        if (seen.has(`${name}/before`)) return false;
-        seen.add(`${name}/before`);
-        for (const other of this.beforeOf.get(name) ?? []) {
-            if (other === ANIMATOR_STEP || this.beforeTheAnimator(other, seen)) return true;
-        }
-        const tick = this.tickNeeds(name);
-        return !!tick && animatorAccess(tick.method, tick.needs) === 2 && !this.afterTheAnimator(name, seen);
     }
 
     /** The views and compound entity parts the code reaches of what's written. */
@@ -1277,12 +1067,8 @@ class Writer {
         }
         if (needs.time) params.push("Time purrTime");
         if (needs.viewTime) params.push("ViewTime purrViewTime");
-        if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.timeScale) params.push(`${needs.timeScale === 2 ? "mut " : ""}Time.Scale purrTimeScale`);
         if (needs.chunksStreaming) params.push(`${needs.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
-        if (needs.behaviorAgent) params.push("mut BehaviorTrees.Agent purrAgent");
-        for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) {
-            params.push(`${bt.holder} ${bt.param}`);
-        }
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         needs.appendQueries(params, "parameters");
@@ -1304,6 +1090,7 @@ class Writer {
         } else {
             out.doc(0, method.doc, method.node);
         }
+        out.name(variant.purr, `${cls.name}.${method.name}`, method.node.name);
         out.line(0, `${method.isAsync ? "async " : ""}${purrType(method.returns)} ${variant.purr}(${params.join(", ")})`, method.node.name);
         out.line(0, "{", null);
         out.append(body);
@@ -1325,6 +1112,7 @@ class Writer {
         out.blank();
         out.doc(0, method.doc, method.node);
         const native = method.kind === "native";
+        out.name(method.purr, `${method.owner.name}.${method.name}`, method.node.name);
         out.line(0, native ? "[Native]" : "[Embed]", method.node.name);
         out.line(0, `${native ? "" : "local worker "}${purrType(method.returns)} ${method.purr}(` +
             method.params.map(p => `${native && p.type.k === "list" ? "mut " : ""}${purrType(p.type)} ${code.purrName(p.name)}`).join(", ") + ")", method.node.name);
@@ -1363,7 +1151,7 @@ class Writer {
         const params = [`Entity<${on.name}> purrTarget`];
         if (needs.time) params.push("Time purrTime");
         if (needs.viewTime) params.push("ViewTime purrViewTime");
-        if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.timeScale) params.push(`${needs.timeScale === 2 ? "mut " : ""}Time.Scale purrTimeScale`);
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         needs.appendQueries(params, "parameters");
@@ -1371,6 +1159,7 @@ class Writer {
         method.params.forEach((p, i) => params.push(`${purrType(p.type)} ${values[i]}`));
         out.blank();
         out.line(0, `/// ${on.name}.${dispatch.name} called through a reference: the body that runs for the entity's class`, origin);
+        out.name(dispatch.purr, `${on.name}.${dispatch.name}`, origin);
         out.line(0, `${purrType(method.returns)} ${dispatch.purr}(${params.join(", ")})`, origin);
         out.line(0, "{", null);
         dispatch.cases.forEach((c, i) => {
@@ -1399,7 +1188,7 @@ class Writer {
             if (n.entity) passed.push(target(owner));
             if (n.time) passed.push("purrTime");
             if (n.viewTime) passed.push("purrViewTime");
-            if (n.matchTime) passed.push("purrMatchTime");
+            if (n.timeScale) passed.push("purrTimeScale");
             if (n.physics) passed.push("purrPhysics");
             for (const s of sortedStatics(n)) passed.push(`purr${s.name}Statics`);
             n.appendQueries(passed, "arguments");
@@ -1437,7 +1226,8 @@ class Writer {
         const params: string[] = [];
         const name = (n: string) => code.purrName(n);
         for (const p of method.params) if (p.type.k === "input") params.push(`${purrType(p.type)} ${name(p.name)}`);
-        if (method.eventChunk) {
+        const each = heardByEach(method);
+        if (method.eventChunk && !each) {
             const chunkParam = method.params.find(p => p.type.k === "chunk");
             params.push(chunkParam ? `Chunks.Chunk ${name(chunkParam.name)}` : "with Chunks.Chunk");
         } else if (!method.isStatic) {
@@ -1451,7 +1241,6 @@ class Writer {
         }
         if (needs.body) params.push(`${needs.body === 2 ? "mut " : ""}Body purrBody`);
         if (needs.capsule) params.push(`${needs.capsule === 2 ? "mut " : ""}Capsule purrCapsule`);
-        const rowStart = params.length;
         // Sibling / ECS component parameters (`body: Physics3D.Body`, `crate: CrateState`, etc.)
         for (const p of method.params) {
             if (!p.component) continue;
@@ -1461,15 +1250,10 @@ class Writer {
             else if (access === 1) params.push(`${compType} ${name(p.name)}`);
             else params.push(`with ${compType}`);
         }
-        const rowEnd = params.length;
         if (needs.time) params.push("Time purrTime");
         if (needs.viewTime) params.push("ViewTime purrViewTime");
-        if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+        if (needs.timeScale) params.push(`${needs.timeScale === 2 ? "mut " : ""}Time.Scale purrTimeScale`);
         if (needs.chunksStreaming) params.push(`${needs.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
-        if (needs.behaviorAgent) params.push("mut BehaviorTrees.Agent purrAgent");
-        for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) {
-            params.push(`${bt.holder} ${bt.param}`);
-        }
         if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
         for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
         needs.appendQueries(params, "parameters");
@@ -1480,92 +1264,34 @@ class Writer {
             for (const w of region.without) params.push(`without ${w.name}`);
         }
         const purr = region?.purr ?? method.purr;
+        out.name(purr, `${method.owner.name}.${method.name}`, method.node.name);
         out.blank();
         out.doc(0, method.doc, method.node);
-        if (method.kind === "simulate") this.refineLates();
-        const left = this.lateLeft.get(purr);
-        const after = this.ordered(method.after, purr).filter(n => !left?.has(n)), before = this.ordered(method.before, purr);
-        if (method.kind === "simulate") {
-            this.tickNeedsOf.set(purr, needs);
-            // Before the physics step where it changes a body or asks the physics, and on its side of the animator's
-            // step, whatever else orders it, but where its order puts it on the other side (notes/three/order.md)
-            if (this.classes.physics && changesPhysics(method, needs) && !before.includes(PHYSICS_STEP)
-                && !this.afterTheStep(purr, new Set())) {
-                before.push(PHYSICS_STEP);
-            }
-            const anim = animatorAccess(method, needs);
-            if (anim === 2 && !this.afterTheAnimator(purr, new Set())) before.push(ANIMATOR_STEP);
-            else if (anim === 1 && !this.beforeTheAnimator(purr, new Set())) after.push(ANIMATOR_STEP);
-        }
-        if (method.kind === "simulate" && needs.matchTime && !after.includes("PurrMatchTimeTicks")) {
-            after.unshift("PurrMatchTimeTicks");
-        }
+        const after = this.ordered(method.after, purr), before = this.ordered(method.before, purr);
         const order = [...after.length ? [`After(${after.join(", ")})`] : [],
                        ...before.length ? [`Before(${before.join(", ")})`] : []];
-        if (method.isStatic && rowEnd > rowStart && (method.event === "PlayerJoined" ||
-            method.event === "PlayerLeft" || method.changedField?.isStatic)) {
-            // A match-wide event has no target. Call the body once per row so a return exits just that call.
-            if (method.isAsync) {
-                this.problems.push(problemAt("PTS0004", method.node.name,
-                    "A match event cannot await between entities. Send each entity its own event."));
-                return;
-            }
-            const rows: string[] = [], edits: string[] = [], args: string[] = [], taken: string[] = [];
-            const values = method.params.filter(p => !p.component);
-            const eventName = method.changedField ? "purrChange" : values.length ? name(values[0]!.name) : "";
-            for (const [i, p] of values.entries()) {
-                taken.push(`${purrType(p.type)} ${name(p.name)}`);
-                args.push(method.changedField ? i === 0 && values.length === 2 ? "purrChange.old" : "purrChange.value" : eventName);
-            }
-            for (const p of method.params) {
-                if (!p.component) continue;
-                const type = asked(p);
-                const access = needs.paramAccess.get(p.name) ?? 0;
-                const id = name(p.name);
-                rows.push(access === 1 ? `${type} ${id}` : `with ${type}`);
-                if (!access) continue;
-                taken.push(`${access === 2 ? "mut " : ""}${type} ${id}`);
-                if (access === 2) edits.push(`purrWorld.Edit<${type}>(purrRow.entity, ${id})`);
-                args.push(access === 1 ? `purrRow.${id}` : id);
-            }
-            params.splice(rowStart, rowEnd - rowStart);
-            for (const param of params) {
-                taken.push(param);
-                args.push(param.slice(param.lastIndexOf(" ") + 1));
-            }
-            if (edits.length) {
-                if (!needs.world) params.push("mut World purrWorld");
-                else if (needs.world === 1) params[params.indexOf("World purrWorld")] = "mut World purrWorld";
-            }
-            const helper = `${purr}_Each`;
-            out.line(0, `void ${helper}(${taken.join(", ")})`, method.node.name);
-            out.line(0, "{", null);
-            out.append(body);
-            out.line(0, "}", null);
-            out.blank();
-            if (order.length) out.line(0, `[${order.join(", ")}]`, method.node.name);
-            params.unshift(`query (${rows.join(", ")}) purrMatches`);
-            out.line(0, `event(${method.event}${eventName ? " " + eventName : ""}) ${purr}(${params.join(", ")})`, method.node.name);
-            out.line(0, "{", null);
-            out.line(1, "foreach (var purrRow in purrMatches)", null);
-            edits.forEach((edit, i) => { out.line(2 + i, edit, null); out.line(2 + i, "{", null); });
-            out.line(2 + edits.length, `${helper}(${args.join(", ")});`, null);
-            for (let i = edits.length - 1; i >= 0; i--) out.line(2 + i, "}", null);
-            out.line(0, "}", null);
+        if (each && method.isAsync) {
+            this.problems.push(problemAt("PTS0004", method.node.name,
+                "A match event cannot await between entities. Send each entity its own event."));
             return;
         }
+        if (each) order.unshift("Each");
+        // Which side of the physics and the animators' steps it's on, by what it does, is purrc's to say (notes/three/order.md)
+        if (method.kind === "simulate") order.unshift(method.tick ? `Tick(${method.tick})` : "Tick");
         if (method.secret) order.push("Secret");
         if (order.length) out.line(0, `[${order.join(", ")}]`, method.node.name);
         if (method.kind === "simulate") {
             out.line(0, `system ${purr}(${params.join(", ")})`, method.node.name);
         } else if (method.kind === "on") {
-            const event = method.event === "Started" ? "EarlySpawned" : method.event!;
+            const event = method.event === "Started" ? "EarlySpawned"
+                : method.eventChunk && each ? method.event!.replace("Chunks.", "Chunks.Chunk") : method.event!;
             if (method.changedField) {
                 out.line(0, `${method.isAsync ? "async " : ""}event(${event} purrChange) ${purr}(${params.join(", ")})`,
                          method.node.name);
             } else {
                 const param = method.params.find(p => p.type.k === "event");
-                out.line(0, `${method.isAsync ? "async " : ""}event(${event}${param ? ` ${name(param.name)}` : ""}) ${purr}(${params.join(", ")})`,
+                const heard = method.eventChunk && each ? " purrHeard" : param ? ` ${name(param.name)}` : "";
+                out.line(0, `${method.isAsync ? "async " : ""}event(${event}${heard}) ${purr}(${params.join(", ")})`,
                          method.node.name);
             }
         } else {
@@ -1592,130 +1318,60 @@ class Writer {
         return false;
     }
 
-    private writeBehaviorTrees(): void {
+    /**
+     * Each behavior tree and state machine run in the match: `<Class>_<name>_Run`, a `tree` or a `machine` statement over
+     * the class's hidden field (notes/language/machines-and-trees.md), handed what the methods it runs need.
+     */
+    private writeForms(): void {
         const out = this.out;
         for (const cls of this.classes.all) {
-            const usedTrees = cls.behaviorTrees.filter(b => b.used);
-            if (usedTrees.length > 1) {
-                for (const extra of usedTrees.slice(1)) {
-                    this.problems.push(problemAt(
-                        "PTS0002",
-                        extra.node.name,
-                        `${cls.name} can only run one BehaviorTree. Combine ${usedTrees[0]!.name} and ${extra.name}, ` +
-                        "for example with BehaviorTree.sequence.",
-                    ));
-                }
-            }
+            const needsOf = (m: SimMethod) => this.helperNeeds.get(this.tree.variant(m, cls, "function").key) ?? new Needs();
+            const call = (m: SimMethod) => `${this.tree.variant(m, cls, "function").purr}(${neededArgs(needsOf(m), cls).join(", ")})`;
+            const params = (methods: readonly (SimMethod | null)[]) => {
+                const u = new Needs();
+                for (const m of methods) if (m) mergeNeeds(u, needsOf(m));
+                u.self = 2;
+                u.time = true;
+                return neededParams(u, cls).join(", ");
+            };
             for (const bt of cls.behaviorTrees) {
                 if (!bt.used) continue;
                 const origin = bt.node.name;
                 out.blank();
-                out.line(0, `singleton ${bt.holder}`, origin);
+                out.name(bt.run, `${cls.name}.${bt.name}.run`, origin);
+                out.line(0, `BehaviorTrees.Status ${bt.run}(${params(bt.leaves)})`, origin);
                 out.line(0, "{", null);
-                out.line(1, "BehaviorTrees.Tree tree;", origin);
-                out.line(0, "}", null);
-                out.blank();
-                out.line(0, `event(EarlySpawned) ${bt.holder}_Init(with Main, mut ${bt.holder} holder)`, origin);
-                out.line(0, "{", null);
-                for (const op of bt.buildOps) out.line(1, op, origin);
-                out.line(0, "}", null);
-
-                const u = new Needs();
-                for (const leaf of bt.leaves) {
-                    const v = this.tree.variant(leaf, bt.owner, "function");
-                    const ln = this.helperNeeds.get(v.key);
-                    if (ln) mergeNeeds(u, ln);
-                }
-                const params: string[] = ["mut BehaviorTrees.Agent purrAgent", `${bt.holder} holder`, "Time purrTime"];
-                for (const [c, access] of componentsOf(u, bt.owner)) {
-                    params.push(`${access === 2 ? "mut " : ""}${c.name} ${componentName(c, bt.owner)}`);
-                }
-                if (u.transform) params.push(`${u.transform === 2 ? "mut " : ""}Transform purrTransform`);
-                if (u.body) params.push(`${u.body === 2 ? "mut " : ""}Body purrBody`);
-                if (u.capsule) params.push(`${u.capsule === 2 ? "mut " : ""}Capsule purrCapsule`);
-                if (u.entity) params.push(`Entity<${bt.owner.name}> purrEntity`);
-                if (u.viewTime) params.push("ViewTime purrViewTime");
-                if (u.matchTime) params.push(`${u.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
-                if (u.chunksStreaming) params.push(`${u.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
-                if (u.physics) params.push(`${u.physics === 2 ? "mut " : ""}Physics purrPhysics`);
-                for (const s of sortedStatics(u)) params.push(`${u.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
-                u.appendQueries(params, "parameters");
-                if (u.world) params.push(`${u.world === 2 ? "mut " : ""}World purrWorld`);
-
-                out.blank();
-                out.line(0, `BehaviorTrees.Status ${bt.run}(${params.join(", ")})`, origin);
-                out.line(0, "{", null);
-                out.line(1, "while (purrAgent.Next(holder.tree, purrTime.tick, out var purrLeaf))", origin);
+                out.line(1, `tree (purrSelf.${bt.place}, purrTime.tick)`, origin);
                 out.line(1, "{", null);
-                out.line(2, "BehaviorTrees.Status purrStatus = purrLeaf switch", origin);
-                out.line(2, "{", null);
-                bt.leaves.forEach((leaf, i) => {
-                    const v = this.tree.variant(leaf, bt.owner, "function");
-                    const ln = this.helperNeeds.get(v.key) ?? new Needs();
-                    const args: string[] = [];
-                    for (const [c] of componentsOf(ln, bt.owner)) args.push(componentName(c, bt.owner));
-                    if (ln.transform) args.push("purrTransform");
-                    if (ln.body) args.push("purrBody");
-                    if (ln.capsule) args.push("purrCapsule");
-                    if (ln.entity) args.push("purrEntity");
-                    if (ln.time) args.push("purrTime");
-                    if (ln.viewTime) args.push("purrViewTime");
-                    if (ln.matchTime) args.push("purrMatchTime");
-                    if (ln.chunksStreaming) args.push("purrChunksStreaming");
-                    if (ln.physics) args.push("purrPhysics");
-                    for (const s of sortedStatics(ln)) args.push(`purr${s.name}Statics`);
-                    ln.appendQueries(args, "arguments");
-                    if (ln.world) args.push("purrWorld");
-                    out.line(3, `${i} => ${v.purr}(${args.join(", ")}),`, origin);
-                });
-                out.line(3, "_ => BehaviorTrees.Status.Failure", origin);
-                out.line(2, "};", null);
-                out.line(2, "purrAgent.Report(holder.tree, purrStatus);", origin);
+                const write = (depth: number, n: SimTreeNode): void => {
+                    if (n.leaf || n.head.startsWith("Wait")) {
+                        out.line(depth, `${n.leaf ? call(n.leaf) : n.head};`, n.node);
+                        return;
+                    }
+                    out.line(depth, n.head, n.node);
+                    out.line(depth, "{", null);
+                    for (const child of n.children) write(depth + 1, child);
+                    out.line(depth, "}", null);
+                };
+                write(2, bt.root);
                 out.line(1, "}", null);
-                out.line(1, "return purrAgent.last;", origin);
+                out.line(1, `return purrSelf.${bt.place}.last;`, origin);
                 out.line(0, "}", null);
             }
-        }
-    }
-
-    /**
-     * Each state machine run in the match: `<Class>_<name>_Which`, the state's place in its table, and `<Class>_<name>_Run`,
-     * which enters a state set since the last run (the old state's exit, the new one's enter) and runs the state's
-     * simulate (notes/state-machines.md)
-     */
-    private writeStateMachines(): void {
-        const out = this.out;
-        for (const cls of this.classes.all) {
             for (const sm of cls.stateMachines) {
-                if (!sm.used && sm.touched) {
-                    this.problems.push(problemAt("PTS0004", sm.node.name, `${sm.name} is restarted or read but never run, so its states ` +
-                        `never run. Call ${cls.name}.${sm.name}.run(this) from a @simulate method of ${cls.name}.`));
-                }
                 if (!sm.used) continue;
                 const origin = sm.node.name;
                 out.blank();
-                out.line(0, `int ${sm.which}(${sm.enumName} purrState)`, origin);
+                out.name(sm.run, `${cls.name}.${sm.name}.run`, origin);
+                out.line(0, `void ${sm.run}(${params(sm.states.flatMap(s => [s.enter, s.simulate, s.exit]))})`, origin);
                 out.line(0, "{", null);
-                sm.states.forEach((s, i) => out.line(1, `if (purrState == ${sm.enumName}.${s.member}) return ${i};`, origin));
-                out.line(1, "return -1;", origin);
-                out.line(0, "}", null);
-
-                const methodNeeds = (m: SimMethod) => this.helperNeeds.get(this.tree.variant(m, cls, "function").key) ?? new Needs();
-                const u = new Needs();
-                for (const s of sm.states) for (const m of [s.enter, s.simulate, s.exit]) if (m) mergeNeeds(u, methodNeeds(m));
-                u.self = 2;
-                u.time = true;
-                const call = (m: SimMethod) => `${this.tree.variant(m, cls, "function").purr}(${neededArgs(methodNeeds(m), cls).join(", ")})`;
-                const exits = sm.states.some(s => s.exit);
-                out.blank();
-                out.line(0, `void ${sm.run}(${neededParams(u, cls).join(", ")})`, origin);
-                out.line(0, "{", null);
-                out.line(1, `if (purrSelf.${sm.machine}.Change(${sm.which}(purrSelf.${sm.field}), purrTime.tick, ${exits ? "out var purrFrom" : "out _"}))`, origin);
+                out.line(1, `machine (purrSelf.${sm.place}, purrSelf.${sm.field}, purrTime.tick)`, origin);
                 out.line(1, "{", null);
-                sm.states.forEach((s, i) => { if (s.exit) out.line(2, `if (purrFrom == ${i}) ${call(s.exit)};`, origin); });
-                sm.states.forEach((s, i) => { if (s.enter) out.line(2, `if (purrSelf.${sm.machine}.entered == ${i}) ${call(s.enter)};`, origin); });
+                for (const s of sm.states) {
+                    const parts = (["enter", "simulate", "exit"] as const).filter(part => s[part]).map(part => ` ${part} ${call(s[part]!)};`);
+                    out.line(2, `case ${sm.enumName}.${s.member}:${parts.join("")}`, s.node);
+                }
                 out.line(1, "}", null);
-                sm.states.forEach((s, i) => { if (s.simulate) out.line(1, `if (purrSelf.${sm.machine}.entered == ${i}) ${call(s.simulate)};`, origin); });
                 out.line(0, "}", null);
             }
         }
@@ -1827,11 +1483,11 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
         locals: [],
         end: cls.node.end,
         blank,
-        fields: Object.fromEntries(cls.fields.map(f => [f.name, f.purr])),
-        staticFields: Object.fromEntries(cls.statics.map(f => [f.name, f.purr])),
+        fields: Object.fromEntries(cls.fields.map(f => [f.name, schemaName(f.purr)])),
+        staticFields: Object.fromEntries(cls.statics.map(f => [f.name, schemaName(f.purr)])),
         commands: cls.methods.filter(m => m.kind === "command").map(m => ({
             name: m.name, purr: m.purr, ...(m.dev ? { dev: true } : {}),
-            values: Object.fromEntries(m.params.filter(p => !p.component).map(p => [p.name, purrLocal(p.name, all)])),
+            values: Object.fromEntries(m.params.filter(p => !p.component).map(p => [p.name, schemaName(purrLocal(p.name, all))])),
         })),
         // Its own views and those above it: an object of the class runs each, an override in its place
         views: [...new Set([cls, ...ancestors(cls)].flatMap(c => c.methods.filter(m => m.kind === "view" && !m.isStatic).map(m => m.name)))],
@@ -1844,7 +1500,7 @@ function bindingOf(cls: SimClass, all: readonly SimClass[], shown: readonly Show
             method: m.name, name: m.purr, args: m.params.map(p => purrType(p.type)), result: purrType(m.returns)
         })),
         workers: cls.methods.filter(m => m.kind === "worker").map(m => ({
-            method: m.name, worker: m.purr, values: Object.fromEntries(m.params.map(p => [p.name, purrLocal(p.name, all)])),
+            method: m.name, worker: m.purr, values: Object.fromEntries(m.params.map(p => [p.name, schemaName(purrLocal(p.name, all))])),
             ...(m.priority === "urgent" || m.priority === "background" ? { priority: m.priority } : {}),
         })),
         heard: cls.methods.filter(m => m.kind === "local").map(m => ({
@@ -1871,7 +1527,7 @@ function entityBindingOf(ent: SimEntity): Binding {
         : s.kind === "animator"
             ? { key: s.key, kind: "component" as const, componentName: "Animator.Animated" }
             : {
-                key: s.key, kind: "component" as const, componentName: s.schemaName, ...(s.part ? { part: s.part.kept } : {}),
+                key: s.key, kind: "component" as const, componentName: s.part && s.tsName === "TilemapCollider" ? s.purr : s.schemaName, ...(s.part ? { part: s.part.kept } : {}),
             });
     const entityViews = ent.slots
         .filter((s): s is Extract<typeof s, { kind: "simulated" }> => s.kind === "simulated")
@@ -1913,10 +1569,8 @@ function neededParams(needs: Needs, owner: SimClass): string[] {
     if (needs.entity) params.push(`Entity<${owner.name}> purrEntity`);
     if (needs.time) params.push("Time purrTime");
     if (needs.viewTime) params.push("ViewTime purrViewTime");
-    if (needs.matchTime) params.push(`${needs.matchTime === 2 ? "mut " : ""}PurrMatchTime purrMatchTime`);
+    if (needs.timeScale) params.push(`${needs.timeScale === 2 ? "mut " : ""}Time.Scale purrTimeScale`);
     if (needs.chunksStreaming) params.push(`${needs.chunksStreaming === 2 ? "mut " : ""}Chunks.Streaming purrChunksStreaming`);
-    if (needs.behaviorAgent) params.push("mut BehaviorTrees.Agent purrAgent");
-    for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) params.push(`${bt.holder} ${bt.param}`);
     if (needs.physics) params.push(`${needs.physics === 2 ? "mut " : ""}Physics purrPhysics`);
     for (const s of sortedStatics(needs)) params.push(`${needs.statics.get(s) === 2 ? "mut " : ""}${s.staticsName} purr${s.name}Statics`);
     needs.appendQueries(params, "parameters");
@@ -1934,10 +1588,8 @@ function neededArgs(needs: Needs, owner: SimClass): string[] {
     if (needs.entity) args.push("purrEntity");
     if (needs.time) args.push("purrTime");
     if (needs.viewTime) args.push("purrViewTime");
-    if (needs.matchTime) args.push("purrMatchTime");
+    if (needs.timeScale) args.push("purrTimeScale");
     if (needs.chunksStreaming) args.push("purrChunksStreaming");
-    if (needs.behaviorAgent) args.push("purrAgent");
-    for (const bt of [...needs.behaviorTrees].sort((a, b) => a.holder < b.holder ? -1 : 1)) args.push(bt.param);
     if (needs.physics) args.push("purrPhysics");
     for (const s of sortedStatics(needs)) args.push(`purr${s.name}Statics`);
     needs.appendQueries(args, "arguments");

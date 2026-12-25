@@ -2,7 +2,7 @@ import { Shared } from "../shared.js";
 import { type Problem } from "./model.js";
 import { type Load } from "./loads.js";
 import { type Origin } from "./out.js";
-export type { Origin } from "./out.js";
+export { originAt, type Origin } from "./out.js";
 export type { Problem } from "./model.js";
 export { holdsSimulated, SIMULATED_TEXT } from "./classes.js";
 /** The game's settings (Purr's `settings`): the title always, the rest where the project says them. */
@@ -140,13 +140,9 @@ export interface Lowered {
     /** Binary asset files to write beside `game.purr` (e.g. `clips/*.clip` sampled from GLB/glTF). */
     readonly assets: ReadonlyMap<string, Uint8Array>;
     readonly assetSources: readonly string[];
-    /** Built-in Purr packages needed by this game (e.g. `["box3d"]` or `["box2d"]`). */
-    readonly packages: readonly string[];
-    /** Where each of its lines came from: `origins[line - 1]`. */
-    readonly origins: readonly (Origin | null)[];
+    /** Its `game.purr.map`: which TypeScript each of its lines came from (notes/language/lines-map.md). */
+    readonly map: string;
     readonly problems: readonly Problem[];
-    /** What builds and is likely a mistake. */
-    readonly warnings: readonly Problem[];
     /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
     readonly files: ReadonlyMap<string, readonly Binding[]>;
     /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */
@@ -179,6 +175,14 @@ export declare class Frontend {
     inputs(lowered: Lowered): string[];
     lower(settings: Settings, shared?: Shared): Lowered;
 }
-/** Both the page and the native server need every clip referenced by the lowered program. */
+/**
+ * The game's Purr, and its map, by which purr speaks of the TypeScript (notes/language/lines-map.md): each left alone where
+ * it's as it was. `setting` finds the config's own line of one of the simulation's settings, which no simulated class wrote.
+ */
+export declare function writePurr(folder: string, lowered: Lowered, setting: (key: string) => Origin | null): void;
+/**
+ * Writes what the lowered program has beside its game.purr, for the page and the native server alike, and removes what an
+ * earlier one had there. Whether the game is another for it: where its messages are (a .map) is not.
+ */
 export declare function writeAssets(folder: string, lowered: Lowered): boolean;
 //# sourceMappingURL=index.d.ts.map

@@ -2,6 +2,7 @@
 // match's kinds of entity. Its fields are the match's state, its marked methods run in the match's ticks (lowered to
 // Purr by @purrnet/vite), and on the page an object of the class is one entity of the match, its fields read live.
 import { described, PurrError } from "./errors.js";
+import { simulatedOnly as onlySimulated } from "./simulated-only.js";
 /** Compile a synchronous static method, callable without starting a simulation. */
 export function native(_method, context) {
     throw new PurrError("PWB0020", `@native ${String(context.name)} needs compiled code. Enable @purrnet/vite and rebuild the game.`);
@@ -27,6 +28,7 @@ export const Match = Object.freeze({
     get t() { throw simulatedOnly("Match.t", "Read it in a simulated method."); },
     wait(_seconds) { throw simulatedOnly("Match.wait(...)", "Await it in an async simulated method."); },
     nextTick() { throw simulatedOnly("Match.nextTick()", "Await it in an async simulated method."); },
+    finish() { throw simulatedOnly("Match.finish()", "Call it in a simulated method."); },
 });
 /** Built-in events to hear with `@on(Events.X)`. */
 export var Events;
@@ -135,6 +137,14 @@ export function dontExtrapolate(_member, _context) { }
 export function position(_member, _context) { }
 /** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
 export function rotation(_member, _context) { }
+/**
+ * What the match came to, on one static of a type of your own: who won, the scores, the places.
+ * `@matchResult static result: RaceResult = { winner: noPlayer, placements: [] }`
+ *
+ * Set or change it on any tick. What it holds when the match finishes is the result, and a replay of the match gives
+ * the same one.
+ */
+export function matchResult(_member, _context) { }
 /**
  * With `@on(...) @local`: waits until the server confirms the event, so it never runs for a wrong prediction.
  * `@on(Died) @local @verified showDeath(d: Died)`
@@ -450,7 +460,7 @@ function nameOf(type) {
     return bound[SIMULATED]?.name ?? bound[EVENT]?.name ?? type.name;
 }
 function simulatedOnly(what, fix = "Send a @command from the page instead.") {
-    return new PurrError("PWB0015", `${what} only works in simulated code. ${fix}`);
+    return onlySimulated(what, fix);
 }
 function pageWrites(object, field) {
     const name = nameOf(object.constructor);

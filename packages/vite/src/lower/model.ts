@@ -2,6 +2,7 @@
 // that extends Simulated or Input, its fields, statics and methods, and what each method is.
 
 import ts from "@typescript/typescript6";
+import { BUILTIN, ENGINE, GENERIC, LEADING, WORDS } from "./words.g.js";
 
 /** A type the match holds. */
 export type PType =
@@ -107,7 +108,7 @@ export function purrType(type: PType): string {
     case "int3": return "int3";
     case "quat": return "quaternion";
     case "player": return "PlayerID";
-    case "enum": return purrWord(type.of.name.text);
+    case "enum": return purrTypeName(type.of.name.text);
     case "void": return "void";
     case "shared": return type.name;
     case "struct": return type.of.name;
@@ -268,6 +269,8 @@ export function holdsText(type: PType, shared: ReadonlyMap<string, PType>): bool
 
 export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
+    /** Marked @matchResult: what the match came to (notes/three/match-result.md). */
+    readonly result?: boolean;
     /** An input's field marked @absolute or @dontExtrapolate: what a late player's guessed input does with it. */
     readonly guess?: "Absolute" | "DontExtrapolate" | undefined;
     readonly name: string;
@@ -310,6 +313,15 @@ export function viewCallRoot(method: SimMethod): SimMethod {
     return root;
 }
 
+/**
+ * Whether what a handler hears is said to the match and not to one entity, so that each entity it's of hears it, which
+ * purrc's `[Each]` does. A static method that takes no component is of none, and runs once.
+ */
+export function heardByEach(method: SimMethod): boolean {
+    if (method.kind !== "on" || method.isStatic && !method.params.some(p => p.component)) return false;
+    return !!method.eventChunk || method.event === "PlayerJoined" || method.event === "PlayerLeft" || !!method.changedField?.isStatic;
+}
+
 export interface SimParam {
     readonly name: string;
     readonly node: ts.ParameterDeclaration;
@@ -335,7 +347,7 @@ export interface SimMethod {
     readonly eventOf: SimClass | null;
     /** `@on(Physics3D.Touched)` / `@on(Physics2D.Touched)`: 3 or 2 for built-in physics events. */
     readonly eventPhysics?: 2 | 3;
-    /** `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`: chunk lifecycle event on the chunk entity. */
+    /** `@on(Chunks.Loading)` / `@on(Chunks.Unloading)`: the chunk's own event, or the match's of it (heardByEach). */
     readonly eventChunk?: boolean;
     /** `@onChanged("field")` (match-side or `@local`): watches a simulated field for changes. */
     readonly changedField?: {
@@ -365,10 +377,8 @@ export interface SimMethod {
     /** `@after(...)` and `@before(...)`: the systems or handlers it runs after and before, by their names in Purr. */
     readonly after: string[];
     readonly before: string[];
-    /** `@after(Stages.Tick)`: after every other @simulate method, or, before a step, every one but those after it. */
-    afterTick?: boolean;
-    /** ...and what its other `@after(...)` marks name, which it is after either way. */
-    ownAfter?: string[];
+    /** `@before(Stages.Tick)` or `@after(Stages.Tick)`: the first or the last of the ticks (purrc's `[Tick]`). */
+    tick?: "First" | "Last";
     /** `abstract armor(): i32;`: no body, a class under gives it one (notes/three/inheritance.md). */
     readonly isAbstract: boolean;
 }
@@ -387,7 +397,7 @@ export type SimEntitySlot =
         readonly dim: 2 | 3;
         /** TypeScript class name under Physics3D/Physics2D (e.g. "Body", "BoxCollider", "TilemapCollider"). */
         readonly tsName: string;
-        /** Purr component name (e.g. "Body", "Box", "Sphere", "Tilemap"). */
+        /** Purr component name (e.g. "Body", "Box", "Sphere", "PurrTiles"). */
         readonly purr: string;
         /** Qualified Purr schema name for runtime binding (e.g. "Box3D.Body", "Box2D.Box"). */
         readonly schemaName: string;
@@ -422,21 +432,32 @@ export interface SimEntity {
     readonly hasBody: boolean;
 }
 
+/** A tree's node: its line in Purr (`Selector`, `Repeat (3)`) and what's under it, or a leaf's method. */
+export interface SimTreeNode {
+    readonly head: string;
+    readonly leaf: SimMethod | null;
+    readonly children: readonly SimTreeNode[];
+    readonly node: ts.Expression;
+}
+
+/** A `static readonly` BehaviorTree of its class (notes/behavior-trees.md). */
 export interface SimBehaviorTree {
     readonly owner: SimClass;
     readonly name: string;
     readonly node: ts.PropertyDeclaration;
-    readonly holder: string;
-    readonly param: string;
+    /** The component's hidden field (`purrTree_<name>`): where the entity is in this tree. */
+    readonly place: string;
     readonly run: string;
-    readonly buildOps: readonly string[];
+    readonly root: SimTreeNode;
     readonly leaves: readonly SimMethod[];
+    /** Run somewhere, so its Run is written. */
     used: boolean;
 }
 
 /** One state of a StateMachine: its enum member and its methods (null for one it hasn't). */
 export interface SimState {
     readonly member: string;
+    readonly node: ts.Expression;
     readonly enter: SimMethod | null;
     readonly simulate: SimMethod | null;
     readonly exit: SimMethod | null;
@@ -450,14 +471,12 @@ export interface SimStateMachine {
     /** The enum field that holds the state, and its enum's name in Purr. */
     readonly field: string;
     readonly enumName: string;
-    /** The component's hidden field (`purrMachine_<name>`) and the Purr functions written for it. */
-    readonly machine: string;
+    /** The component's hidden field (`purrMachine_<name>`) and the Purr function written for it. */
+    readonly place: string;
     readonly run: string;
-    readonly which: string;
     readonly states: readonly SimState[];
-    /** Run somewhere, so its Run is written; `touched`: restarted or read, which without a run is said. */
+    /** Run somewhere, so its Run is written. */
     used: boolean;
-    touched: boolean;
 }
 
 export interface SimClass {
@@ -505,37 +524,45 @@ export function docOf(node: ts.Node): string {
     return docs.map(d => (typeof d.comment === "string" ? d.comment : ts.getTextOfJSDocComment(d.comment) ?? "")).join("\n").trim();
 }
 
-/** Purr's words a TypeScript name may be: a name that is one gets a _ in Purr. */
-export const KEYWORDS = new Set([
-    "fail", "try", "var", "mut", "foreach", "in", "system", "component", "singleton", "event", "command", "input", "struct", "enum",
-    "query", "with", "without", "default", "this", "scene", "settings", "string", "float", "int", "bool", "double",
-    "long", "byte", "out", "ref", "switch", "case", "break", "continue", "return", "if", "else", "while", "for",
-    "parallel", "indexed", "by", "offset", "true", "false", "null", "new", "async", "await", "void", "Entity", "World",
-    "Time", "Math", "Spawn", "Owner", "Transform", "PlayerID", "Devices", "quaternion", "float2", "float3", "float4",
-    "int2", "int3", "int4", "is", "as", "using", "namespace", "extern", "const", "static", "local", "view", "prefab",
-    "data", "function", "match", "Random", "Debug", "Main", "Input", "Events", "Rect", "Color", "List", "Map", "Set",
-    "Grid", "Text", "char", "uint", "short", "ushort", "sbyte", "ulong", "object", "private", "public", "readonly",
-]);
+// A name a developer gave, as Purr has it (words.g.ts, notes/spec.md, Names that are words). Purr takes any ASCII
+// identifier: one of its words is `@fail`, which it, its schema and its messages call `fail`. What the language has
+// built in shares its names with types and locals, which get a _ there.
 
-/** A name of the TypeScript in Purr: a Purr keyword gets a _. */
+/** What a type or a local can't be called: Purr's built-in types and groups, and what every match declares. */
+export function isBuiltin(name: string): boolean {
+    return BUILTIN.has(name) || GENERIC.has(name) || ENGINE.has(name) || name === "Main";
+}
+
+/** A field's or an enum member's name in Purr. */
 export function purrWord(name: string): string {
-    // Encode the escape prefix itself and the spelling of an escaped keyword too:
-    // "fail", "fail_" and a user-supplied encoded spelling must stay distinct.
-    if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || name.startsWith("purr_") || name.startsWith("PurrEsc_")
-        || (name.endsWith("_") && KEYWORDS.has(name.slice(0, -1)))) {
-        return encodedName(name);
-    }
-    return KEYWORDS.has(name) ? `${name}_` : name;
+    // The prefix of an encoded name is encoded too, so that no two names come out the same
+    if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || name.startsWith("purr_") || name.startsWith("PurrEsc_")) return encodedName(name);
+    return WORDS.has(name) ? `@${name}` : name;
 }
 
 function encodedName(name: string): string {
     return "PurrEsc_" + Array.from(name, c => c.codePointAt(0)!.toString(16)).join("_");
 }
 
-/** A local's or a parameter's name in Purr: a Purr keyword or a class's name gets a _. */
+/** `name` where `taken` is what it can't be: with a _, and one that has the _ already is encoded. */
+function besides(name: string, taken: (name: string) => boolean): string {
+    if (name.endsWith("_") && taken(name.slice(0, -1))) return encodedName(name);
+    return taken(name) ? `${name}_` : purrWord(name);
+}
+
+/** An enum's name in Purr. */
+export function purrTypeName(name: string): string {
+    return LEADING.has(name) ? `@${name}` : besides(name, isBuiltin);
+}
+
+/** A local's or a parameter's name in Purr, which isn't a class's either. */
 export function purrLocal(name: string, classes: readonly SimClass[]): string {
-    if (name.endsWith("_") && classes.some(c => c.name === name.slice(0, -1))) return encodedName(name);
-    return classes.some(c => c.name === name) ? `${purrWord(name)}_` : purrWord(name);
+    return besides(name, n => isBuiltin(n) || classes.some(c => c.name === n));
+}
+
+/** A name of the Purr as its schema has it: without the @ of one that's a word. */
+export function schemaName(purr: string): string {
+    return purr.replace(/^@/, "");
 }
 
 /** A `View(() => ...)` of simulated code: an event the match sends, which the page's copy of the lambda hears. */

@@ -79,11 +79,11 @@ renderer.setAnimationLoop(() => {
 ```bash
 npm install -D playwright
 npx playwright install chromium
-npm run build
 ```
 
-The test serves `dist/` with Vite's own preview server, which `@purrnet/vite` gives the headers the game's WebAssembly
-needs. `npm run dev` works as well, and rebuilds as you save.
+The test starts Vite's dev server itself, the one `npm run dev` runs, which builds the game. A new project's rooms open
+on that server's pages. On a built page (`npm run build`, then `vite preview`) they need a
+[linked project](consensus.md) or [a relay of your own](#two-machines).
 
 If a test calls an `@dev` command, use a debug simulation on every peer. `vite build --mode test`
 sets Vite's environment, but Cheetah still defaults to a distribution build. The call can pass
@@ -96,12 +96,13 @@ See [developer commands](dev.md#which-builds-have-the-console).
 `tests/play.mjs`: two machines in one room, the guest holds D, and the host sees its runner move.
 
 ```js
-// node tests/play.mjs, after npm run build: two machines, a real key, the match checked on both
+// node tests/play.mjs: two machines, a real key, the match checked on both
 import { chromium } from "playwright";
-import { preview } from "vite";
+import { createServer } from "vite";
 
-const server = await preview({ preview: { port: 4173, strictPort: true } });
-const url = "http://localhost:4173/";
+const server = await createServer({ server: { host: "127.0.0.1", port: 4173, strictPort: true } });
+await server.listen();
+const url = "http://127.0.0.1:4173/";
 const launch = () => chromium.launch({ args: ["--mute-audio", "--enable-unsafe-swiftshader"] });
 const errors = [];
 
@@ -166,6 +167,9 @@ try {
   `ws://192.168.1.20:5280`), and give both pages that address, `?host&relay=ws://...` and `?join=CODE&relay=ws://...`
   with the hooks above. With `PURR_HIDDEN=1` it listens on this machine alone and prints `ws://127.0.0.1:5280`;
   `PORT=0` gives it any free port.
+- **Keep the local relay out of the game.** `relay` and `hosting: "player-hosted"` are for a test, a LAN or no
+  internet. Pass them only when the page's address asks for them, as the hooks above do. Written into the game, they
+  keep everyone off PurrLay: players on other networks can't join, and the match ends when its host leaves or freezes.
 - **Measure the first WebRTC join separately.** Start measuring host frame intervals before opening
   the room. Keep recording while the guest joins. Some browsers pause the page the first time they
   construct an `RTCPeerConnection`. Cheetah creates and closes a temporary peer when the host
@@ -447,8 +451,9 @@ Only the saving player is in the new session, but both boats and their owner num
 still in the world. The load sends no `PlayerLeft` for the absent guest. Counting boats
 cannot tell you who is connected.
 
-A new guest can get the old number. If every join spawns a boat, both peers can now see
-three boats with owners 1, 2 and 2. For shared boats that anyone in the same slot may
+A new guest can get the old number, and their join has `e.rejoined` true whoever they are
+([Who comes back to a saved match](saved.md#who-comes-back-to-a-saved-match)). If every join spawns a boat, both
+peers can now see three boats with owners 1, 2 and 2. For shared boats that anyone in the same slot may
 use, check for that slot's boat before spawning. If the guest gets a different number,
 the old boat stays in the world until your game retires or reassigns it.
 

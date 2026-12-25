@@ -1,17 +1,7 @@
 import type { SimulatedHost } from "./authoring.js";
+import { SectionKind } from "./embed.g.js";
 import { Quat, Vec3 } from "./math.js";
 import type { Entity } from "./types.js";
-/** The header's flag (purr/embed_view.h, PURR_VIEW_PACKET_IN_MATCH). */
-export declare const IN_MATCH = 1;
-export declare const SectionKind: {
-    readonly Component: 1;
-    readonly Singleton: 2;
-    readonly ComponentLocal: 3;
-    readonly SingletonLocal: 4;
-    readonly Strings: 5;
-    readonly Events: 6;
-};
-export type SectionKind = (typeof SectionKind)[keyof typeof SectionKind];
 /** One of the match's entities, as the packets show it: the same object for as long as it lives. */
 export declare class PacketEntity implements Entity {
     #private;
@@ -23,10 +13,10 @@ export declare class PacketEntity implements Entity {
     isOwner: boolean;
     /** Whether it's in the last packet read. */
     alive: boolean;
-    /** When it was born, as the packet says it (0 for unknown): another number at the same identity is another entity. */
-    born: number;
     /** Its parent this frame, or null for a root. */
     parent: PacketEntity | null;
+    /** @internal The bound class, or a bundle's several, it was found to be of (`Simulation.classify`). */
+    classes: Function | Function[] | undefined;
     /** @internal Cached default Simulated object for this entity, valid while `pageGen` matches `Simulation.classGen`. */
     pageGen: number;
     /** @internal */
@@ -164,14 +154,16 @@ export declare class FramePacket {
     hold(layout: boolean): void;
     /** What was read of the packets before says nothing of what is read from now on: another program's, or schema's. */
     forget(): void;
-    /** Reads the packet at `at` (`size` bytes) of `buffer`. False, saying why in `problem`, for one that isn't one. */
-    parse(buffer: ArrayBufferLike, at: number, size: number): string | null;
+    /** Whether a packet is of a match, and not of a machine in none yet. */
+    static inMatch(bytes: Uint8Array | null): boolean;
+    /** Reads a packet, which stays where it is until the next frame. What's wrong with one that isn't one. */
+    parse(bytes: Uint8Array | null): string | null;
     /**
      * Re-reads the same frame's packet after `purr_page_view_again`: entities stay in the same rows, so `fresh`,
      * `gone`, `past` and `frame` stay intact while sections, strings and event offsets refresh from the rewritten
      * buffer. Falls back to a full `parse` if the entity count or game layout changed.
      */
-    reread(buffer: ArrayBufferLike, at: number, size: number): string | null;
+    reread(bytes: Uint8Array | null): string | null;
     private readSections;
     /** The `Section.version` of `type`'s, with `stamp`: the last one's where its bytes are, and the entities they may name. */
     private versionOf;
@@ -187,12 +179,20 @@ export declare class FramePacket {
      * says how far. So a packet costs a look for each place where rows came or went, however many moved.
      */
     private readEntities;
+    private linkParents;
+    /**
+     * @internal Each of `turned`, entities of this frame, is another one than the last packet's at its identity: those there
+     * were are gone, and one that no packet had is at the row of each.
+     */
+    renew(turned: Iterable<PacketEntity>): void;
     /** An entity no packet before had. */
     private meet;
     /** One no longer in the packet: gone, said in `gone` until the next parse. */
     private retire;
     /** The match's entity of this identity, when it's in this frame's packet; null for none (all zeros) or one gone. */
     entityOf(b0: number, b1: number, l0: number, l1: number): PacketEntity | null;
+    /** ...this machine's own entity of that identity (a `LocalEntity`). */
+    localEntityOf(b0: number, b1: number, l0: number, l1: number): PacketEntity | null;
     /**
      * The match's entity an event of this frame names: in the packet, gone in this frame, or (made and gone between two
      * frames) one the page never saw, gone already. null for none (all zeros).

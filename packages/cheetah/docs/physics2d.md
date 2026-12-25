@@ -113,8 +113,8 @@ holds the point.
 ## Layers
 
 A body's `layer`, `mask` and `group` are 3D's ([Layers](physics.md)), and so is a collider's `enabled`, which turns that
-one collider off and on as the match runs ([A collider turned off](physics.md)). A `TilemapCollider` has none: spawn its
-entity and destroy it instead. `Physics2D.ignoreCollision(a, b)` keeps two
+one collider off and on as the match runs ([A collider turned off](physics.md)). A `TilemapCollider`'s turns
+all of its tiles off and on at once. `Physics2D.ignoreCollision(a, b)` keeps two
 bodies from touching (Joints, above).
 
 ## Touches

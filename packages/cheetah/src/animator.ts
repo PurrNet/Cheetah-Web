@@ -3,12 +3,8 @@
 // as a sibling parameter (`@simulate drive(anim: PurrAnimator)`).
 
 import { PHYSICS_COMPONENT, type PhysicsComponent } from "./authoring.js";
-import { PurrError } from "./errors.js";
 import type { f32, i32 } from "./math.js";
-
-function simulatedOnly(what: string): PurrError {
-    return new PurrError("PWB0015", `${what} only works in simulated code. Use PurrAnimator in a @simulate, @on or @command method.`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 /** Snapshot of a layer's current or next state on a `PurrAnimator` (`Animator.StateInfo`). */
 export interface AnimatorStateInfo {
@@ -28,6 +24,8 @@ export interface AnimatorStateInfo {
 export interface AnimatorTransitionInfo {
     readonly userNameHash: i32;
     readonly normalizedTime: f32;
+    /** How long it takes, in seconds. */
+    readonly duration: f32;
     readonly anyState: boolean;
     isUserName(name: string): boolean;
 }

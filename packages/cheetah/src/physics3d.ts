@@ -12,13 +12,10 @@ import {
 } from "./authoring.js";
 import { PurrError } from "./errors.js";
 import { Quat, Vec3, type f32, type i32 } from "./math.js";
+import { simulatedOnly } from "./simulated-only.js";
 
 /** How a physics body moves in the simulation. */
 export type BodyType = "static" | "kinematic" | "dynamic";
-
-function simulatedOnly(what: string): PurrError {
-    return new PurrError("PWB0015", `${what} only works in simulated code. Call it in a @simulate, @on or @command method.`);
-}
 
 /** 3D deterministic physics (Box3D). */
 export namespace Physics3D {
@@ -49,15 +46,15 @@ export namespace Physics3D {
         readonly layer?: i32;
         readonly mask?: i32;
         readonly group?: i32;
+        readonly sleepSpeed?: f32;
+        readonly enabled?: boolean;
+        readonly sleeping?: boolean;
         readonly lockPositionX?: boolean;
         readonly lockPositionY?: boolean;
         readonly lockPositionZ?: boolean;
         readonly lockRotationX?: boolean;
         readonly lockRotationY?: boolean;
         readonly lockRotationZ?: boolean;
-        readonly sleepSpeed?: f32;
-        readonly enabled?: boolean;
-        readonly sleeping?: boolean;
     }
 
     /** A 3D rigid body (`Box3D.Body`). */
@@ -83,15 +80,15 @@ export namespace Physics3D {
         group: i32;
         force: Vec3;
         torque: Vec3;
+        sleepSpeed: f32;
+        enabled: boolean;
+        sleeping: boolean;
         lockPositionX: boolean;
         lockPositionY: boolean;
         lockPositionZ: boolean;
         lockRotationX: boolean;
         lockRotationY: boolean;
         lockRotationZ: boolean;
-        sleepSpeed: f32;
-        enabled: boolean;
-        sleeping: boolean;
 
         constructor(options: BodyOptions = {}) {
             this.type = options.type ?? "dynamic";
@@ -113,15 +110,15 @@ export namespace Physics3D {
             this.group = options.group ?? 0;
             this.force = Vec3.zero;
             this.torque = Vec3.zero;
+            this.sleepSpeed = options.sleepSpeed ?? 0.05;
+            this.enabled = options.enabled ?? true;
+            this.sleeping = options.sleeping ?? true;
             this.lockPositionX = options.lockPositionX ?? false;
             this.lockPositionY = options.lockPositionY ?? false;
             this.lockPositionZ = options.lockPositionZ ?? false;
             this.lockRotationX = options.lockRotationX ?? false;
             this.lockRotationY = options.lockRotationY ?? false;
             this.lockRotationZ = options.lockRotationZ ?? false;
-            this.sleepSpeed = options.sleepSpeed ?? 0.05;
-            this.enabled = options.enabled ?? true;
-            this.sleeping = options.sleeping ?? true;
         }
     }
 
@@ -346,10 +343,10 @@ export namespace Physics3D {
         stepOffset: f32;
         skinWidth: f32;
         minMoveDistance: f32;
-        enabled: boolean;
-        detectCollisions: boolean;
         readonly velocity: Vec3;
         readonly collisionFlags: i32;
+        enabled: boolean;
+        detectCollisions: boolean;
 
         constructor(options: CharacterControllerOptions = {}) {
             this.radius = options.radius ?? 0.5;
@@ -359,10 +356,10 @@ export namespace Physics3D {
             this.stepOffset = options.stepOffset ?? 0.3;
             this.skinWidth = options.skinWidth ?? 0.08;
             this.minMoveDistance = options.minMoveDistance ?? 0.001;
-            this.enabled = options.enabled ?? true;
-            this.detectCollisions = options.detectCollisions ?? true;
             this.velocity = Vec3.zero;
             this.collisionFlags = 0;
+            this.enabled = options.enabled ?? true;
+            this.detectCollisions = options.detectCollisions ?? true;
         }
 
         /** True when the last `move` or `simpleMove` touched ground below. */
@@ -601,7 +598,7 @@ export namespace Physics3D {
         declare readonly speed: f32;
     }
 
-    /** A breakable 3D joint broke. Heard with `@on(Physics3D.JointBroke)`. */
+    /** A breakable 3D joint broke, told to both bodies it held. Heard with `@on(Physics3D.JointBroke)`. */
     export class JointBroke {
         declare readonly joint: Simulated | null;
         declare readonly other: Simulated | null;

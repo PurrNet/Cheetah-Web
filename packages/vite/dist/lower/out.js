@@ -1,12 +1,20 @@
-// The Purr the lowering writes, a line at a time, each line knowing the TypeScript it came from: purr's errors in the
-// generated file are said at the TypeScript's line.
+// The Purr the lowering writes, a line at a time, each line knowing the TypeScript it came from. The map of them is
+// written beside the Purr (game.purr.map, notes/language/lines-map.md), by which purr says its errors, its schedule and
+// its hints at the TypeScript's lines and in its names.
 import ts from "@typescript/typescript6";
 export class Out {
     lines = [];
     origins = [];
+    names = new Map();
+    /** A line, and the TypeScript that wrote it: null for a brace or one that goes with the line before it. */
     line(indent, text, node) {
         this.lines.push("    ".repeat(indent) + text);
-        this.origins.push(node ? originOf(node) : this.lastOrigin());
+        this.origins.push(node ? originOf(node) : null);
+    }
+    /** What the TypeScript calls the Purr's `purr`, which `node` declares: `Runner.move` for `Runner_move`. */
+    name(purr, host, node) {
+        const at = originOf(node);
+        this.names.set(purr, `name\t${purr}\t${host}\t${at.file}\t${at.line}\t${at.column}`);
     }
     /** A generated line with no TypeScript origin (e.g. vite.config.ts settings). */
     raw(indent, text) {
@@ -28,16 +36,43 @@ export class Out {
     append(other) {
         this.lines.push(...other.lines);
         this.origins.push(...other.origins);
+        for (const [purr, line] of other.names)
+            this.names.set(purr, line);
     }
     text() {
         return this.lines.join("\n") + "\n";
     }
-    lastOrigin() {
-        for (let i = this.origins.length - 1; i >= 0; i--)
-            if (this.origins[i])
-                return this.origins[i];
-        return null;
+    /** game.purr.map: where each part of the Purr came from, and what the TypeScript calls it. */
+    map() {
+        const entries = ["host\tweb"];
+        let last = null;
+        this.lines.forEach((text, i) => {
+            const at = this.origins[i];
+            if (at) {
+                if (at.file !== last?.file || at.line !== last.line || at.column !== last.column)
+                    entries.push(`${i + 1}\t${at.file}\t${at.line}\t${at.column}`);
+                last = at;
+            }
+            else if (last && /^[^\s{}]/.test(text)) { // A declaration of the lowering's own: no TypeScript from here
+                entries.push(`${i + 1}\t\t0\t0`);
+                last = null;
+            }
+        });
+        return [...entries, ...this.names.values(), ""].join("\n");
     }
+}
+/** Where the TypeScript of a line of the Purr is, by its map: the line's own place, or the nearest before it. */
+export function originAt(map, line) {
+    let found = null;
+    for (const entry of map.split("\n")) {
+        const [at, file, its, column] = entry.split("\t");
+        if (column === undefined || !(Number(at) > 0))
+            continue; // `host`, or a name's
+        if (Number(at) > line)
+            break;
+        found = file ? { file, line: Number(its), column: Number(column) } : null;
+    }
+    return found;
 }
 export function originOf(node) {
     const file = node.getSourceFile();

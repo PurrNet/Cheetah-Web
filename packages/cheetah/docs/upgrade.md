@@ -39,11 +39,13 @@ the first time a build needs it. A build that asks while it comes waits for it.
 
 ## Another purr
 
-A `purr` you built yourself, or a cache of your own on a build server, is named here. It must match the package's
-version.
+A `purr` you built yourself, or a cache of your own on a build server, is named here. It must be the version of the
+package, or a development build of it: another one is refused, with both versions.
 
-`purr({ purr: "<path to bin/purr>" })` in `vite.config.ts`, or the `PURR_COMMAND` environment variable.
-`PURR_TOOLCHAINS` names the folder the plugin keeps its downloads in.
+On a build server, or for one run, name it in the `PURR_COMMAND` environment variable. That comes before the project's own
+setting. `PURR_TOOLCHAINS` names the folder downloads are kept in.
+
+The setting is `purr({ purr: "<path to bin/purr>" })` in `vite.config.ts`.
 
 ## What purr writes
 

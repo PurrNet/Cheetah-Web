@@ -1,10 +1,7 @@
 // Deterministic AI behavior trees for simulated TypeScript (packages/behaviortrees).
 
 import type { i32 } from "./math.js";
-
-function simulatedOnly(what: string): Error {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 /** Result of a behavior tree leaf or tree tick. */
 export const BehaviorStatus = {

@@ -1,10 +1,15 @@
-/** What the page's devices did since the last frame, written into the program's input once a frame. */
+/** What the page's devices did since the last frame, read once a frame as the program's input. */
 export declare class PageDevices {
     private readonly target;
     private readonly canvas;
+    private readonly input;
+    private readonly view;
     private captured;
     private readonly keys;
-    private readonly presses;
+    private readonly keyPresses;
+    private mousePresses;
+    private padHeld;
+    private padLetGo;
     private mouseX;
     private mouseY;
     private wheelX;
@@ -23,8 +28,8 @@ export declare class PageDevices {
     /** A point of the page's (client coordinates) on the game's screen. */
     private place;
     private key;
-    /** This frame's input into purr_embed_input at `at` of `buffer`; what's counted per frame starts again. */
-    write(buffer: ArrayBufferLike, at: number, press: (button: number) => void): void;
+    /** This frame's input, a purr_embed_input good until the next: what's counted per frame starts again. */
+    read(): Uint8Array;
     /** Stops listening to the page. */
     close(): void;
 }

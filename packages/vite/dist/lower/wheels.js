@@ -32,6 +32,7 @@ export const SPRING_FIELDS = {
     damper: field("damper", FLOAT, held(0)),
     targetPosition: field("targetPosition", FLOAT, held(0, 1)),
 };
+const long = (v) => /^-?\d+$/.test(v) ? v : `long(${v})`;
 export const WHEEL_MEMBERS = {
     center: field("center", VEC3),
     rotation: field("rotation", QUAT),
@@ -48,8 +49,8 @@ export const WHEEL_MEMBERS = {
     brakeTorque: field("brakeTorque", FLOAT),
     steerAngle: field("steerAngle", FLOAT, held(-360, 360)),
     enabled: field("enabled", BOOL),
-    layer: { type: INT, field: "category", read: w => `int(${w}.category)`, hold: v => /^-?\d+$/.test(v) ? v : `long(${v})` },
-    mask: { type: INT, field: "mask", read: w => `int(${w}.mask)`, hold: v => /^-?\d+$/.test(v) ? v : `long(${v})` },
+    layer: { type: INT, field: "category", read: w => `int(${w}.category)`, hold: long, set: (w, v) => `Box3D.SetWheelCategory(${w}, ${long(v)})` },
+    mask: { type: INT, field: "mask", read: w => `int(${w}.mask)`, hold: long, set: (w, v) => `Box3D.SetWheelMask(${w}, ${long(v)})` },
     sprungMass: { type: FLOAT, read: w => `${w}.sprungMass`, set: (w, v) => `Box3D.SetSprungMass(${w}, ${v})` },
     rotationSpeed: { type: FLOAT, field: "spin", read: w => `Math.Degrees(${w}.spin)`, hold: v => `Math.Radians(${v})` },
     rpm: { type: FLOAT, read: w => `(${w}.spin * 9.549296)` }, // Radians a second: 60 / (2 * pi)

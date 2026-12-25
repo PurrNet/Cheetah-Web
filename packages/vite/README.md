@@ -45,9 +45,11 @@ Keep the generated file out of source control. The shared code runs in the simul
 ## Workflow notes
 
 - **`npm run dev`**: builds the simulation on startup, serves with `Cross-Origin-Opener-Policy` / `Cross-Origin-Embedder-Policy` headers for threaded WebAssembly, rebuilds on save, and reports lowering/compiler diagnostics in Vite's error overlay at the TypeScript file and line.
+- **The order a tick's methods run in**: with the dev server running, open `/@purrnet/vite/schedule` on it (`http://localhost:5173/@purrnet/vite/schedule`). It lists each method with what it reads and writes, which it waits for and why, and what keeps one on one thread. A name opens your editor at its line.
+- **What a tick costs**: with the game open, open `/@purrnet/vite/profiler` on the dev server in another tab. It lists how long each method of a tick and each view took, slowest first, with what rollbacks cost and the last 16 seconds as bars. It sees any page of the dev server that plays the game, a phone's too. The game is timed only while this page is open with Record on.
 - **`npm run build`**: runs `vite build` first (which writes `src/game/game.js` and `src/game/game.d.ts`), then `tsc --noEmit`. On a fresh checkout, run `vite build` (or start `vite dev`) before running `tsc --noEmit` so `src/game/game.d.ts` exists.
 - **`npm run preview`** (`vite preview`): serves the built `dist/` with the same headers. A test serves it this way ([Testing a game](https://purrnet.github.io/Cheetah/testing.html?engine=web)).
-- **Toolchain**. Vite checks `purr({ purr })` in the config, then `PURR_COMMAND`, then `PURR`. With no override, a released package fetches its matching compiler once per version. A source checkout with no archives in `purr.json` uses `PATH` instead.
+- **Toolchain**. Vite uses the `purr` that `PURR_COMMAND` or `PURR` names, then `purr({ purr })` in the config. With no override, a released package fetches its matching compiler once per version. A source checkout with no archives in `purr.json` uses `PATH` instead.
   If you see `unknown command 'web'`, check the executable named in the error. Set `PURR_COMMAND` to the absolute path of the matching Cheetah installation's `bin/purr` (`bin/purr.exe` on Windows). Update the config path if present, then restart Vite.
 - **Dedicated servers**: the `purr-server` command, and `buildDedicatedServer` / `spawnDedicatedServer` from this package, build and run the game as a headless native server.
 

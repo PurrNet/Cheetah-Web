@@ -4,10 +4,7 @@ import type { EntityTarget, PlayerID } from "./authoring.js";
 import type { f32, i32 } from "./math.js";
 import { Vec3 } from "./math.js";
 import type { Audience, VisibilityGroup } from "./visibility.js";
-
-function simulatedOnly(what: string): Error {
-    return new Error(`${what} only works in simulated code`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 /** Three integer coordinates (e.g. a chunk index or chunk viewer radius). */
 export class Int3 {

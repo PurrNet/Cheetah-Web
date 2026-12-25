@@ -8,13 +8,9 @@ import {
     type PhysicsComponent,
     type Simulated,
 } from "./authoring.js";
-import { PurrError } from "./errors.js";
 import { Vec2, type f32, type i32 } from "./math.js";
 import type { BodyType } from "./physics3d.js";
-
-function simulatedOnly(what: string): PurrError {
-    return new PurrError("PWB0015", `${what} only works in simulated code. Call it in a @simulate, @on or @command method.`);
-}
+import { simulatedOnly } from "./simulated-only.js";
 
 /** 2D deterministic physics (Box2D). */
 export namespace Physics2D {
@@ -312,15 +308,17 @@ export namespace Physics2D {
         readonly friction?: f32;
         readonly bounce?: f32;
         readonly trigger?: boolean;
+        readonly enabled?: boolean;
     }
 
     /**
      * A grid of solid tiles, merged into as few box colliders as possible at build time. Cell `(col, row)` is at index
-     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`.
+     * `row * columns + col`, with its lowest corner at `offset + (col, row) * tileSize`. The tiles are the same for as long
+     * as the entity is there; `enabled` turns them all off and on.
      */
-    export class TilemapCollider implements PhysicsComponent<Partial<TilemapColliderOptions>> {
+    export class TilemapCollider implements PhysicsComponent<Pick<TilemapColliderOptions, "enabled">> {
         readonly [PHYSICS_COMPONENT] = "Box2D.Tilemap";
-        declare readonly __override?: Partial<TilemapColliderOptions>;
+        declare readonly __override?: Pick<TilemapColliderOptions, "enabled">;
         readonly columns: i32;
         readonly rows: i32;
         readonly tileSize: Vec2;
@@ -329,6 +327,8 @@ export namespace Physics2D {
         readonly friction: f32;
         readonly bounce: f32;
         readonly trigger: boolean;
+        /** Off, nothing of the match meets the tiles, and no query finds them. */
+        enabled: boolean;
 
         constructor(options: TilemapColliderOptions) {
             this.columns = options.columns;
@@ -339,6 +339,7 @@ export namespace Physics2D {
             this.friction = options.friction ?? 0.6;
             this.bounce = options.bounce ?? 0;
             this.trigger = options.trigger ?? false;
+            this.enabled = options.enabled ?? true;
         }
     }
 

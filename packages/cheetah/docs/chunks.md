@@ -21,6 +21,9 @@ export class WorldStreamer extends Simulated {
 
     @on(Events.PlayerJoined)
     static join(e: Events.PlayerJoined) {
+        for (const theirs of Explorer.findAll())
+            if (theirs.owner === e.player) return;   // they came back, and still have it
+
         Explorer.spawn({ owner: e.player });
     }
 

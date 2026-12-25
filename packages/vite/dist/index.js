@@ -8,19 +8,20 @@
 //   // vite.config.ts
 //   import purr from "@purrnet/vite";
 //   export default { plugins: [purr()] };
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import MagicString from "magic-string";
 import { authenticatorFile, namedInPage } from "./authenticator.js";
 import { BuildCache, outputFiles, toolKey } from "./cache.js";
-import { PUBLISHER, register, sendReplay, SignIn } from "./consensus.js";
+import { PUBLISHER, register, SignIn } from "./consensus.js";
 import { Edits } from "./edits.js";
-import { Frontend, writeAssets } from "./lower/index.js";
+import { Frontend, originAt, writeAssets, writePurr } from "./lower/index.js";
 import { optionText } from "./lower/loads.js";
-import { said } from "./output.js";
-import { settingOrigin, simulationSettings } from "./settings.js";
-import { prepareShared, projectPaths, sharedFile } from "./shared.js";
+import { pathKey, PurrFailed, reads, runPurr, saidAt, shown } from "./output.js";
+import { PROFILED, PROFILER, PROFILER_PAGE, PROFILER_PLACES, profilerPage, profilerPlaces } from "./profiler.js";
+import { SCHEDULE, schedulePage, scheduleRefused, threadHints } from "./schedule.js";
+import { settingOrigins, simulationSettings } from "./settings.js";
+import { prepareShared, sharedFile } from "./shared.js";
 import { findPurr, webCommandError } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
@@ -55,17 +56,14 @@ if (import.meta.hot) {
     });
 }
 `;
-// ...and shares the host's edits with every page of its match (edits.ts, edits-page.js)
+// ...and shares edits with every page of a match (edits.ts, edits-page.js)
 const EDITS = "/@purrnet/vite/edits.js";
+/** Those of the scripts Vite serves to a page of the dev server that are files, by their addresses. */
+const PAGE_SCRIPTS = new Map([[EDITS, "edits-page.js"], [PROFILED, "profiled.js"], [PROFILER_PAGE, "profiler-page.js"]]);
 /** What publish-game.mjs leaves beside `dist`: it holds the token that manages the game's link, and `vite --host` serves the folder. */
 const PUBLISHED_GAME = ".purrnet-web-game-*.json";
 /** Vite's own `server.fs.deny`, which a list of a plugin's replaces. */
 const VITE_DENIES = [".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**"];
-/** A file's path as TypeScript and Vite name it: forward slashes, no query; the drive's letter in one case. */
-function pathKey(path) {
-    const plain = path.split("?")[0].replace(/\\/g, "/");
-    return process.platform === "win32" ? plain.toLowerCase() : plain;
-}
 export default function purr(options = {}) {
     check(options);
     let config;
@@ -79,6 +77,7 @@ export default function purr(options = {}) {
     let shared;
     let sharedDirty = true;
     let externalPackages = new Set();
+    let packageReads = [];
     let logger;
     let server = null;
     /** The last build's error for the overlay, sent again to a page that connects (a reload) while it stands. */
@@ -86,7 +85,7 @@ export default function purr(options = {}) {
     let building = null;
     let again = false;
     let timer = null;
-    /** The last lowering: the bundle binds each file's classes by it, and purr's lines are said by its origins. */
+    /** The last lowering: the bundle binds each file's classes by it, and the program's failures are said by its map. */
     let lowered = null;
     let bindings = new Map();
     let texts = new Map();
@@ -96,8 +95,8 @@ export default function purr(options = {}) {
     const maySimulate = (code) => /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b|@command\b/.test(code) || !!extendsKnown?.test(code);
     /** The Purr purr web last built without an error: the same Purr isn't built again. */
     let builtPurr = null;
-    /** The last lowering's warnings, as they were said. */
-    let warned = "";
+    /** The last build's thread hints, as they were said (threadHints). */
+    let hinted = new Map();
     let assetSources = new Set();
     let started = false;
     let reloadRevision = 0;
@@ -109,8 +108,8 @@ export default function purr(options = {}) {
     let builtOnDisk = null;
     /** A link for signing in to PurrNet, while one waits. */
     const signIn = new SignIn();
-    /** The simulation `vite build` last registered. */
-    let registeredBuild = "";
+    /** The game `vite build` last registered (builtPurr). */
+    let registeredBuild = null;
     /** `vite build`'s game, built as its config was resolved, for its buildStart. */
     let prebuilt = null;
     async function build() {
@@ -138,10 +137,11 @@ export default function purr(options = {}) {
     }
     // Vite already watches the project. Follow local and transitive sibling packages too,
     // releasing old watches when the manifest stops referencing them.
-    function watchPackages(dirs) {
+    function watchPackages(packages) {
+        packageReads = packages;
         if (!server)
             return;
-        const next = new Set(dirs.filter(dir => !inside(dir, config.root)));
+        const next = new Set(packages.map(read => read.file).filter(file => !inside(file, config.root)));
         for (const dir of externalPackages)
             if (!next.has(dir))
                 server.watcher.unwatch(dir);
@@ -154,14 +154,12 @@ export default function purr(options = {}) {
         try {
             if (sharedDirty || !shared) {
                 sharedDirty = false;
-                shared = await prepareShared(config.root, generated, out, options.purr, shared, watchPackages);
+                shared = await prepareShared(config.root, generated, out, () => findPurr(options.purr, config.root), shared, watchPackages);
             }
         }
         catch (e) {
             shared = undefined;
-            const text = e.message;
-            const messages = said(text, config.root);
-            fail(messages.some(m => m.kind === "error") ? messages : [{ kind: "error", text }]);
+            fail(e instanceof PurrFailed ? e.messages : [{ kind: "error", text: e.message }]);
             return { ok: false, rebuilt: false };
         }
         const mode = modeFor(config.command);
@@ -179,11 +177,7 @@ export default function purr(options = {}) {
         const names = [...lowered.files.values()].flat().filter(b => b.kind === "simulated").map(b => b.name);
         extendsKnown = names.length ? new RegExp(`\\bextends\\s+(${names.join("|")})\\b`) : null;
         if (lowered.problems.length) {
-            fail(lowered.problems.map(p => ({
-                kind: "error",
-                text: `${shown(p.file, config.root)}:${p.line}:${p.column}: error ${p.code}: ${p.message}`,
-                file: p.file, line: p.line, column: p.column,
-            })));
+            fail(lowered.problems.map(p => saidAt(config.root, "error", p.file, p.line, p.column, p.message, p.code)));
             return { ok: false, rebuilt: false };
         }
         if (lowered.empty) {
@@ -191,19 +185,7 @@ export default function purr(options = {}) {
                         "in a file that tsconfig.json includes." }]);
             return { ok: false, rebuilt: false };
         }
-        // The lowering's warnings, not again at each save that leaves them as they are
-        const warnings = lowered.warnings.map(p => `${shown(p.file, config.root)}:${p.line}:${p.column}: warning ${p.code}: ${p.message}`);
-        if (warnings.join("\n") !== warned)
-            for (const text of warnings)
-                logger.warn(prefixed(text), { timestamp: true });
-        warned = warnings.join("\n");
-        const purrFile = join(generated, "game.purr");
-        const packagesFile = join(generated, "purr.packages");
-        const packagesText = lowered.packages.length ? lowered.packages.join("\n") + "\n" : "";
-        if (!existsSync(purrFile) || readFileSync(purrFile, "utf8") !== lowered.purr) {
-            mkdirSync(generated, { recursive: true });
-            writeFileSync(purrFile, lowered.purr);
-        }
+        writePurr(generated, lowered, settingOrigins(config.configFile));
         assetSources = new Set(lowered.assetSources.map(pathKey));
         if (assetSources.size)
             server?.watcher.add([...lowered.assetSources]);
@@ -212,25 +194,19 @@ export default function purr(options = {}) {
             builtPurr = null;
             builtOnDisk = null;
         }
-        if (packagesText) {
-            if (!existsSync(packagesFile) || readFileSync(packagesFile, "utf8") !== packagesText) {
-                mkdirSync(generated, { recursive: true });
-                writeFileSync(packagesFile, packagesText);
-            }
-        }
-        else if (existsSync(packagesFile)) {
-            unlinkSync(packagesFile);
-        }
+        // purr adds the built-in packages the match names; an older version of this plugin listed them here
+        rmSync(join(generated, "purr.packages"), { force: true });
         // node_modules is ignored where a project is made by npm create purr, and this is so where it isn't
         const ignore = join(generated, ".gitignore");
         if (!existsSync(ignore))
             writeFileSync(ignore, "# Written by @purrnet/vite: the game the TypeScript was lowered to\n*\n");
-        const cacheKey = shared.key + "\0" + `${packagesText}\0${lowered.purr}`;
+        const cacheKey = `${shared.key}\0${lowered.purr}`;
         if (builtPurr === cacheKey && existsSync(join(out, "game.js"))) {
             // This page's own code changed, and the game is as it was built: so it is for the next process too
             if (!kept && builtOnDisk)
                 cache.save(cacheKey0, inputs, lowered, builtOnDisk);
-            clearFailure();
+            built();
+            edits?.unchanged();
             return { ok: true, rebuilt: false };
         }
         let command;
@@ -253,23 +229,16 @@ export default function purr(options = {}) {
             builtPurr = cacheKey;
             if (!kept)
                 cache.save(cacheKey0, inputs, lowered, builtOnDisk);
-            clearFailure();
+            built();
+            edits?.built({ command, source: generated, out, packageArgs: shared.packageArgs });
             return { ok: true, rebuilt: false };
         }
-        const result = await run(command, args, config.root);
-        const unsupported = result.code !== 0 && webCommandError(command, result.output);
-        if (unsupported) {
-            fail([{ kind: "error", text: unsupported }]);
-            return { ok: false, rebuilt: false };
-        }
-        const messages = said(projectPaths(result.output, config.root, generated), config.root).map(m => inTypeScript(m, purrFile));
-        if (result.code !== 0 && !messages.some(m => m.kind === "error")) {
-            // It failed without an error of its own (a crash, a compiler that isn't there): everything it said
-            const lines = result.output.trim();
-            messages.push({ kind: "error", text: `purr web failed with exit code ${result.code}` + (lines ? `:\n${lines}` : " and no output") });
-        }
-        if (result.code !== 0) {
-            fail(messages);
+        edits?.building();
+        const { code, messages, other } = await runPurr(command, args, config.root);
+        if (code !== 0) {
+            edits?.failed();
+            const unsupported = webCommandError(command, other);
+            fail(unsupported ? [{ kind: "error", text: unsupported }] : messages);
             return { ok: false, rebuilt: false };
         }
         for (const m of messages)
@@ -279,27 +248,55 @@ export default function purr(options = {}) {
         builtOnDisk = messages.length ? null : { key: diskKey, files: outputFiles(out) };
         cache.save(cacheKey0, inputs, lowered, builtOnDisk);
         ignoreOutput();
-        clearFailure();
+        built();
         edits?.built({ command, source: generated, out, packageArgs: shared.packageArgs });
         if (started && server)
             notifyReload();
         return { ok: true, rebuilt: true };
     }
+    // The game in `out` is the project's as it is: what was wrong is taken down, and its hints are said, not again those
+    // of the build before
+    function built() {
+        clearFailure();
+        const hints = threadHints(out, config.root);
+        for (const [what, text] of hints)
+            if (!hinted.has(what))
+                logger.warn(prefixed(text), { timestamp: true });
+        hinted = hints;
+    }
+    /** The game's schedule as JSON, or why it has none: of the TypeScript as it was last lowered, which a build of the same Purr isn't. */
+    async function scheduled() {
+        const { ok } = await build();
+        if (!ok)
+            return { why: failure?.text ?? "the game didn't build" };
+        const command = await findPurr(options.purr, config.root);
+        const { code, stdout, messages } = await runPurr(command, ["schedule", generated, "--json", ...shared.packageArgs], config.root);
+        return code === 0 ? { json: stdout } : { why: messages.map(m => m.text).join("\n") };
+    }
+    /** Whether `url` is `page`, one of the dev server's own, whose answer is of the type and never kept. */
+    function asks(url, page, res, type = "text/html; charset=utf-8") {
+        if (!url?.split("?")[0].endsWith(page))
+            return false;
+        res.setHeader("Content-Type", type);
+        res.setHeader("Cache-Control", "no-store");
+        return true;
+    }
     /** Registers the build a page's Consensus room waits for. "" or why it couldn't be, which the page's game says. */
     async function registerPlayed(project, build, players) {
         // A page of another machine (`vite --host`) asks too: only for what this dev server built
-        if (!edits?.made(build))
+        if (!edits?.knows(build))
             return "This dev server didn't build what the page runs. Reload the page and open the room again.";
         try {
-            return await register({ project, build, players }, async () => {
-                const link = await signIn.open(problem => {
-                    if (problem)
-                        logger.error(prefixed(problem), { timestamp: true });
-                    else
-                        logger.info(prefixed("signed in to PurrNet. Open the room again."), { timestamp: true });
-                });
-                return `Sign in to PurrNet as a member of this project, then open the room again: ${link}`;
+            const { word, why } = await register(await findPurr(options.purr, config.root), [build, "--players", String(players), "--project", project, "--platform", "web"], config.root);
+            if (word !== "sign-in")
+                return why;
+            const link = await signIn.open(problem => {
+                if (problem)
+                    logger.error(prefixed(problem), { timestamp: true });
+                else
+                    logger.info(prefixed("signed in to PurrNet. Open the room again."), { timestamp: true });
             });
+            return `Sign in to PurrNet as a member of this project, then open the room again: ${link}`;
         }
         catch (error) {
             return error.message;
@@ -307,9 +304,6 @@ export default function purr(options = {}) {
     }
     /** What `vite build` made, registered with the project whose Consensus rooms its pages open. */
     async function registerBuilt() {
-        const js = readFileSync(join(out, "game.js"), "utf8");
-        const build = /^ {4}simulation: "([0-9a-f]{64})",$/m.exec(js)?.[1] ?? "";
-        const players = Number(/^ {4}players: (\d+),$/m.exec(js)?.[1] ?? 0);
         const projects = new Set();
         const unregistered = (why) => logger.warn(prefixed(`this build isn't registered for Consensus, so Session.open() will be refused in it. ${why}`), { timestamp: true });
         for (const load of lowered?.loads ?? []) {
@@ -327,45 +321,24 @@ export default function purr(options = {}) {
                 unregistered(`${shown(load.file, config.root)}:${load.line}:${load.column}: Simulation.load's projectKey is only known ` +
                     "once the page runs. Write it as text, or as a variable like import.meta.env.VITE_PURRNET_PROJECT.");
         }
-        if (!projects.size || registeredBuild === build)
+        if (!projects.size || registeredBuild === builtPurr)
             return;
-        registeredBuild = build;
-        const offers = [];
+        registeredBuild = builtPurr;
+        // purr says which build it made, and sends the file purrnet.dev plays its matches again with where it wants it
+        const publisher = !!process.env[PUBLISHER];
+        const game = ["--platform", "web", "--replay", generated, ...(shared?.packageArgs ?? []), ...(modeFor("build") === "debug" ? ["--dev"] : [])];
         for (const project of projects) {
-            const why = await register({ project, build, players }, () => "Nobody is signed in to PurrNet on this machine. Start the dev server and call " +
-                `Session.open() in the page once, which gives a link to sign in, then build again. On a build machine, set ${PUBLISHER} to the ` +
-                "project's publisher token.", process.env[PUBLISHER], offer => offers.push(offer));
-            if (why)
+            const { word, why } = await register(await findPurr(options.purr, config.root), [out, "--project", project, ...game], config.root, publisher);
+            if (word)
+                registeredBuild = null; // The next build of a `--watch` asks again
+            if (word === "replay")
+                logger.warn(prefixed(why), { timestamp: true });
+            else if (word === "sign-in") {
+                unregistered("Nobody is signed in to PurrNet on this machine. Start the dev server and call Session.open() in the page once, " +
+                    `which gives a link to sign in, then build again. On a build machine, set ${PUBLISHER} to the project's publisher token.`);
+            }
+            else if (word)
                 unregistered(why);
-        }
-        if (offers.length)
-            await sendReplays(build, offers);
-    }
-    /** The file purrnet.dev plays what `vite build` made again with, to each project that wants it. */
-    async function sendReplays(build, offers) {
-        const file = join(generated, "replay.prw");
-        const problems = new Set();
-        try {
-            const args = ["replay", generated, "--simulation", build, "-o", file, ...(shared?.packageArgs ?? []),
-                ...(modeFor("build") === "debug" ? ["--dev"] : [])];
-            const made = await run(await findPurr(options.purr, config.root), args, config.root);
-            if (made.code !== 0)
-                problems.add(`purr couldn't build it:\n${projectPaths(made.output, config.root, generated).trim()}\n`);
-            else
-                for (const offer of offers)
-                    problems.add(await sendReplay(offer, file));
-        }
-        catch (error) {
-            problems.add(error.message);
-        }
-        finally {
-            rmSync(file, { force: true });
-        }
-        problems.delete("");
-        if (problems.size)
-            registeredBuild = ""; // The next build of a `--watch` asks again
-        for (const why of problems) {
-            logger.warn(prefixed(`this build's Consensus matches can be played, but not watched on purrnet.dev yet: ${why} Build again to send the replay file.`), { timestamp: true });
         }
     }
     /** The page (every one, when none is said) takes the project's newest build. */
@@ -396,22 +369,6 @@ export default function purr(options = {}) {
     }
     function settings() {
         return simulationSettings(config.root, options);
-    }
-    /** A message of purr's at a line of the Purr the TypeScript became: said at the TypeScript's line. */
-    function inTypeScript(message, purrFile) {
-        if (!message.file || !message.line || pathKey(message.file) !== pathKey(purrFile))
-            return message;
-        const origin = lowered?.origins[message.line - 1] ??
-            (lowered && settingOrigin(config.configFile, lowered.purr, message.line));
-        if (!origin)
-            return message;
-        const [first, ...rest] = message.text.split("\n");
-        const words = first.replace(/^((?:[A-Za-z]:)?[^:\n]+):(\d+):(\d+): /, "");
-        // In TypeScript's words alone: purrc words its diagnostics for the web (notes/language/host-words.md), and the
-        // Purr is the compiler's, not the developer's
-        const text = `${shown(origin.file, config.root)}:${origin.line}:${origin.column}: ${words}` +
-            (rest.some(l => /^\s*= (note|help)/.test(l)) ? `\n${rest.filter(l => /^\s*= (note|help)/.test(l)).join("\n")}` : "");
-        return { kind: message.kind, text, file: origin.file, line: origin.line, column: origin.column };
     }
     function fail(messages) {
         for (const m of messages)
@@ -673,6 +630,21 @@ export default function purr(options = {}) {
                     res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
                 next();
             });
+            dev.middlewares.use((req, res, next) => {
+                if (asks(req.url, SCHEDULE, res)) {
+                    scheduled().then(made => res.end("json" in made ? schedulePage(made.json, config.root) : scheduleRefused(made.why)), next);
+                }
+                else if (asks(req.url, PROFILER, res))
+                    res.end(profilerPage(modeFor("serve")));
+                else if (asks(req.url, PROFILER_PLACES, res, "application/json")) {
+                    scheduled().then(made => res.end("json" in made ? profilerPlaces(made.json, config.root) : "null"), next);
+                }
+                else
+                    next();
+            });
+            // Where the match's time goes, which the pages that play it say, over this connection to each of them
+            for (const said of ["purr:profile", "purr:profile-clear"])
+                dev.ws.on(said, (data) => dev.ws.send(said, data));
             const changed = (file) => {
                 // The project's TypeScript and its tsconfig, not the module purr writes nor what's installed
                 if (inside(file, out) || inside(file, resolve(config.root, "node_modules")))
@@ -687,7 +659,7 @@ export default function purr(options = {}) {
                     schedule();
                     return;
                 }
-                if (file.endsWith(".purr") || /[\\/]purr\.packages$/.test(file)) {
+                if (file.endsWith(".purr") || /[\\/]purr\.packages$/.test(file) || packageReads.some(read => reads(read, file))) {
                     sharedDirty = true;
                     schedule();
                     return;
@@ -720,13 +692,16 @@ export default function purr(options = {}) {
                 const file = typeof data?.at?.file === "string" ? data.at.file : undefined;
                 const line = typeof data?.at?.line === "number" ? data.at.line : undefined;
                 // A line of the Purr the TypeScript became: said at the TypeScript's
-                const origin = file && line && pathKey(file) === pathKey(join(generated, "game.purr"))
-                    ? lowered?.origins[line - 1] : null;
+                const origin = lowered && file && line && pathKey(file) === pathKey(join(generated, "game.purr"))
+                    ? originAt(lowered.map, line) : null;
                 const at = origin ? `\n    in the TypeScript: ${shown(origin.file, config.root)}:${origin.line}` : "";
                 logger.error(prefixed(text + at), { timestamp: true });
                 showError(origin ? { kind: "error", text: text + at, file: origin.file, line: origin.line, column: origin.column }
                     : { kind: "error", text, ...(file && line ? { file, line } : {}) });
             });
+        },
+        async closeBundle() {
+            await edits?.close(); // The dev server ends, or starts again on another config
         },
         configurePreviewServer(preview) {
             preview.middlewares.use((_req, res, next) => {
@@ -745,15 +720,16 @@ export default function purr(options = {}) {
                 { tag: "script", children: "globalThis.PURR_DEV_SERVER = true;", injectTo: "head-prepend" },
                 { tag: "script", attrs: { type: "module", src: FAILURES }, injectTo: "head" },
                 // Before the page's own, whose simulation it hears load
-                ...(edits ? [{ tag: "script", attrs: { type: "module", src: EDITS }, injectTo: "head-prepend" }] : []),
+                ...(edits ? [EDITS, PROFILED].map(src => ({ tag: "script", attrs: { type: "module", src }, injectTo: "head-prepend" })) : []),
             ];
         },
         resolveId(id) {
-            return id === FAILURES || id === EDITS ? `\0${id}` : null;
+            return id === FAILURES || PAGE_SCRIPTS.has(id) ? `\0${id}` : null;
         },
         load(id) {
-            if (id === `\0${EDITS}`)
-                return readFileSync(new URL("../src/edits-page.js", import.meta.url), "utf8");
+            const script = id.startsWith("\0") ? PAGE_SCRIPTS.get(id.slice(1)) : undefined;
+            if (script)
+                return readFileSync(new URL(`../src/${script}`, import.meta.url), "utf8");
             return id === `\0${FAILURES}` ? FAILURES_CLIENT : null;
         },
     };
@@ -794,24 +770,9 @@ function check(options) {
 function prefixed(text) {
     return text.startsWith("purr: ") ? text : `purr: ${text}`;
 }
-function shown(path, root) {
-    const r = relative(root, path).split(sep).join("/");
-    return r.startsWith("..") || isAbsolute(r) ? path.replace(/\\/g, "/") : r || ".";
-}
 function inside(path, folder) {
     const r = relative(folder, path);
     return r === "" || (r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r));
-}
-/** Runs purr: its exit code, and both its streams together, as it said them. */
-function run(command, args, cwd) {
-    return new Promise(done => {
-        let output = "";
-        const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-        child.stdout.on("data", chunk => { output += chunk; });
-        child.stderr.on("data", chunk => { output += chunk; });
-        child.on("error", error => done({ code: -1, output: `purr: can't run ${command}: ${error.message}` }));
-        child.on("close", code => done({ code: code ?? -1, output }));
-    });
 }
 /** The lines around a file's line, as the overlay shows them under its message: "" where the file can't be read. */
 function codeFrame(file, line) {
