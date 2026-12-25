@@ -1,4 +1,4 @@
-// @purrnet/babylon: a PurrNet Cheetah game shown with Babylon.js (notes/three/renderers.md). Which entity has which model,
+// @purrnet/babylon: a PurrNet Cheetah game shown with Babylon.js. Which entity has which model,
 // its parents and its place each frame are @purrnet/cheetah/binding's ModelSimulation, the same for every renderer. What's
 // here is Babylon.js's own: its nodes, its scene and the scene's end, and its camera. The match is right-handed, as glTF
 // is, and so must the scene be: nothing is mirrored then, neither here nor in what the page places itself.

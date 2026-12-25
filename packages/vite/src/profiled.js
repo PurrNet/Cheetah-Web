@@ -1,4 +1,4 @@
-// The match of a dev server's page as the profiler's page sees it (profiler.ts, notes/three/profiler.md), which the dev
+// The match of a dev server's page as the profiler's page sees it (profiler.ts), which the dev
 // server alone puts in: it is timed while a profiler's page asks, a few times a second, and by nobody else.
 const hot = import.meta.hot;
 

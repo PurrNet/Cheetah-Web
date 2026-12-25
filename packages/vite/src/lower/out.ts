@@ -1,5 +1,5 @@
 // The Purr the lowering writes, a line at a time, each line knowing the TypeScript it came from. The map of them is
-// written beside the Purr (game.purr.map, notes/language/lines-map.md), by which purr says its errors, its schedule and
+// written beside the Purr (game.purr.map), by which purr says its errors, its schedule and
 // its hints at the TypeScript's lines and in its names.
 
 import ts from "@typescript/typescript6";

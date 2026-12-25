@@ -1,4 +1,4 @@
-// The dev server's page of where the match's time goes (profiler.ts, notes/three/profiler.md). Four times a second it asks
+// The dev server's page of where the match's time goes (profiler.ts). Four times a second it asks
 // the pages that play the game (profiled.js), and draws what the engine worked out for a window
 // (platform/include/purr/embed.h, purr_embed_profile_window, whose bytes `read` follows).
 const hot = import.meta.hot;

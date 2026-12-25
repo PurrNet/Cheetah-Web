@@ -1,4 +1,4 @@
-// The values simulated TypeScript computes with (notes/three/typescript.md). In simulated code they're lowered to Purr's
+// The values simulated TypeScript computes with. In simulated code they're lowered to Purr's
 // float2, float3 and quaternion, and Purr's math runs them; here they're the page's own, which a view or the page's code
 // uses, and what the match's vectors are read as.
 

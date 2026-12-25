@@ -1,5 +1,5 @@
 // A method with no mark runs where another calls it. One that changes the match and that nothing calls never runs, which
-// is most often a forgotten @simulate: an error (PTS0015), as every engine's is (notes/frontends/plain-writes.md).
+// is most often a forgotten @simulate: an error (PTS0015), as every engine's is.
 import ts from "@typescript/typescript6";
 import { problemAt } from "./model.js";
 /** Calls on an entity or a class that the end of the tick does, which no field shows. */

@@ -1,4 +1,4 @@
-// @purrnet/vite: a PurrNet Cheetah game in a Vite project, written in TypeScript (notes/three/typescript.md). The
+// @purrnet/vite: a PurrNet Cheetah game in a Vite project, written in TypeScript. The
 // project's simulated classes (those that extend Simulated or Input) are lowered to Purr and built by purr web into a
 // folder the page imports (`import { game } from "./game/game.js"`): as the dev server starts, again each time the
 // TypeScript changes, and before `vite build` bundles the page. In the page's bundle each simulated class keeps what's
@@ -25,7 +25,7 @@ import { prepareShared, sharedFile } from "./shared.js";
 import { findPurr, webCommandError } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
-const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "maxRewind", "hostMigration", "authenticator"];
+const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration", "authenticator"];
 // The dev server's page hears its game's program fail (@purrnet/cheetah's `purr:failure` event, PWB0005) and says
 // so to the server, which puts it in the terminal and the overlay, as a build's error is; and receives `purr:reload`
 // custom HMR events to live-migrate the running simulation via in-memory checkpoints without a full browser refresh.
@@ -206,7 +206,6 @@ export default function purr(options = {}) {
             if (!kept && builtOnDisk)
                 cache.save(cacheKey0, inputs, lowered, builtOnDisk);
             built();
-            edits?.unchanged();
             return { ok: true, rebuilt: false };
         }
         let command;
@@ -233,10 +232,8 @@ export default function purr(options = {}) {
             edits?.built({ command, source: generated, out, packageArgs: shared.packageArgs });
             return { ok: true, rebuilt: false };
         }
-        edits?.building();
         const { code, messages, other } = await runPurr(command, args, config.root);
         if (code !== 0) {
-            edits?.failed();
             const unsupported = webCommandError(command, other);
             fail(unsupported ? [{ kind: "error", text: unsupported }] : messages);
             return { ok: false, rebuilt: false };
@@ -529,8 +526,8 @@ export default function purr(options = {}) {
                 // The package with it: of a linked one (a workspace's) Vite bundles only what is named here, and the page would
                 // have the classes bound in one copy and read in another.
                 optimizeDeps: { include: ["@purrnet/cheetah", "@purrnet/cheetah/binding"] },
-                // Three.js alone is ~610 kB minified and Phaser ~1500 kB, so Vite's 500 kB warned on every game's page
-                // (notes/three/vite.md): one with ~500 kB beside Phaser is still warned of
+                // Three.js alone is ~610 kB minified and Phaser ~1500 kB, so Vite's 500 kB warned on every game's page:
+                // one with ~500 kB beside Phaser is still warned of
                 ...(user.build?.chunkSizeWarningLimit === undefined ? { build: { chunkSizeWarningLimit: 2048 } } : {}),
             };
         },
@@ -756,6 +753,9 @@ function check(options) {
         if (value !== undefined && (!Number.isInteger(value) || value < 1)) {
             throw new Error(prefixed(`purr({ ${key} }) must be a whole number of at least 1, not ${JSON.stringify(value)}`));
         }
+    }
+    if (options.timeout !== undefined && (!Number.isInteger(options.timeout) || options.timeout < 2 || options.timeout > 3600)) {
+        throw new Error(prefixed(`purr({ timeout }) must be a whole number of seconds from 2 to 3600, not ${JSON.stringify(options.timeout)}`));
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
         throw new Error(prefixed(`purr({ maxRewind }) must be a number of seconds of at least 0, not ${JSON.stringify(options.maxRewind)}`));

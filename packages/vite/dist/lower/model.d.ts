@@ -170,7 +170,7 @@ export declare function spoken(type: PType): string;
 export declare function articled(name: string): string;
 export declare function sameType(a: PType, b: PType): boolean;
 /**
- * A struct declared in TypeScript (notes/three/structs.md): `type Cell = { x: i32; y: i32 }`, or an interface of that
+ * A struct declared in TypeScript: `type Cell = { x: i32; y: i32 }`, or an interface of that
  * shape. Its name and its fields' are Purr's too, since the page reads its values by them.
  */
 export interface SimStruct {
@@ -201,7 +201,7 @@ export declare function holdsWheel(type: PType): boolean;
 export declare function holdsText(type: PType, shared: ReadonlyMap<string, PType>): boolean;
 export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
-    /** Marked @matchResult: what the match came to (notes/three/match-result.md). */
+    /** Marked @matchResult: what the match came to. */
     readonly result?: boolean;
     /** An input's field marked @absolute or @dontExtrapolate: what a late player's guessed input does with it. */
     readonly guess?: "Absolute" | "DontExtrapolate" | undefined;
@@ -215,8 +215,8 @@ export interface SimField {
 }
 /**
  * `local`: an `@on(...) @local` method, this machine's as it hears the event. `viewCall`: a `@viewCall` method, the
- * page's, which simulated code calls as a View (notes/three/view-calls.md). `worker`: a `@worker`, long work off the
- * page's thread that the page awaits, never part of the match (notes/three/workers.md).
+ * page's, which simulated code calls as a View. `worker`: a `@worker`, long work off the
+ * page's thread that the page awaits, never part of the match.
  */
 export type MethodKind = "simulate" | "on" | "command" | "view" | "local" | "viewCall" | "helper" | "sample" | "worker" | "native";
 /** What a `@viewCall` method's event carries, as a View's does. */
@@ -292,7 +292,7 @@ export interface SimMethod {
     readonly before: string[];
     /** `@before(Stages.Tick)` or `@after(Stages.Tick)`: the first or the last of the ticks (purrc's `[Tick]`). */
     tick?: "First" | "Last";
-    /** `abstract armor(): i32;`: no body, a class under gives it one (notes/three/inheritance.md). */
+    /** `abstract armor(): i32;`: no body, a class under gives it one. */
     readonly isAbstract: boolean;
 }
 /** One slot inside a top-level `export const Name = defineEntity({ ... })` bundle. */
@@ -348,7 +348,7 @@ export interface SimTreeNode {
     readonly children: readonly SimTreeNode[];
     readonly node: ts.Expression;
 }
-/** A `static readonly` BehaviorTree of its class (notes/behavior-trees.md). */
+/** A `static readonly` BehaviorTree of its class. */
 export interface SimBehaviorTree {
     readonly owner: SimClass;
     readonly name: string;
@@ -369,7 +369,7 @@ export interface SimState {
     readonly simulate: SimMethod | null;
     readonly exit: SimMethod | null;
 }
-/** A `static readonly` StateMachine over an enum field of its class (notes/state-machines.md). */
+/** A `static readonly` StateMachine over an enum field of its class. */
 export interface SimStateMachine {
     readonly owner: SimClass;
     readonly name: string;

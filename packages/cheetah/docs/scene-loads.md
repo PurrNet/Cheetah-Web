@@ -2,7 +2,7 @@
 
 # Restarting, the next level, and scenes beside each other
 
-> **Not in Web (Three.js) yet.** Owner decided (2026-12-18): web is unchanged; a game made in code loads its scenes with the match's own Scene.Load, Scene.Switch and Scene.Unload.
+> **Not in Web (Three.js) yet.** A game made in code loads its scenes with the match's own Scene.Load, Scene.Switch and Scene.Unload.
 
 Simulated code changes the match's scenes with the engine's own call: the level again, the next level, a scene loaded
 beside the others and unloaded. A load is the match's: it happens on every machine at the same tick, at the end of

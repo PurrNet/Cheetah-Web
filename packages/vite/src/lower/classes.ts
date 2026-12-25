@@ -1,4 +1,4 @@
-// Reads the simulated classes of a program (notes/three/typescript.md, What you write): each class that extends
+// Reads the simulated classes of a program: each class that extends
 // @purrnet/cheetah's Simulated or Input, its fields and methods, with what's refused at its place.
 
 import type { Shared } from "../shared.js";
@@ -276,7 +276,7 @@ export class Classes {
     }
 
     /**
-     * The struct a type's name declares (notes/three/structs.md): `type Cell = { x: i32; y: i32 }`, or an interface of
+     * The struct a type's name declares: `type Cell = { x: i32; y: i32 }`, or an interface of
      * that shape. undefined for a name that is no such type; null after saying, at `at`, why a type of the game's
      * that isn't an object's can't be one.
      */
@@ -1255,7 +1255,7 @@ export class Classes {
             this.problems.push(problemAt("PTS0004", pose.node, `Use @${pose.name} alone, without parentheses, on a simulated field`));
             return;
         }
-        // What a late player's guessed input does with the field (notes/language/input-prediction.md)
+        // What a late player's guessed input does with the field
         const guesses = marks.filter(m => m.name === "absolute" || m.name === "dontExtrapolate");
         let guess: SimField["guess"];
         if (guesses.length > 0) {
@@ -1935,7 +1935,7 @@ export class Classes {
         if (kind !== "view" && !/^[A-Za-z_][A-Za-z_0-9]*$/.test(name))
             this.problems.push(problemAt("PTS0006", node.name,
                 `Rename ${name} using ASCII letters, digits and underscores`));
-        // An override is the kind of what it replaces (notes/three/inheritance.md)
+        // An override is the kind of what it replaces
         let replaced: SimMethod | undefined;
         for (let at = cls.base; at && !replaced; at = at.base) replaced = at.methods.find(m => m.name === name);
         if (replaced) {
@@ -2489,7 +2489,7 @@ export class Classes {
 
     /**
      * `StateMachine.of<T, S>(g => g.mode).state(Mode.Patrol, { simulate: g => g.patrol() })...`: the enum field that holds
-     * the state, and each state's methods (notes/state-machines.md)
+     * the state, and each state's methods
      */
     private parseStateMachines(): void {
         for (const { cls, node, name } of this.pendingStateMachines) {

@@ -11,6 +11,8 @@ export interface BuildServerOptions {
     readonly tickRate?: number;
     /** Most players in a match. Default: 16. */
     readonly maxPlayers?: number;
+    /** Seconds a silent player stays in the match before the server drops them. Default: 5. */
+    readonly timeout?: number;
     /** Seconds of collider history for lag compensation. `0` turns it off. */
     readonly maxRewind?: number;
     /** Move the match to another player when the host leaves. */

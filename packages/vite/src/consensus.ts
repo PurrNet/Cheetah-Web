@@ -1,4 +1,4 @@
-// The builds a project's Consensus rooms take (notes/standalone-consensus.md): registered with purrnet.dev by the dev
+// The builds a project's Consensus rooms take: registered with purrnet.dev by the dev
 // server, as a page opens a room, and by `vite build`, as it builds. Sent with the account signed in on this machine, or
 // on a build machine with the project's publisher token. The page never has either.
 

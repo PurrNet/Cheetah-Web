@@ -1,4 +1,4 @@
-// Edits in every dev server's page of a match (notes/shared-play.md), the page's side of it, which the dev server alone
+// Edits in every dev server's page of a match, the page's side of it, which the dev server alone
 // puts in: what the match says goes to the dev server's `purr edits` (edits.ts), and what that answers goes into the
 // match, but for what is the page's own: a build started beside the running one and put in when the match says so, and
 // what its person is asked and told.

@@ -1,5 +1,5 @@
-// One program at a time: `<purr's folder>.lock`, which every engine's fetch of that purr holds while it fetches
-// (notes/frontends/purr-fetch.md, Between programs), and the system frees with its program. On Windows the file is open,
+// One program at a time: `<purr's folder>.lock`, which every engine's fetch of that purr holds while it fetches,
+// and the system frees with its program. On Windows the file is open,
 // shared with nobody, and gone as it's closed; elsewhere it's under flock(2), and stays.
 import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";

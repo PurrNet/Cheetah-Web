@@ -1,4 +1,4 @@
-// Who joins, where the game names an authenticator (purr({ authenticator }), notes/authentication.md): the match asks
+// Who joins, where the game names an authenticator (purr({ authenticator })): the match asks
 // this page for a proof as it joins, and for a check of each proof as it hosts (purr/embed.h, "Who the players are"),
 // and the game's class answers both. With none named nothing here runs.
 import { described, PurrError } from "./errors.js";

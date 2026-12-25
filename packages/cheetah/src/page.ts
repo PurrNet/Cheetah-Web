@@ -22,6 +22,8 @@ export interface PageCalls {
     correction_smoothing: [scale: number];
     network_supply: [supplied: number, datagram: number];
     tick_rate: [rate: number];
+    timeout: [seconds: number];
+    network_says_lost: [says: number];
     network_peer: [serial: number, peer: number, connected: number];
     network_self: [number: number];
     authenticates: [who: number];

@@ -1,5 +1,5 @@
 // A car's wheels on its model: each Physics3D.WheelCollider of a defineEntity that names a `mesh` moves the object of
-// that name in the car's model (notes/three/wheels.md). It's put where the frame has the wheel on its car, blended between
+// that name in the car's model. It's put where the frame has the wheel on its car, blended between
 // ticks, steered and rolled over the turn the model gave it, whatever is between it and the model.
 
 import { Object3D, PropertyBinding, Quaternion, Vector3 } from "three";

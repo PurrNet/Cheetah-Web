@@ -70,7 +70,7 @@ export interface Context {
 export interface Compile {
     readonly view: SimClass;
     readonly form: "entry" | "function" | "base";
-    /** The `@worker` that reaches this method, where it is checked as what a worker calls (notes/three/workers.md). */
+    /** The `@worker` that reaches this method, where it is checked as what a worker calls. */
     readonly worker?: SimMethod;
 }
 /** The components a function of `owner`'s is handed, in its parameters' order: its own first, then those above. */
@@ -187,7 +187,7 @@ export declare class Code {
     private findAllEntityOf;
     /**
      * `View(() => ...)`: an event the match sends at this line, carrying what the lambda reads of the match, which the
-     * page's copy of the lambda hears (notes/three/typescript.md).
+     * page's copy of the lambda hears.
      */
     private view;
     private expressionStatement;
@@ -208,6 +208,8 @@ export declare class Code {
     private ownReceiver;
     private requireTransform;
     private parentArgument;
+    /** Whether TypeScript has `node` be null or undefined here: `this.target`, and not `this.target!` or one it narrowed */
+    private absentToo;
     private hierarchyRead;
     private checkLocalWrites;
     private rotationChain;
@@ -279,7 +281,7 @@ export declare class Code {
     private listMethod;
     /**
      * `items.filter(x => x > 0)` and the others that take a function, which is written there: Purr's list has them as
-     * blocks, each the loop a person would write (notes/language/list-blocks.md), so nothing is called for an item.
+     * blocks, each the loop a person would write, so nothing is called for an item.
      */
     private listFunction;
     /**
@@ -344,7 +346,7 @@ export declare class Code {
      */
     private cameraMethod;
     /**
-     * `PlayerCamera.of(player)`: the camera every input carries (notes/player-camera.md), read from the player's input in
+     * `PlayerCamera.of(player)`: the camera every input carries, read from the player's input in
      * the world, so only where the match has it: a system's or a handler's own body, as purrc asks.
      */
     private playerCameraOf;
@@ -430,11 +432,11 @@ export declare class Code {
     private entityExpr;
     private geoMeshMethod;
     private geoBoundsMethod;
-    /** A behavior tree's run or reset on this entity (notes/behavior-trees.md). */
+    /** A behavior tree's run or reset on this entity. */
     private behaviorTreeCall;
     /** `Guard.tree.reset(other)`: that entity's place in the tree, through the World. */
     private resetOther;
-    /** A state machine's run, restart or ticksIn on this entity (notes/state-machines.md). */
+    /** A state machine's run, restart or ticksIn on this entity. */
     private stateMachineCall;
     /**
      * Where this entity keeps its place in a tree or a machine: a field of the component of the class that declares it,
@@ -445,7 +447,7 @@ export declare class Code {
     private formRun;
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
-     * default where the call leaves one out) to the page's method, on `self`'s object (notes/three/view-calls.md).
+     * default where the call leaves one out) to the page's method, on `self`'s object.
      */
     private viewCallSend;
     /** A method the match's code may call: one with no mark. */

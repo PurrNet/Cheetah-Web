@@ -12,6 +12,8 @@ export interface Settings {
     readonly tickRate?: number;
     /** Players a match takes (16 when left out). */
     readonly maxPlayers?: number;
+    /** Seconds a silent player stays in the match (5 when left out). */
+    readonly timeout?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
     /** Hand the match over to another peer when the host leaves. */
@@ -140,7 +142,7 @@ export interface Lowered {
     /** Binary asset files to write beside `game.purr` (e.g. `clips/*.clip` sampled from GLB/glTF). */
     readonly assets: ReadonlyMap<string, Uint8Array>;
     readonly assetSources: readonly string[];
-    /** Its `game.purr.map`: which TypeScript each of its lines came from (notes/language/lines-map.md). */
+    /** Its `game.purr.map`: which TypeScript each of its lines came from. */
     readonly map: string;
     readonly problems: readonly Problem[];
     /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
@@ -176,7 +178,7 @@ export declare class Frontend {
     lower(settings: Settings, shared?: Shared): Lowered;
 }
 /**
- * The game's Purr, and its map, by which purr speaks of the TypeScript (notes/language/lines-map.md): each left alone where
+ * The game's Purr, and its map, by which purr speaks of the TypeScript: each left alone where
  * it's as it was. `setting` finds the config's own line of one of the simulation's settings, which no simulated class wrote.
  */
 export declare function writePurr(folder: string, lowered: Lowered, setting: (key: string) => Origin | null): void;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// purr-server: build and run a native headless dedicated server for a PurrNet Web project (notes/three/server.md).
+// purr-server: build and run a native headless dedicated server for a PurrNet Web project.
 
 import { buildDedicatedServer, spawnDedicatedServer } from "../dist/server.js";
 
@@ -9,8 +9,8 @@ Usage:
   purr-server build [options]
   purr-server run [options]
 
-Build and run read title, tickRate, maxPlayers, maxRewind, hostMigration and
-authenticator from purr(...) in vite.config. Explicit options override them.
+Build and run read title, tickRate, maxPlayers, timeout, maxRewind, hostMigration
+and authenticator from purr(...) in vite.config. Explicit options override them.
 
 Build options:
   --root <dir>          Project folder containing tsconfig.json (default: .)

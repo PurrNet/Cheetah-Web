@@ -8,7 +8,7 @@ import { u32 } from "./page.js";
 const ROW_WORDS = ROW / 4;
 const FLAGS = 4, PARENT = 6;
 /**
- * Where the header and a component's section have a stamp (notes/language/embed-packet-kept.md): the program's number
+ * Where the header and a component's section have a stamp: the program's number
  * for the entity rows and for the section, the same as in a packet read before only where the bytes are. 0 says nothing.
  */
 const ENTITIES_STAMP = 44, SECTION_STAMP = 20;

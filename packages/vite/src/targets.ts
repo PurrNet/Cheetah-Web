@@ -1,4 +1,4 @@
-// Written by tools/targets.mjs from notes/frontends/targets.json: change the list, and run it.
+// Written by tools/targets.mjs from frontends/targets.json: change the list, and run it.
 
 /** A system a dedicated server is built for, with its CPU, purr's option for it and the systems it's built on. */
 export interface ServerTarget {

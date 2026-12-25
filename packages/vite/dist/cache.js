@@ -2,15 +2,16 @@
 // starts on a project whose TypeScript, tsconfig, shared libraries, settings and toolchain didn't change since it
 // last built takes the lowering from there and skips purr web, which the module in `out` already has. A new process
 // otherwise type-checks the whole program again (Three.js's types with it), ~1.5 s, and runs purr web, ~0.5 s,
-// to write what's there already (notes/three/vite.md, Build cache).
+// to write what's there already.
 //
 // What a build read is each file of its TypeScript program (the project's own by their text's hash; what's installed
 // in node_modules by size and time, as a package changes only by being installed again), tsconfig's root files, the
 // animator assets it sampled, and this package's own code.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { replaceFile } from "./files.js";
 const VERSION = 1;
 /** This package's own code: a new version of it lowers again. */
 const own = (() => {
@@ -100,7 +101,7 @@ export class BuildCache {
             mkdirSync(dirname(this.file), { recursive: true });
             const partial = `${this.file}.${process.pid}`;
             writeFileSync(partial, JSON.stringify(stored));
-            renameSync(partial, this.file);
+            replaceFile(partial, this.file);
         }
         catch {
             // A cache that can't be written only costs the next build its time

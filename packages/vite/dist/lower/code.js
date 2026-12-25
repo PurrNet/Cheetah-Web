@@ -1,4 +1,4 @@
-// A simulated method's body as Purr (notes/three/typescript.md, What it becomes): its statements and expressions, and
+// A simulated method's body as Purr: its statements and expressions, and
 // what it reaches, which says the parameters of the system, handler, command or function it becomes.
 import ts from "@typescript/typescript6";
 import { ownName } from "./classes.js";
@@ -126,7 +126,7 @@ const MATH = {
 };
 /** A list's methods that change it, each a statement of its own. */
 const LIST_CHANGES = new Set(["push", "pop", "shift", "splice", "sort"]);
-/** A list's methods that take a function, as they're written: each is a block of Purr's list (notes/language/list-blocks.md). */
+/** A list's methods that take a function, as they're written: each is a block of Purr's list. */
 const LIST_BLOCKS = {
     filter: "items.filter(x => x > 0)", some: "items.some(x => x > 0)", every: "items.every(x => x > 0)",
     find: "items.find(x => x > 0)", findIndex: "items.findIndex(x => x > 0)", map: "items.map(x => x * 2)",
@@ -159,8 +159,8 @@ const PLAYER_CAMERA_FIELDS = {
     size: ["orthographicSize", FLOAT],
 };
 /**
- * What an input's `sample` reads of `devices.camera` by Three.js's names: the camera every input carries
- * (notes/player-camera.md), as the page wrote it this frame (PurrCameraNow, which Sample takes as purrCameraNow).
+ * What an input's `sample` reads of `devices.camera` by Three.js's names: the camera every input carries,
+ * as the page wrote it this frame (PurrCameraNow, which Sample takes as purrCameraNow).
  */
 const DEVICE_CAMERA_READS = {
     position: ["PurrCameraPlace(purrCameraNow.camera)", VEC3],
@@ -1107,7 +1107,7 @@ export class Code {
     // ---------------------------------------------------------------------------------------------------- views
     /**
      * `View(() => ...)`: an event the match sends at this line, carrying what the lambda reads of the match, which the
-     * page's copy of the lambda hears (notes/three/typescript.md).
+     * page's copy of the lambda hears.
      */
     view(node, statement, indent) {
         const index = this.shownIndex.get(node);
@@ -1878,7 +1878,13 @@ export class Code {
         }
         const up = this.expression(node);
         this.requireTransform(up.type, node);
-        return up.code;
+        // Where TypeScript has it be null, that is a parent to give too, none: purrc is told it was thought of (Maybe)
+        return up.code !== "default" && this.absentToo(node) ? `Maybe(${up.code})` : up.code;
+    }
+    /** Whether TypeScript has `node` be null or undefined here: `this.target`, and not `this.target!` or one it narrowed */
+    absentToo(node) {
+        const type = this.checker.getTypeAtLocation(node), absent = ts.TypeFlags.Undefined | ts.TypeFlags.Null;
+        return (type.flags & absent) !== 0 || (type.isUnion() && type.types.some(t => (t.flags & absent) !== 0));
     }
     hierarchyRead(entity, name, node, own) {
         this.requireTransform(entity.type, node);
@@ -2596,7 +2602,7 @@ export class Code {
     }
     /**
      * `items.filter(x => x > 0)` and the others that take a function, which is written there: Purr's list has them as
-     * blocks, each the loop a person would write (notes/language/list-blocks.md), so nothing is called for an item.
+     * blocks, each the loop a person would write, so nothing is called for an item.
      */
     listFunction(list, name, node, want) {
         const type = list.type;
@@ -3172,11 +3178,7 @@ export class Code {
         if (local) {
             if (local.optional) {
                 // TypeScript narrowed it past a check (`if (p)`, `!== undefined`): its value
-                const narrowed = this.checker.getTypeAtLocation(node);
-                const absent = ts.TypeFlags.Undefined | ts.TypeFlags.Null;
-                const maybeAbsent = (narrowed.flags & absent) !== 0
-                    || (narrowed.isUnion() && narrowed.types.some(t => (t.flags & absent) !== 0));
-                if (!maybeAbsent)
+                if (!this.absentToo(node))
                     return { code: `${local.purr}!`, type: local.type };
                 return { code: local.purr, type: local.type, optional: local.optional };
             }
@@ -4075,7 +4077,8 @@ export class Code {
                 const keep = stays ? this.typed(stays, BOOL) : "true";
                 if (keep === "true")
                     this.checkLocalWrites(node, object, parent);
-                return { code: `${child.code}.SetParent(${up}${keep === "true" ? "" : ", " + keep})`, type: VOID };
+                const asked = callee.questionDotToken ? `Maybe(${child.code})` : child.code;
+                return { code: `${asked}.SetParent(${up}${keep === "true" ? "" : ", " + keep})`, type: VOID };
             }
             if (object.kind === ts.SyntaxKind.SuperKeyword && !this.isInput)
                 return this.superCall(name, node);
@@ -4142,10 +4145,12 @@ export class Code {
                 this.args(node, 0);
                 return { code: `("" + (${this.operand(value, value.type, object)}))`, type: TEXT };
             }
+            // `target?.destroy();`: `?.` is the test, so purrc is told of it (Maybe)
+            const asked = callee.questionDotToken ? `Maybe(${value.code})` : value.code;
             if (value.type.k === "defined") {
                 if (name === "destroy") {
                     this.args(node, 0);
-                    return { code: `${value.code}.Destroy()`, type: VOID };
+                    return { code: `${asked}.Destroy()`, type: VOID };
                 }
                 if (name === "snap") {
                     this.snapHere(node);
@@ -4155,16 +4160,16 @@ export class Code {
                 if (name === "send")
                     return this.sendEvent(node, value.code);
                 if (name === "giveOwnership")
-                    return this.ownershipCall(value.code, node, true);
+                    return this.ownershipCall(asked, node, true);
                 if (name === "removeOwnership")
-                    return this.ownershipCall(value.code, node, false);
+                    return this.ownershipCall(asked, node, false);
                 throw this.refuse("PTS0002", callee.name, `${value.type.of.name} has no method ${name}. Call a component's method, like item.crate.method(), ` +
                     "or destroy, snap, send, giveOwnership or removeOwnership.");
             }
             if (value.type.k === "entity") {
                 if (name === "destroy") {
                     this.args(node, 0);
-                    return { code: `${value.code}.Destroy()`, type: VOID };
+                    return { code: `${asked}.Destroy()`, type: VOID };
                 }
                 if (name === "snap") {
                     this.snapHere(node);
@@ -4174,9 +4179,9 @@ export class Code {
                 if (name === "send")
                     return this.sendEvent(node, value.code);
                 if (name === "giveOwnership")
-                    return this.ownershipCall(value.code, node, true);
+                    return this.ownershipCall(asked, node, true);
                 if (name === "removeOwnership")
-                    return this.ownershipCall(value.code, node, false);
+                    return this.ownershipCall(asked, node, false);
                 const of = value.type.of ?? this.narrowedAny(object);
                 const cls = of ? this.narrowed(object, of) : null;
                 if (cls && this.tree.method(name, cls)) {
@@ -4251,7 +4256,7 @@ export class Code {
         throw this.refuse("PTS0002", node.expression, `The camera has getWorldDirection(), pointerRay() and screenToWorld(point, depth), not ${name}`);
     }
     /**
-     * `PlayerCamera.of(player)`: the camera every input carries (notes/player-camera.md), read from the player's input in
+     * `PlayerCamera.of(player)`: the camera every input carries, read from the player's input in
      * the world, so only where the match has it: a system's or a handler's own body, as purrc asks.
      */
     playerCameraOf(callee, node) {
@@ -5698,6 +5703,7 @@ export class Code {
                 this.customSupport.set(fn, [
                     `void ${fn}(mut World world, Entity e, ${purrArgType} val)`,
                     "{",
+                    "    Expected(e);",
                     "    if (world.Has<Visibility>(e))",
                     "    {",
                     `        world.Edit<Visibility>(e, v) { v.Set<${cls.name}>(val); }`,
@@ -5725,6 +5731,7 @@ export class Code {
                 this.customSupport.set(fn, [
                     `void ${fn}(mut World world, Entity e)`,
                     "{",
+                    "    Expected(e);",
                     "    if (world.Has<Visibility>(e))",
                     "    {",
                     `        world.Edit<Visibility>(e, v) { v.Reset<${cls.name}>(); }`,
@@ -6065,7 +6072,7 @@ export class Code {
             return { code: `${value.code}.Extents()`, type: VEC3 };
         throw this.refuse("PTS0002", node, `Geometry.Bounds has no method ${name}. Use center() or extents().`);
     }
-    /** A behavior tree's run or reset on this entity (notes/behavior-trees.md). */
+    /** A behavior tree's run or reset on this entity. */
     behaviorTreeCall(bt, name, node) {
         if (name === "reset" && node.arguments.length === 1 && node.arguments[0].kind !== ts.SyntaxKind.ThisKeyword) {
             return this.resetOther(bt, node.arguments[0], node);
@@ -6095,7 +6102,7 @@ export class Code {
         this.edits.push(this.edit(bt.owner.name, this.cast(other.code, cls, bt.owner), edit));
         return { code: `${edit}.${bt.place}.Reset()`, type: VOID };
     }
-    /** A state machine's run, restart or ticksIn on this entity (notes/state-machines.md). */
+    /** A state machine's run, restart or ticksIn on this entity. */
     stateMachineCall(sm, name, node) {
         const place = this.formPlace(sm, name, node, `To change another entity's state, set its ${sm.field} field.`);
         if (name === "restart")
@@ -6145,7 +6152,7 @@ export class Code {
     }
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
-     * default where the call leaves one out) to the page's method, on `self`'s object (notes/three/view-calls.md).
+     * default where the call leaves one out) to the page's method, on `self`'s object.
      */
     viewCallSend(method, node, self) {
         const root = viewCallRoot(method);
@@ -6852,6 +6859,7 @@ export const SUPPORT = {
     purrVisSetGroup: [
         "void purrVisSetGroup(mut World world, Entity e, VisibilityGroup g)",
         "{",
+        "    Expected(e);",
         "    if (world.Has<Visibility>(e))",
         "    {",
         "        world.Edit<Visibility>(e, v) { v.group = g; }",

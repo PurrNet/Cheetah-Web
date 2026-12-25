@@ -1,4 +1,4 @@
-// The simulated classes of a TypeScript program, as the lowering reads them (notes/three/typescript.md): each class
+// The simulated classes of a TypeScript program, as the lowering reads them: each class
 // that extends Simulated or Input, its fields, statics and methods, and what each method is.
 import ts from "@typescript/typescript6";
 import { BUILTIN, ENGINE, GENERIC, LEADING, WORDS } from "./words.g.js";
@@ -238,7 +238,7 @@ export function docOf(node) {
         return "";
     return docs.map(d => (typeof d.comment === "string" ? d.comment : ts.getTextOfJSDocComment(d.comment) ?? "")).join("\n").trim();
 }
-// A name a developer gave, as Purr has it (words.g.ts, notes/spec.md, Names that are words). Purr takes any ASCII
+// A name a developer gave, as Purr has it (words.g.ts). Purr takes any ASCII
 // identifier: one of its words is `@fail`, which it, its schema and its messages call `fail`. What the language has
 // built in shares its names with types and locals, which get a _ there.
 /** What a type or a local can't be called: Purr's built-in types and groups, and what every match declares. */

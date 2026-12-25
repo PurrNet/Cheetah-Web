@@ -18,19 +18,12 @@ export declare class Edits {
     private count;
     private tool;
     private command;
-    /** The line that says what the last build is of, and whether the sources there are that build's. */
+    /** The line that says where the last build is. */
     private last;
-    private fits;
     private reload;
     constructor(purrFolder: string, warn: (text: string) => void);
-    /** purr starts on the project's sources, which are as they'll be built. */
-    building(): void;
-    /** The project was built, by this process or by its last one, and its pages hear of it next... */
+    /** The project was built, by this process or by its last one, and its pages hear of it next. */
     built({ command, source, out, packageArgs }: Building): void;
-    /** ...or has errors. */
-    failed(): void;
-    /** The sources are the last build's again, with nothing to build. */
-    unchanged(): void;
     /** Whether this dev server made a build of this simulation. */
     knows(simulation: string): boolean;
     serve(server: ViteDevServer, reload: (client: WebSocketClient) => void): void;

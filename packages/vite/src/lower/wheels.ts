@@ -1,4 +1,4 @@
-// Physics3D.WheelCollider in simulated TypeScript, on the Box3D package's Wheel (notes/three/wheels.md): what each of its
+// Physics3D.WheelCollider in simulated TypeScript, on the Box3D package's Wheel: what each of its
 // members is of the Wheel, held to what Unity holds it to, and the parts of a wheel that are values of their own.
 //
 // A wheel is a part of its car: an entity of its own (Box3D.Part, Box3D.Wheel), which the car's `PurrWheel_<name>`

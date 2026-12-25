@@ -1,4 +1,4 @@
-// Shows a match with a renderer's own models, whichever renderer it is (notes/three/renderers.md). Each entity of a
+// Shows a match with a renderer's own models, whichever renderer it is. Each entity of a
 // component the page gives a model for gets one, made once when it's first seen, placed where the match has it every
 // frame (its Transform, blended between ticks), under its parent's model where it has a parent, and taken away when it's
 // gone. A renderer's binding (@purrnet/three) extends this with what only it knows: how its models are put in each

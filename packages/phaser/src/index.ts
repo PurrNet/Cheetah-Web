@@ -1,4 +1,4 @@
-// @purrnet/phaser: a PurrNet Cheetah game shown with Phaser (notes/three/renderers.md). Which entity has which model, its
+// @purrnet/phaser: a PurrNet Cheetah game shown with Phaser. Which entity has which model, its
 // parents and its place each frame are @purrnet/cheetah/binding's ModelSimulation, the same for every renderer. What's
 // here is Phaser's own: its scene and the scene's end, game objects that hold no children, pixels with y down, and its
 // main camera. Phaser itself is imported for its types alone: everything is reached through the page's own scene.

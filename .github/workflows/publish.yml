@@ -1,5 +1,5 @@
-# Cheetah-Web's own workflow, laid here by each release of PurrNet/Cheetah (web/release in that repository; its
-# notes/release.md): a release's tag publishes each package of packages/ to npm at the version the release wrote, those
+# Cheetah-Web's own workflow, laid here by each release of PurrNet/Cheetah (web/release in
+# that repository): a release's tag publishes each package of packages/ to npm at the version the release wrote, those
 # another depends on first. A package already on npm at that version is passed over, so running it again is safe.
 name: Publish to npm
 

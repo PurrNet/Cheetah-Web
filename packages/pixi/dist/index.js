@@ -1,4 +1,4 @@
-// @purrnet/pixi: a PurrNet Cheetah game shown with PixiJS (notes/three/renderers.md). Which entity has which model, its
+// @purrnet/pixi: a PurrNet Cheetah game shown with PixiJS. Which entity has which model, its
 // parents and its place each frame are @purrnet/cheetah/binding's ModelSimulation, the same for every renderer. What's
 // here is PixiJS's own: its scene, its Containers, pixels with y down, and where the scene is as a camera.
 //

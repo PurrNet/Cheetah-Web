@@ -16,6 +16,8 @@ export interface PurrOptions {
     readonly tickRate?: number;
     /** Most players in a match. Default: 16. */
     readonly maxPlayers?: number;
+    /** Seconds a silent player stays in the match before they're dropped, and that players wait for a silent host. Default: 5. */
+    readonly timeout?: number;
     /** Seconds of collider history for lag compensation. `0` turns it off. */
     readonly maxRewind?: number;
     /** Move the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state. */

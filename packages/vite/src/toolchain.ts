@@ -1,7 +1,7 @@
 // Which purr builds the game: the one given to this one build (purr-server --purr), then the one the environment names
 // (PURR_COMMAND, then PURR: a run's, so before what the project's files say), then the one the plugin's options name,
 // then this package's own (the one its purr.json names, fetched once a machine and version into the folder every engine's
-// package keeps its own in: notes/frontends/purr-fetch.md), then, only where the package names none (a checkout's), the
+// package keeps its own in), then, only where the package names none (a checkout's), the
 // `purr` on PATH.
 
 import { spawn } from "node:child_process";

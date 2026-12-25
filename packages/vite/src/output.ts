@@ -1,6 +1,6 @@
-// A run of purr, and what it says (`--messages json`, notes/messages.md): one JSON object a line, each message at the
+// A run of purr, and what it says (`--messages json`): one JSON object a line, each message at the
 // developer's own file. An error or a warning is what needs fixing; the rest is progress, which nobody needs to read
-// (AGENTS.md: the console is for what needs fixing).
+// (the console is for what needs fixing).
 
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
@@ -49,7 +49,7 @@ export function filesRead(read: Read): string[] {
     return files;
 }
 
-/** A line of purr's (notes/messages.md), as far as it's read here. */
+/** A line of purr's, as far as it's read here. */
 interface Event {
     readonly event: "progress" | "message" | "end";
     readonly severity: "error" | "warning" | "info";

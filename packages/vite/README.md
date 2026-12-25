@@ -23,6 +23,7 @@ export default defineConfig({
 | `maxPlayers` | `16` | Most players in a match, the host included. The next one to join is refused with the reason `"full"` |
 | `title` | `package.json`'s `name` | The game's name |
 | `mode` | `"debug"` for `vite dev`, `"distribution"` for `vite build` | `"debug"`, `"release"` (optimized, keeps names) or `"distribution"` (optimized and smallest) |
+| `timeout` | `5` | Seconds a silent player stays in the match before they're dropped, and that players wait for a silent host. A whole number from 2 to 3600 |
 | `maxRewind` | `0` (off) | Seconds of collider history for lag compensation (`{ rewind: true }` on bodies and queries) |
 | `hostMigration` | `false` | Moves the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state (`Visibility`, `Chunks`) |
 | `authenticator` | none: anyone may join | The module that checks who joins, like `"./src/auth.ts"`, exporting a class that extends `MatchAuthenticator` ([Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)). Dedicated servers use the same one |
@@ -55,8 +56,8 @@ Keep the generated file out of source control. The shared code runs in the simul
 
 ## Matching the browser build
 
-`npx purr-server build` and `npx purr-server run` read `title`, `tickRate`, `maxPlayers`, `maxRewind`,
-`hostMigration` and `authenticator` from the production build's `purr(...)` in Vite config.
+`npx purr-server build` and `npx purr-server run` read `title`, `tickRate`, `maxPlayers`, `timeout`,
+`maxRewind`, `hostMigration` and `authenticator` from the production build's `purr(...)` in Vite config.
 Explicit command-line or `buildDedicatedServer` options take precedence. Keep the simulation settings
 identical on both sides so the server accepts the browser's build.
 

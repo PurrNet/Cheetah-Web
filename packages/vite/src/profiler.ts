@@ -1,5 +1,5 @@
-// Where the match's time goes, as a page of the dev server beside the schedule's (notes/three/profiler.md): what the
-// engine says of it (purr_embed_profile_window, notes/profiler.md), asked of the pages that play the game over the dev
+// Where the match's time goes, as a page of the dev server beside the schedule's: what the
+// engine says of it (purr_embed_profile_window), asked of the pages that play the game over the dev
 // server's own connection to each, so a phone's is seen as this machine's is. profiler-page.js draws it, and profiled.js,
 // in the game's page, answers.
 

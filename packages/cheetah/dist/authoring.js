@@ -1,4 +1,4 @@
-// What simulated TypeScript is written with (notes/three/typescript.md): a class that extends Simulated is one of the
+// What simulated TypeScript is written with: a class that extends Simulated is one of the
 // match's kinds of entity. Its fields are the match's state, its marked methods run in the match's ticks (lowered to
 // Purr by @purrnet/vite), and on the page an object of the class is one entity of the match, its fields read live.
 import { described, PurrError } from "./errors.js";

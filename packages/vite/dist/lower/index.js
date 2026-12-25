@@ -1,4 +1,4 @@
-// The TypeScript front end (notes/three/typescript.md): a project's simulated classes, read through TypeScript's own
+// The TypeScript front end: a project's simulated classes, read through TypeScript's own
 // checker, lowered to one Purr file that purr builds. Each Purr line knows the TypeScript it came from, and what the
 // lowering refuses is said at its TypeScript place. Also what the page's bundle keeps of each class (Binding).
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -222,7 +222,7 @@ function failed(file, code, message, line = 1, column = 1) {
         texts: new Map(), empty: true, loads: [], opensRooms: false };
 }
 /**
- * The game's Purr, and its map, by which purr speaks of the TypeScript (notes/language/lines-map.md): each left alone where
+ * The game's Purr, and its map, by which purr speaks of the TypeScript: each left alone where
  * it's as it was. `setting` finds the config's own line of one of the simulation's settings, which no simulated class wrote.
  */
 export function writePurr(folder, lowered, setting) {
@@ -326,6 +326,8 @@ class Writer {
             out.raw(1, `tickRate = ${this.settings.tickRate};`);
         if (this.settings.maxPlayers !== undefined)
             out.raw(1, `maxPlayers = ${this.settings.maxPlayers};`);
+        if (this.settings.timeout !== undefined)
+            out.raw(1, `timeout = ${this.settings.timeout};`);
         if (this.settings.maxRewind !== undefined && this.settings.maxRewind > 0)
             out.raw(1, `maxRewind = ${this.settings.maxRewind};`);
         if (this.settings.hostMigration)
@@ -448,7 +450,7 @@ class Writer {
         return out;
     }
     /**
-     * The structs the game's TypeScript declares (notes/three/structs.md), each as Purr's struct of the same name and
+     * The structs the game's TypeScript declares, each as Purr's struct of the same name and
      * fields. After every body, since a body's local may be the first to name one.
      */
     writeStructs() {
@@ -1087,7 +1089,7 @@ class Writer {
         out.line(0, "}", null);
     }
     /**
-     * A `@worker`: a worker another program starts (notes/language/embed-workers.md), which the page's binding does
+     * A `@worker`: a worker another program starts, which the page's binding does
      * with the values its call is given. Its body is simulated code that has only its parameters.
      */
     worker(method) {
@@ -1309,7 +1311,7 @@ class Writer {
         }
         if (each)
             order.unshift("Each");
-        // Which side of the physics and the animators' steps it's on, by what it does, is purrc's to say (notes/three/order.md)
+        // Which side of the physics and the animators' steps it's on, by what it does, is purrc's to say
         if (method.kind === "simulate")
             order.unshift(method.tick ? `Tick(${method.tick})` : "Tick");
         if (method.secret)
@@ -1358,7 +1360,7 @@ class Writer {
     }
     /**
      * Each behavior tree and state machine run in the match: `<Class>_<name>_Run`, a `tree` or a `machine` statement over
-     * the class's hidden field (notes/language/machines-and-trees.md), handed what the methods it runs need.
+     * the class's hidden field, handed what the methods it runs need.
      */
     writeForms() {
         const out = this.out;

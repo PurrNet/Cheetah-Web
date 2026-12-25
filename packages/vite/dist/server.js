@@ -1,4 +1,4 @@
-// Dedicated server workflow for Web games (notes/three/server.md): lowers a project's simulated TypeScript to Purr
+// Dedicated server workflow for Web games: lowers a project's simulated TypeScript to Purr
 // and builds a headless native dedicated server with `purr build --server --embedded-clients`, so browser clients
 // built by `purr web` share the exact same simulation identity and can connect over PurrLay or WebSocket.
 import { spawn } from "node:child_process";
@@ -163,6 +163,9 @@ function validateBuildOptions(options) {
     }
     if (options.maxPlayers !== undefined && (!Number.isInteger(options.maxPlayers) || options.maxPlayers < 1)) {
         throw new Error(`purr: maxPlayers must be a whole number from 1, got ${JSON.stringify(options.maxPlayers)}`);
+    }
+    if (options.timeout !== undefined && (!Number.isInteger(options.timeout) || options.timeout < 2 || options.timeout > 3600)) {
+        throw new Error(`purr: timeout must be a whole number of seconds from 2 to 3600, got ${JSON.stringify(options.timeout)}`);
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
         throw new Error(`purr: maxRewind must be a number of seconds of at least 0, got ${JSON.stringify(options.maxRewind)}`);

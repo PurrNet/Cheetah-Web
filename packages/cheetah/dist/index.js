@@ -1,6 +1,6 @@
-// @purrnet/cheetah: a PurrNet Cheetah game on a web page (notes/three/README.md). It draws nothing:
+// @purrnet/cheetah: a PurrNet Cheetah game on a web page. It draws nothing:
 // @purrnet/three shows the game with Three.js. Simulated classes are written with what's here
-// (notes/three/typescript.md) and lowered to the game by @purrnet/vite.
+// and lowered to the game by @purrnet/vite.
 export { Session, Simulation } from "./simulation.js";
 export { AuthenticationResult, MatchAuthenticator } from "./authentication.js";
 export { PurrError } from "./errors.js";

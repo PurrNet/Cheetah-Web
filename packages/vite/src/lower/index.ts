@@ -1,4 +1,4 @@
-// The TypeScript front end (notes/three/typescript.md): a project's simulated classes, read through TypeScript's own
+// The TypeScript front end: a project's simulated classes, read through TypeScript's own
 // checker, lowered to one Purr file that purr builds. Each Purr line knows the TypeScript it came from, and what the
 // lowering refuses is said at its TypeScript place. Also what the page's bundle keeps of each class (Binding).
 
@@ -58,6 +58,8 @@ export interface Settings {
     readonly tickRate?: number;
     /** Players a match takes (16 when left out). */
     readonly maxPlayers?: number;
+    /** Seconds a silent player stays in the match (5 when left out). */
+    readonly timeout?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
     /** Hand the match over to another peer when the host leaves. */
@@ -130,7 +132,7 @@ export interface Lowered {
     /** Binary asset files to write beside `game.purr` (e.g. `clips/*.clip` sampled from GLB/glTF). */
     readonly assets: ReadonlyMap<string, Uint8Array>;
     readonly assetSources: readonly string[];
-    /** Its `game.purr.map`: which TypeScript each of its lines came from (notes/language/lines-map.md). */
+    /** Its `game.purr.map`: which TypeScript each of its lines came from. */
     readonly map: string;
     readonly problems: readonly Problem[];
     /** Each file's simulated classes and defined entities, by the file's path as TypeScript has it. */
@@ -333,7 +335,7 @@ function failed(file: string, code: string, message: string, line = 1, column = 
 }
 
 /**
- * The game's Purr, and its map, by which purr speaks of the TypeScript (notes/language/lines-map.md): each left alone where
+ * The game's Purr, and its map, by which purr speaks of the TypeScript: each left alone where
  * it's as it was. `setting` finds the config's own line of one of the simulation's settings, which no simulated class wrote.
  */
 export function writePurr(folder: string, lowered: Lowered, setting: (key: string) => Origin | null): void {
@@ -435,6 +437,7 @@ class Writer {
         out.raw(1, `title = ${JSON.stringify(this.settings.title)};`);
         if (this.settings.tickRate !== undefined) out.raw(1, `tickRate = ${this.settings.tickRate};`);
         if (this.settings.maxPlayers !== undefined) out.raw(1, `maxPlayers = ${this.settings.maxPlayers};`);
+        if (this.settings.timeout !== undefined) out.raw(1, `timeout = ${this.settings.timeout};`);
         if (this.settings.maxRewind !== undefined && this.settings.maxRewind > 0) out.raw(1, `maxRewind = ${this.settings.maxRewind};`);
         if (this.settings.hostMigration) out.raw(1, "hostMigration = true;");
         out.raw(0, "}");
@@ -536,7 +539,7 @@ class Writer {
     }
 
     /**
-     * The structs the game's TypeScript declares (notes/three/structs.md), each as Purr's struct of the same name and
+     * The structs the game's TypeScript declares, each as Purr's struct of the same name and
      * fields. After every body, since a body's local may be the first to name one.
      */
     private writeStructs(): void {
@@ -1098,7 +1101,7 @@ class Writer {
     }
 
     /**
-     * A `@worker`: a worker another program starts (notes/language/embed-workers.md), which the page's binding does
+     * A `@worker`: a worker another program starts, which the page's binding does
      * with the values its call is given. Its body is simulated code that has only its parameters.
      */
     private worker(method: SimMethod): void {
@@ -1276,7 +1279,7 @@ class Writer {
             return;
         }
         if (each) order.unshift("Each");
-        // Which side of the physics and the animators' steps it's on, by what it does, is purrc's to say (notes/three/order.md)
+        // Which side of the physics and the animators' steps it's on, by what it does, is purrc's to say
         if (method.kind === "simulate") order.unshift(method.tick ? `Tick(${method.tick})` : "Tick");
         if (method.secret) order.push("Secret");
         if (order.length) out.line(0, `[${order.join(", ")}]`, method.node.name);
@@ -1320,7 +1323,7 @@ class Writer {
 
     /**
      * Each behavior tree and state machine run in the match: `<Class>_<name>_Run`, a `tree` or a `machine` statement over
-     * the class's hidden field (notes/language/machines-and-trees.md), handed what the methods it runs need.
+     * the class's hidden field, handed what the methods it runs need.
      */
     private writeForms(): void {
         const out = this.out;

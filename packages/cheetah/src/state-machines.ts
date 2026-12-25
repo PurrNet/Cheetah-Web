@@ -1,4 +1,4 @@
-// State machines for simulated TypeScript (packages/statemachines, notes/state-machines.md).
+// State machines for simulated TypeScript (packages/statemachines).
 
 import type { i32 } from "./math.js";
 import { simulatedOnly } from "./simulated-only.js";

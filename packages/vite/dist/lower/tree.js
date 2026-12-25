@@ -1,4 +1,4 @@
-// Classes under classes (notes/three/inheritance.md): who extends whom, which body a name runs for which class, and
+// Classes under classes: who extends whom, which body a name runs for which class, and
 // what that makes of the game's code. Every class is known when the game is built, so the pick is never made at run
 // time on the entity's own: an entry runs as one system for each set of classes its calls resolve the same for, a
 // method is compiled once for each such set, and a call through a reference tests the entity's class deepest first.

@@ -2,7 +2,7 @@
 
 # Which scenes a match plays
 
-> **Not in Web (Three.js) yet.** Owner decided (2026-12-10): no editor of our own for web; games spawn entities in code and read glTF only for simulation meshes.
+> **Not in Web (Three.js) yet.** There is no editor for the web: games spawn entities in code and read glTF only for simulation meshes.
 
 A scene with simulated objects in it is one of the match's scenes: every machine has the same ones loaded, and their
 simulated objects are the match's, placed as the scene places them, with the values you gave them in the Inspector.

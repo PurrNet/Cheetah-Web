@@ -1,4 +1,4 @@
-// Written by tools/fetch_words.mjs from notes/frontends/purr-fetch.json: change the table, and run it.
+// Written by tools/fetch_words.mjs from frontends/purr-fetch.json: change the table, and run it.
 /** What the fetch of the package's own purr counts by: the one table every engine's has. */
 export const rules = {
     attempts: 6,

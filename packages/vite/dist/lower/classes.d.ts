@@ -80,7 +80,7 @@ export declare class Classes {
     /** One of Physics3D's values that is a struct of the match's (a wheel's curve, spring or pose), by its declaration. */
     private ownStruct;
     /**
-     * The struct a type's name declares (notes/three/structs.md): `type Cell = { x: i32; y: i32 }`, or an interface of
+     * The struct a type's name declares: `type Cell = { x: i32; y: i32 }`, or an interface of
      * that shape. undefined for a name that is no such type; null after saying, at `at`, why a type of the game's
      * that isn't an object's can't be one.
      */
@@ -211,7 +211,7 @@ export declare class Classes {
     private isOwnTyped;
     /**
      * `StateMachine.of<T, S>(g => g.mode).state(Mode.Patrol, { simulate: g => g.patrol() })...`: the enum field that holds
-     * the state, and each state's methods (notes/state-machines.md)
+     * the state, and each state's methods
      */
     private parseStateMachines;
     /** `g => g.mode` where mode is a class above `cls`'s: that class and the field's name. */

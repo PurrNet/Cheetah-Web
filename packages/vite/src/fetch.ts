@@ -1,4 +1,4 @@
-// The package's own purr fetched (notes/three/purr-fetch.md), as every engine's package fetches its own: the archive into a
+// The package's own purr fetched, as every engine's package fetches its own: the archive into a
 // .part file, asked again from where it ends; its size and SHA-256 held to what the release names; unpacked into a
 // .unpacking folder; that folder renamed to the purr's, so a folder of that name is whole. One program does it at a time
 // (lock.ts). What it counts by and says is the one table every engine's has (fetch-words.ts).

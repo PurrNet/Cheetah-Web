@@ -1,6 +1,6 @@
-// @purrnet/three: a PurrNet Cheetah game shown with Three.js (notes/three/README.md). Which entity has which model, its
-// parents and its place each frame are @purrnet/cheetah/binding's ModelSimulation, the same for every renderer
-// (notes/three/renderers.md). What's here is Three.js's own: its scene, its objects and the camera it draws with.
+// @purrnet/three: a PurrNet Cheetah game shown with Three.js. Which entity has which model, its
+// parents and its place each frame are @purrnet/cheetah/binding's ModelSimulation, the same for every renderer.
+// What's here is Three.js's own: its scene, its objects and the camera it draws with.
 //
 //   const sim = await Simulation.load(game, { scene });
 //   sim.models(Runner, () => runnerModel.clone());

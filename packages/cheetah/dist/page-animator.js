@@ -1,6 +1,6 @@
 // The match's animator as the page has it (`hero.anim`, a @view's parameter): a PurrAnimator whose reads answer as the
 // last frame showed it, a blend included, from the fields its `view Shown` fills (packages/animator/animator.purr).
-// What changes it is the match's (animator.ts). notes/three/animator.md
+// What changes it is the match's (animator.ts).
 import { PurrAnimator } from "./animator.js";
 import { boundEntities } from "./authoring.js";
 import { PurrError } from "./errors.js";

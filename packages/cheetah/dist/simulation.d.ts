@@ -228,7 +228,7 @@ export declare class Simulation implements SimulatedHost {
     } | null;
     /** Where PurrPageCamera's fields are: toWorld0..3, position, forward, screen (-1 for one it hasn't). */
     private cameraOffsets;
-    /** Whether the game's inputs carry the page's camera (notes/player-camera.md). */
+    /** Whether the game's inputs carry the page's camera. */
     private sendsCamera;
     /** The camera last drawn with, as purr_embed_player_camera takes it, and whether there has been one. */
     private readonly playerCamera;
@@ -413,8 +413,8 @@ export declare class Simulation implements SimulatedHost {
     /** The named camera, as its world matrix was last worked out (as Three.js does to draw it). */
     private askNamedCamera;
     /**
-     * The camera every input carries, from the camera the page draws with, as the platform wants one said on every engine
-     * (notes/player-camera.md): its place; its turn by Unity's convention (looking along its +z, up its +y: a Three.js
+     * The camera every input carries, from the camera the page draws with, as the platform wants one said on every engine:
+     * its place; its turn by Unity's convention (looking along its +z, up its +y: a Three.js
      * camera's world quaternion times half a turn about its own y), as Three.js's Euler in the order 'YXZ' (pitch, yaw,
      * roll: Y times X times Z, as purr_euler_q puts them together, read back for Three.js by PurrCameraLookingBack) in
      * degrees; its lens. A Three.js camera's lens is its own numbers (`fov`, `aspect`, `near`, `far`, and for an

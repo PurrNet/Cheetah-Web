@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // purr-relay: Purr's own relay (relay/relay.mjs, copied into this package's relay/) on this machine, for matches on a
-// LAN or offline (notes/three/vite.md, "A relay on this machine"). It only introduces players: their packets then go
+// LAN or offline. It only introduces players: their packets then go
 // straight between their browsers over WebRTC. Pages load the game with `{ relay: "ws://<address>:<port>" }`.
 //
 //   npx purr-relay

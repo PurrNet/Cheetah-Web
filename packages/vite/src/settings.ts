@@ -41,7 +41,7 @@ export function settingOrigins(file: string | false | undefined, overrides?: Par
     };
 }
 
-const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "maxRewind", "hostMigration"]);
+const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration"]);
 
 /** The options the config's one call of purr() is written with. */
 function setupOf(file: string): ts.ObjectLiteralExpression | undefined {
@@ -78,12 +78,14 @@ export function simulationSettings(root: string, options: Partial<Settings>, def
     }
     const tickRate = options.tickRate ?? defaults.tickRate;
     const maxPlayers = options.maxPlayers ?? defaults.maxPlayers;
+    const timeout = options.timeout ?? defaults.timeout;
     const maxRewind = options.maxRewind ?? defaults.maxRewind;
     const hostMigration = options.hostMigration ?? defaults.hostMigration;
     return {
         title: title || "game",
         ...(tickRate !== undefined ? { tickRate } : {}),
         ...(maxPlayers !== undefined ? { maxPlayers } : {}),
+        ...(timeout !== undefined ? { timeout } : {}),
         ...(maxRewind !== undefined ? { maxRewind } : {}),
         ...(hostMigration !== undefined ? { hostMigration } : {}),
     };

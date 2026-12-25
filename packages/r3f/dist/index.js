@@ -1,5 +1,5 @@
 import { jsx as _jsx, Fragment as _Fragment, jsxs as _jsxs } from "react/jsx-runtime";
-// @purrnet/r3f: a PurrNet Cheetah game shown with React Three Fiber (notes/three/r3f.md). @purrnet/three does the showing:
+// @purrnet/r3f: a PurrNet Cheetah game shown with React Three Fiber. @purrnet/three does the showing:
 // each entity has a group it moves every frame. What's here is React's side: the match opens and closes with a component,
 // what an entity looks like is JSX put in its group, and a component renders again only when what it reads has changed.
 //

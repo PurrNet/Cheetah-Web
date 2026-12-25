@@ -1,4 +1,4 @@
-// Edits in every dev server's page of a match (notes/shared-play.md), the dev server's side of it. `purr edits` does the
+// Edits in every dev server's page of a match, the dev server's side of it. `purr edits` does the
 // work, one for every page, and this carries the lines between them: the page (edits-page.js) has the match, and
 // everything that goes between machines goes over the match's own connection.
 import { spawn } from "node:child_process";
@@ -19,39 +19,24 @@ export class Edits {
     count = 0;
     tool = null;
     command = "";
-    /** The line that says what the last build is of, and whether the sources there are that build's. */
+    /** The line that says where the last build is. */
     last = "";
-    fits = false;
     reload = () => { };
     constructor(purrFolder, warn) {
         this.purrFolder = purrFolder;
         this.warn = warn;
     }
-    /** purr starts on the project's sources, which are as they'll be built. */
-    building() {
-        this.fits = false;
-        this.tell("\tbuilding");
-    }
-    /** The project was built, by this process or by its last one, and its pages hear of it next... */
+    /** The project was built, by this process or by its last one, and its pages hear of it next. */
     built({ command, source, out, packageArgs }) {
         const simulation = simulationOf(readFileSync(join(out, "game.js"), "utf8"));
         if (simulation)
             this.made.add(simulation);
         this.command = command;
         this.last = ["", "built", source, out, ...packageArgs].join("\t");
-        this.fits = true;
         if (this.tool)
             this.tell(this.last);
         else if (this.pages.size)
             this.start();
-    }
-    /** ...or has errors. */
-    failed() {
-        this.tell("\tfailed");
-    }
-    /** The sources are the last build's again, with nothing to build. */
-    unchanged() {
-        this.fits = this.last !== "";
     }
     /** Whether this dev server made a build of this simulation. */
     knows(simulation) {
@@ -136,8 +121,7 @@ export class Edits {
             why = wrongIn(why).replace(/\.$/, "");
             this.warn(`the edits of this match's players aren't shared any more, as \`purr edits\` ended${why && `: ${why}`}. Reload the page and start the match again.`);
         });
-        if (this.fits)
-            this.tell(this.last);
+        this.tell(this.last);
     }
     heard(line) {
         const at = line.indexOf("\t"), client = this.pages.get(line.slice(0, at));

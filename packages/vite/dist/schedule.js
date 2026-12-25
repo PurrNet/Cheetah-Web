@@ -1,6 +1,6 @@
-// The game's schedule as purr prints it for a tool (`purr schedule --json`, notes/language/schedule-text.md), in the
+// The game's schedule as purr prints it for a tool (`purr schedule --json`), in the
 // TypeScript's own names: the dev server's page of it, whose names open the editor at their lines, and the hints of the
-// lines that keep a method on one thread (notes/three/schedule.md).
+// lines that keep a method on one thread.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { shown } from "./output.js";

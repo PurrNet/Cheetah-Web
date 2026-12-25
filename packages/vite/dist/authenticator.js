@@ -1,4 +1,4 @@
-// The game's authenticator (purr({ authenticator: "./src/auth.ts" }), notes/authentication.md) as the build puts it in
+// The game's authenticator (purr({ authenticator: "./src/auth.ts" })) as the build puts it in
 // two places: in the page, where the game's module names it, and beside a dedicated server, which has no JavaScript in
 // it: a program of its own, Node running the module and what it imports as one file, that the server starts and asks
 // (platform/src/authenticator.h).

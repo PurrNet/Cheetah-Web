@@ -283,7 +283,7 @@ class WorkQueue implements WorkerHost {
     get pending(): boolean { return this.works.size !== 0; }
 
     /**
-     * @internal SimulatedHost's: starts the game's worker `worker` with `values` (a class's `@worker`; notes/three/workers.md).
+     * @internal SimulatedHost's: starts the game's worker `worker` with `values` (a class's `@worker`).
      * Its inputs are written as the schema lays that worker's inputs out, as a command's values are.
      */
     startWork(worker: string, asking: string, values: Record<string, unknown>, written: Readonly<Record<string, string>>,
@@ -469,7 +469,7 @@ export class Simulation implements SimulatedHost {
     protected namedCamera: { readonly matrixWorld: { readonly elements: ArrayLike<number> }; readonly projectionMatrixInverse: { readonly elements: ArrayLike<number> } } | null = null;
     /** Where PurrPageCamera's fields are: toWorld0..3, position, forward, screen (-1 for one it hasn't). */
     private cameraOffsets: number[] = [];
-    /** Whether the game's inputs carry the page's camera (notes/player-camera.md). */
+    /** Whether the game's inputs carry the page's camera. */
     private sendsCamera = false;
     /** The camera last drawn with, as purr_embed_player_camera takes it, and whether there has been one. */
     private readonly playerCamera: PageCalls["player_camera"] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -1039,8 +1039,8 @@ export class Simulation implements SimulatedHost {
     }
 
     /**
-     * The camera every input carries, from the camera the page draws with, as the platform wants one said on every engine
-     * (notes/player-camera.md): its place; its turn by Unity's convention (looking along its +z, up its +y: a Three.js
+     * The camera every input carries, from the camera the page draws with, as the platform wants one said on every engine:
+     * its place; its turn by Unity's convention (looking along its +z, up its +y: a Three.js
      * camera's world quaternion times half a turn about its own y), as Three.js's Euler in the order 'YXZ' (pitch, yaw,
      * roll: Y times X times Z, as purr_euler_q puts them together, read back for Three.js by PurrCameraLookingBack) in
      * degrees; its lens. A Three.js camera's lens is its own numbers (`fov`, `aspect`, `near`, `far`, and for an

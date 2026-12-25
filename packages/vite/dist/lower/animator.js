@@ -1,6 +1,5 @@
 // `AnimatorController.define({ ... })` and the GLB clips it plays, read into what purr bakes: the rows, the checks of
 // the names the game's code uses and the events its clips send are purr's, the same for every engine
-// (notes/frontends/authored-content.md, compiler/src/bake_animators.h).
 import { dirname, resolve } from "node:path";
 import ts from "@typescript/typescript6";
 import { loadGlbRig, sampleGlbClip } from "./glb_anim.js";

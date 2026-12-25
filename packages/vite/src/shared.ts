@@ -2,9 +2,10 @@
 // and copies them beside game.purr, which they are compiled with. This has the page's part: what changed, whose the files
 // are, and the types the lowering reads.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "@typescript/typescript6";
+import { replaceFile } from "./files.js";
 import { filesRead, pathKey, PurrFailed, type Read, runPurr } from "./output.js";
 import { BOOL, FLOAT, INT, INT3, PLAYER, QUAT, TEXT, VEC2, VEC3, VOID, type PType } from "./lower/model.js";
 
@@ -144,7 +145,7 @@ function writeChanged(path: string, next: string): void {
     const temp = path + "." + randomUUID() + ".tmp";
     try {
         writeFileSync(temp, next);
-        renameSync(temp, path);
+        replaceFile(temp, path);
     } finally {
         rmSync(temp, { force: true });
     }

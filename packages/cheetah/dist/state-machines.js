@@ -1,4 +1,4 @@
-// State machines for simulated TypeScript (packages/statemachines, notes/state-machines.md).
+// State machines for simulated TypeScript (packages/statemachines).
 import { simulatedOnly } from "./simulated-only.js";
 /**
  * A state machine over an enum field of a `Simulated` class, declared as a `static readonly` field:

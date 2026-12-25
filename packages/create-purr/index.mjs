@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // npm create purr [folder]: a new Vite + TypeScript project with a PurrNet Cheetah game in it, drawn with Three.js or with
-// what `--renderer` names (notes/three/vite.md). A project is the folders `renderers` gives it: the page that draws
+// what `--renderer` names. A project is the folders `renderers` gives it: the page that draws
 // the game, then the game itself without the files the page has its own of, then what every project has (the Invite
 // button, and purrnet.dev's publish-game.mjs for `npm run share`). The 3D game is template-3d/ and the 2D one template-2d/,
 // whatever draws them. Its package.json is written here, with the versions of this release's packages.
