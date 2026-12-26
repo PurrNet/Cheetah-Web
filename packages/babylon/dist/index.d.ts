@@ -34,6 +34,7 @@ export declare class Simulation extends ModelSimulation<TransformNode> {
     protected detach(model: TransformNode): void;
     /** Its materials and textures stay: other models may have them too. */
     protected discard(model: TransformNode): void;
+    protected destroyed(model: TransformNode): boolean;
     protected move(model: TransformNode, x: number, y: number, z: number, qx: number, qy: number, qz: number, qw: number): void;
     protected resize(model: TransformNode, x: number, y: number, z: number): void;
     /** The joints of a loaded glTF are nodes in it, with their names. */

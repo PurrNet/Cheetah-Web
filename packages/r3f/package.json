@@ -1,8 +1,12 @@
 {
   "name": "@purrnet/r3f",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "description": "A PurrNet Cheetah game shown with React Three Fiber: components for each entity, moved to where the match has it without rendering React.",
   "license": "MIT",
+  "homepage": "https://purrnet.dev/docs/cheetah/three-js",
+  "repository": { "type": "git", "url": "git+https://github.com/PurrNet/Cheetah.git", "directory": "web/packages/r3f" },
+  "bugs": "https://github.com/PurrNet/Cheetah/issues",
+  "keywords": ["multiplayer", "netcode", "rollback", "prediction", "deterministic", "game", "networking", "react-three-fiber", "threejs", "purrnet"],
   "type": "module",
   "engines": { "node": ">=24.22.1" },
   "sideEffects": false,
@@ -18,8 +22,8 @@
     "README.md"
   ],
   "dependencies": {
-    "@purrnet/cheetah": "0.48.0",
-    "@purrnet/three": "0.48.0"
+    "@purrnet/cheetah": "0.49.0",
+    "@purrnet/three": "0.49.0"
   },
   "peerDependencies": {
     "@react-three/fiber": ">=9.0.0",

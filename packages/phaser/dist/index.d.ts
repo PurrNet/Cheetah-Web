@@ -46,6 +46,7 @@ export declare class Simulation extends ModelSimulation<Model> {
     private carrierOf;
     protected detach(model: Model): void;
     protected discard(model: Model): void;
+    protected destroyed(model: Model): boolean;
     protected move(model: Model, x: number, y: number, _z: number, qx: number, qy: number, qz: number, qw: number): void;
     protected resize(model: Model, x: number, y: number): void;
     /** What a model's children take from it, given to the Container that holds them for it. */

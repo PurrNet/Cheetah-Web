@@ -50,6 +50,7 @@ export class Simulation extends ModelSimulation {
     modelParent(model) { return model.parent; }
     attach(parent, model) { parent.addChild(model); }
     detach(model) { model.removeFromParent(); }
+    destroyed(model) { return model.destroyed; }
     move(model, x, y, _z, qx, qy, qz, qw) {
         model.position.set(x * this.pixelsPerUnit, -y * this.pixelsPerUnit);
         model.rotation = -Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)); // Its turn about z

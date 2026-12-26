@@ -35,6 +35,7 @@ export declare class Simulation extends ModelSimulation<Container> {
     protected modelParent(model: Container): Container | null;
     protected attach(parent: Container, model: Container): void;
     protected detach(model: Container): void;
+    protected destroyed(model: Container): boolean;
     protected move(model: Container, x: number, y: number, _z: number, qx: number, qy: number, qz: number, qw: number): void;
     protected resize(model: Container, x: number, y: number): void;
     /** A Container's name for the match's animator is its label. */

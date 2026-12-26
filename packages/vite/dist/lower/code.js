@@ -10,7 +10,10 @@ import { FRICTION_DEFAULTS, isWheel, SPRING_FIELDS, WHEEL_CHANGES, WHEEL_COMPONE
 function localPose(name) {
     return name === "localPosition" || name === "localRotation" || name === "localScale";
 }
-/** What a method's code reaches: its parameters in Purr. */
+/**
+ * What a method's own lines reach: its parameters in Purr, or what the function it becomes is given. What the methods
+ * it calls reach is theirs to say, and purrc's to carry here.
+ */
 export class Needs {
     self = 0;
     transform = 0;
@@ -22,8 +25,6 @@ export class Needs {
     timeScale = 0;
     chunksStreaming = 0;
     world = 0;
-    /** Components changed through World.Edit, including calls through other references. */
-    edits = new Set();
     /** The entity itself (this): a function is handed it. */
     entity = false;
     /** The components of the entity's other classes it reaches, those above the method's own or under it. */
@@ -35,20 +36,40 @@ export class Needs {
         if (reads || !this.queries.has(name))
             this.queries.set(name, reads);
     }
-    borrow(from) {
-        for (const [name, reads] of from.queries)
-            this.query(name, reads);
+    /** The queries its text goes through, in the order of their names. */
+    rows() {
+        return [...this.queries.keys()].sort()
+            .map(name => `query (${this.queries.get(name) ? `${name} purr${name}` : `with ${name}`}) purrAll${name}`);
     }
-    /** A helper borrows its caller's rows in the same order as its parameters. */
-    appendQueries(out, as) {
-        if (!this.queries.size)
-            return;
-        for (const name of [...this.queries.keys()].sort()) {
-            const arg = `purrAll${name}`;
-            out.push(as === "parameters"
-                ? `query (${this.queries.get(name) ? `${name} purr${name}` : `with ${name}`}) ${arg}`
-                : arg);
-        }
+    /** What is the match's own, whichever entity the code is for. */
+    match() {
+        const mut = (access) => access === 2 ? "mut " : "";
+        return [
+            ...this.time ? ["Time purrTime"] : [],
+            ...this.viewTime ? ["ViewTime purrViewTime"] : [],
+            ...this.timeScale ? [`${mut(this.timeScale)}Time.Scale purrTimeScale`] : [],
+            ...this.chunksStreaming ? [`${mut(this.chunksStreaming)}Chunks.Streaming purrChunksStreaming`] : [],
+            ...this.physics ? [`${mut(this.physics)}Physics purrPhysics`] : [],
+            ...[...this.statics.keys()].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+                .map(s => `${mut(this.statics.get(s))}${s.staticsName} purr${s.name}Statics`),
+            ...this.rows(),
+            ...this.world ? [`${mut(this.world)}World purrWorld`] : [],
+        ];
+    }
+    /** The components of the entity the code is of, by its class's name for each: the method's own class's first. */
+    entitys(owner) {
+        const mut = (access) => access === 2 ? "mut " : "";
+        return [
+            ...componentsOf(this, owner).map(([c, access]) => `${mut(access)}${c.name} ${componentName(c, owner)}`),
+            ...this.transform ? [`${mut(this.transform)}Transform purrTransform`] : [],
+            ...this.body ? [`${mut(this.body)}Body purrBody`] : [],
+            ...this.capsule ? [`${mut(this.capsule)}Capsule purrCapsule`] : [],
+        ];
+    }
+    /** A function's `given` clause: nothing where its text reaches nothing. */
+    clause(owner, own = []) {
+        const given = [...this.entitys(owner), ...own, ...this.entity ? [`Entity<${owner.name}> purrEntity`] : [], ...this.match()];
+        return given.length ? ` given (${given.join(", ")})` : "";
     }
     /** Sibling / ECS component parameters read (1) or written (2) by this method, keyed by TS parameter name. */
     paramAccess = new Map();
@@ -88,19 +109,10 @@ export class Needs {
         this.self = this.transform = this.body = this.capsule = this.physics = this.timeScale = this.chunksStreaming = 0;
         this.world = 0;
         this.time = this.viewTime = this.entity = false;
-        this.edits.clear();
         this.components.clear();
         this.statics.clear();
         this.queries.clear();
         this.attachParts.clear();
-    }
-    key() {
-        return [this.self, this.transform, this.body, this.capsule, this.physics, this.time, this.viewTime, this.timeScale,
-            this.chunksStreaming, this.world, this.entity, [...this.edits].sort().join(";"),
-            this.queries.size ? [...this.queries].map(([name, reads]) => name + Number(reads)).sort().join(";") : "",
-            [...this.statics].map(([c, a]) => c.name + a).sort().join(),
-            [...this.components].map(([c, a]) => c.name + a).sort().join(";"),
-            [...this.paramAccess].map(([p, a]) => p + a).sort().join(";")].join();
     }
 }
 /** `!code`, as short as it's said. */
@@ -178,61 +190,14 @@ function depthOf(cls) {
         n++;
     return n;
 }
-/** The components a function of `owner`'s is handed, in its parameters' order: its own first, then those above. */
-export function componentsOf(needs, owner) {
+/** The components of the entity a method of `owner`'s names: its own first, then those above. */
+function componentsOf(needs, owner) {
     const rest = [...needs.components].sort(([a], [b]) => depthOf(a) - depthOf(b) || (a.name < b.name ? -1 : 1));
     return needs.self ? [[owner, needs.self], ...rest] : rest;
 }
 /** A component's parameter in a method of `owner`'s: its own is purrSelf, another class's purrUnit. */
 export function componentName(cls, owner) {
     return cls === owner ? "purrSelf" : `purr${cls.name}`;
-}
-export function mergeNeeds(into, from) {
-    into.borrow(from);
-    for (const name of from.edits)
-        into.edits.add(name);
-    into.self = Math.max(into.self, from.self);
-    into.transform = Math.max(into.transform, from.transform);
-    into.body = Math.max(into.body, from.body);
-    into.capsule = Math.max(into.capsule, from.capsule);
-    into.physics = Math.max(into.physics, from.physics);
-    into.time ||= from.time;
-    into.viewTime ||= from.viewTime;
-    into.timeScale = Math.max(into.timeScale, from.timeScale);
-    into.chunksStreaming = Math.max(into.chunksStreaming, from.chunksStreaming);
-    into.world = Math.max(into.world, from.world);
-    into.entity ||= from.entity;
-    for (const [c, a] of from.components)
-        into.component(c, a);
-    for (const [s, a] of from.statics)
-        into.static(s, a);
-}
-/** What a call through a reference that tests the entity's class reaches: what each case's body does. */
-export function anyNeeds(dispatch, helperNeeds) {
-    const needs = new Needs();
-    let writes = false;
-    let world = 1;
-    for (const c of dispatch.cases) {
-        const n = helperNeeds.get(c.variant.key) ?? new Needs();
-        needs.borrow(n);
-        for (const name of n.edits)
-            needs.edits.add(name);
-        for (const [cls, access] of componentsOf(n, c.variant.method.owner)) {
-            if (access === 2)
-                needs.edits.add(cls.name);
-        }
-        writes ||= n.self === 2 || n.transform === 2 || n.body === 2 || n.capsule === 2 || [...n.components.values()].includes(2);
-        needs.time ||= n.time;
-        needs.viewTime ||= n.viewTime;
-        needs.timeScale = Math.max(needs.timeScale, n.timeScale);
-        needs.chunksStreaming = Math.max(needs.chunksStreaming, n.chunksStreaming);
-        needs.physics = Math.max(needs.physics, n.physics);
-        for (const [s, a] of n.statics)
-            needs.static(s, a);
-        world = Math.max(world, n.world);
-    }
-    needs.world = writes ? 2 : world;
-    return { needs, writes };
 }
 /** Lowers one method's body into `out`, at `indent`, and says what it reached. */
 export class Code {
@@ -253,8 +218,8 @@ export class Code {
     temps = 0;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     statementCall = null;
-    /** What `other?.look();` asks first, where no Edit of the call's does. */
-    statementTest = null;
+    /** The call of an async method `await` is before. */
+    awaited = null;
     /** The Edits that call asked for, which the statement wraps it in. */
     edits = [];
     inHelper;
@@ -262,7 +227,6 @@ export class Code {
     checker;
     classes;
     tree;
-    helperNeeds;
     /** The entities whose starting value was refused (`const car = Car.spawn({ wrong })`), of which nothing is known. */
     unknown = new Set();
     shownIndex;
@@ -281,50 +245,12 @@ export class Code {
     hasMatchedEntity;
     /** Nesting depth of `for (... of Foo.findAll())` query loops (Purr forbids `await` inside query loops). */
     inQueryLoop = 0;
-    rows = [];
-    edited(name) {
-        this.needs.edits.add(name);
-        // Any handle of this class could name the current row, including an inner query's.
-        for (const row of this.rows)
-            if (row.cls.name === name)
-                row.edited = true;
-    }
     edit(name, entity, local) {
-        this.edited(name);
         return `purrWorld.Edit<${name}>(${entity}, ${local})`;
     }
     readRow(row) {
-        if (row.edited)
-            return `purrWorld.Get<${row.cls.name}>(${row.name}.entity)`;
-        if (row.nested) {
-            row.nested.used = true;
-            return `\0${row.name}\0`;
-        }
         this.needs.query(row.cls.name, true);
         return `${row.name}.purr${row.cls.name}`;
-    }
-    // An inner loop can come back to a read before its first write. Defer just those outer
-    // bindings until the loop is lowered. NUL can't occur in emitted identifiers or escaped text.
-    nestedLoop(node, indent) {
-        const pending = this.rows.filter(row => !row.edited && !row.nested);
-        const first = this.out.lines.length;
-        for (const row of pending)
-            row.nested = { used: false };
-        try {
-            this.statementOf(node, indent);
-        }
-        finally {
-            for (const row of pending) {
-                const used = row.nested.used;
-                delete row.nested;
-                if (!used)
-                    continue;
-                const current = this.readRow(row);
-                for (let i = first; i < this.out.lines.length; i++) {
-                    this.out.lines[i] = this.out.lines[i].replaceAll(`\0${row.name}\0`, current);
-                }
-            }
-        }
     }
     /** The function given to a list's method, while its body is lowered: what its `return`s give (listBlock). */
     block = null;
@@ -340,7 +266,6 @@ export class Code {
         this.checker = ctx.checker;
         this.classes = ctx.classes;
         this.tree = ctx.tree;
-        this.helperNeeds = ctx.helperNeeds;
         this.shownIndex = ctx.shownIndex;
         this.support = ctx.support;
         this.customSupport = ctx.customSupport;
@@ -405,11 +330,7 @@ export class Code {
     }
     // ---------------------------------------------------------------------------------------------------- statements
     statement(node, indent) {
-        if (this.rows.length && (ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node))) {
-            this.nestedLoop(node, indent);
-        }
-        else
-            this.statementOf(node, indent);
+        this.statementOf(node, indent);
         if (this.worker)
             this.alone(node);
     }
@@ -952,8 +873,7 @@ export class Code {
         this.out.line(indent, `foreach (var ${row} in purrAll${cls.name})`, node);
         this.out.line(indent, "{", null);
         this.inQueryLoop++;
-        const binding = { name: row, cls, edited: false };
-        this.rows.push(binding);
+        const binding = { name: row, cls };
         try {
             this.scoped(() => {
                 this.scopes[this.scopes.length - 1].set(name.text, {
@@ -968,7 +888,6 @@ export class Code {
             });
         }
         finally {
-            this.rows.pop();
             this.inQueryLoop--;
         }
         this.out.line(indent, "}", null);
@@ -1343,7 +1262,6 @@ export class Code {
         if (ts.isCallExpression(e)) {
             this.statementCall = e;
             this.edits = [];
-            this.statementTest = null;
             let value;
             try {
                 value = this.call(e);
@@ -1351,12 +1269,12 @@ export class Code {
             finally {
                 this.statementCall = null;
             }
-            if (!this.edits.length && !this.statementTest) {
+            if (!this.edits.length) {
                 this.out.line(indent, `${value.code};`, node);
                 return;
             }
             // Another entity's method that changes it: run where it's edited
-            this.out.line(indent, this.edits.length ? this.edits.join(", ") : `if (${this.statementTest})`, node);
+            this.out.line(indent, this.edits.join(", "), node);
             this.out.line(indent, "{", null);
             this.out.line(indent + 1, `${value.code};`, node);
             this.out.line(indent, "}", null);
@@ -1420,6 +1338,14 @@ export class Code {
             const method = this.tree.method(name, this.runsFor);
             if (method?.isAsync)
                 return this.helperCall(this.tree.variant(method, this.runsFor, "function"), node, "this", true);
+        }
+        else if (!cls && !this.isInput && object.kind !== ts.SyntaxKind.SuperKeyword) {
+            const of = this.narrowedAny(object);
+            const method = of && this.tree.method(name, of);
+            if (method?.isAsync) {
+                this.awaited = node;
+                return this.call(node);
+            }
         }
         return null;
     }
@@ -3858,6 +3784,34 @@ export class Code {
         this.needs.world = Math.max(this.needs.world, 1);
         return `purrWorld.Has<${cls.name}>(${entity})`;
     }
+    /**
+     * `target !== null` (`names`) or `=== null`: whether the reference names an object that is in the match. One that was
+     * destroyed is null, as in every engine, so the World is asked. What the tick itself gave is there or is none, as
+     * nothing is destroyed before the tick ends, and is asked with no lookup.
+     */
+    namesOne(node, value, names) {
+        if (value.code === "default" || value.row || this.givenNow(node))
+            return `${value.code} ${names ? "!=" : "=="} default`;
+        this.needs.world = Math.max(this.needs.world, 1);
+        return `${names ? "" : "!"}purrWorld.Exists(${value.code})`; // (True of one just spawned too, and waits for no other system)
+    }
+    /** Whether the simulation gave `node` this tick: a parent, what a ray, a query or an event met, or a const of one, which no wait came after. */
+    givenNow(node) {
+        const at = skipOuter(node);
+        if (ts.isPropertyAccessExpression(at)) {
+            if (at.name.text === "parent")
+                return true;
+            if (at.name.text !== "entity" && at.name.text !== "other")
+                return false;
+            const from = this.expression(at.expression).type; // An event of the game's own names what its sender put in it
+            return (from.k === "rayHit" || from.k === "event" && !!from.physics) && !this.method.isAsync && ts.isIdentifier(skipOuter(at.expression));
+        }
+        if (!ts.isIdentifier(at) || this.method.isAsync)
+            return false;
+        const made = this.checker.getSymbolAtLocation(at)?.valueDeclaration;
+        return !!made && ts.isVariableDeclaration(made) && !!made.initializer && !!(ts.getCombinedNodeFlags(made) & ts.NodeFlags.Const)
+            && this.givenNow(made.initializer);
+    }
     readableField(cls, name, node) {
         const found = this.tree.field(name, cls);
         if (found)
@@ -4186,7 +4140,7 @@ export class Code {
                 const cls = of ? this.narrowed(object, of) : null;
                 if (cls && this.tree.method(name, cls)) {
                     const typedEntity = value.type.of ? value : { ...value, code: `Entity<${cls.name}>(${value.code})`, type: { k: "entity", of: cls } };
-                    return this.otherCall(cls, name, node, typedEntity, object);
+                    return this.otherCall(cls, name, node, typedEntity);
                 }
                 throw this.refuse("PTS0002", callee.name, cls
                     ? `${cls.name} has no simulated method ${name}`
@@ -4264,6 +4218,10 @@ export class Code {
             throw this.refuse("PTS0002", callee.name, `PlayerCamera has one method, of: PlayerCamera.of(player)`);
         if (this.isInput) {
             throw this.refuse("PTS0002", node, "An input's sample can only read devices. Its player's camera is devices.camera, which every input carries already.");
+        }
+        if (this.inHelper && this.method.kind === "command") {
+            throw this.refuse("PTS0002", node, `PlayerCamera.of can't be used in ${this.method.name}, which runs apart for each class that overrides ` +
+                "what it calls. Read it in an @on(...) handler: send an event with the player from here.");
         }
         if (this.inHelper || this.method.isAsync || !["simulate", "on", "command"].includes(this.method.kind)) {
             throw this.refuse("PTS0002", node, "PlayerCamera.of reads the players' inputs in the match: call it in a @simulate, @on or @command " +
@@ -5481,12 +5439,11 @@ export class Code {
                 ? `${this.method.name} can't call abstract ${method.name} here. Call it from @simulate or @on(...) in each subclass.`
                 : `Implement ${method.owner.name}.${method.name} in ${this.runsFor.name}.`);
         }
-        const needs = this.helperNeeds.get(variant.key) ?? new Needs();
-        const args = this.args(node, method.params.length).map((a, i) => {
+        const args = this.args(node, method.params.length).flatMap((a, i) => {
             const p = method.params[i];
             if (!p.component || p.type.k === "wheel")
-                return this.typed(a, p.type);
-            // super.drive(body): a component of this entity's, which the method above reads and changes as this one's own
+                return [this.typed(a, p.type)];
+            // super.drive(body): a component of this entity's, which the method above is given as this one is
             const id = skipOuter(a);
             const local = ts.isIdentifier(id) ? this.find(id.text) : undefined;
             if (!local?.componentParam || !sameType(local.type, p.type) || !local.componentParam.part !== !p.part) {
@@ -5495,16 +5452,13 @@ export class Code {
                     `Ask for it in ${this.method.name}(${p.name}: ${type}) and pass that.`);
             }
             // A collider that is a part goes as its own entity
-            if (p.part)
-                return this.expression(a).part ?? local.purr;
-            this.needs.param(local.componentParam.tsName, Math.max(1, needs.paramAccess.get(p.name) ?? 0));
-            return local.purr;
+            return p.part ? [this.expression(a).part ?? local.purr] : [];
         });
-        if (this.isInput && needs.queries.size) {
-            throw this.refuse("PTS0002", node, `${method.name} reads the match's entities. Call it in simulated code, outside the input's sample.`);
-        }
         this.ctx.use(variant);
-        return { code: `${variant.purr}(${[...this.handed(needs, method.owner), ...args].join(", ")})`, type: method.returns };
+        // A line of this.wear(1) is right for the classes whose wear changes something: purr isn't asked about this one's
+        const unused = how === "this" && this.statementCall === node && !method.isAsync && method.returns.k !== "void"
+            && "any" in this.tree.dispatch(this.owner, method.name);
+        return { code: `${unused ? "_ = " : ""}${variant.purr}(${args.join(", ")})`, type: method.returns };
     }
     /** `super.tick()`: the body above, compiled for the class this code runs for (`Unit_tick_Harvester_base`). */
     superCall(name, node, awaited = false) {
@@ -5519,76 +5473,6 @@ export class Code {
             return this.helperCall(this.tree.variant(target, target.owner, "function"), node, "static", awaited);
         const form = target.kind === "simulate" || target.kind === "on" ? "base" : "function";
         return this.helperCall(this.tree.variant(target, this.runsFor, form), node, "super", awaited);
-    }
-    /** What a function of `owner`'s is handed from this code: its needs become this code's, as this code names them. */
-    handed(needs, owner) {
-        // What a worker calls is checked as the worker is, at its own lines (Writer.workerReach): nothing is handed
-        if (this.worker)
-            return [];
-        for (const name of needs.edits)
-            this.edited(name);
-        const passed = [];
-        for (const [cls, access] of componentsOf(needs, owner)) {
-            this.need(cls, access);
-            passed.push(this.componentName(cls));
-        }
-        if (needs.transform) {
-            this.needs.transform = Math.max(this.needs.transform, needs.transform);
-            passed.push("purrTransform");
-        }
-        if (needs.body) {
-            if (this.bodyParamName) {
-                this.needs.param(this.bodyParamName, needs.body);
-                passed.push(this.purrName(this.bodyParamName));
-            }
-            else {
-                this.needs.body = Math.max(this.needs.body, needs.body);
-                passed.push("purrBody");
-            }
-        }
-        if (needs.capsule) {
-            if (this.capsuleParamName) {
-                this.needs.param(this.capsuleParamName, needs.capsule);
-                passed.push(this.purrName(this.capsuleParamName));
-            }
-            else {
-                this.needs.capsule = Math.max(this.needs.capsule, needs.capsule);
-                passed.push("purrCapsule");
-            }
-        }
-        if (needs.entity)
-            passed.push(this.entityAs(owner));
-        if (needs.time) {
-            this.needs.time = true;
-            passed.push("purrTime");
-        }
-        if (needs.viewTime) {
-            this.needs.viewTime = true;
-            passed.push("purrViewTime");
-        }
-        if (needs.timeScale) {
-            this.needs.timeScale = Math.max(this.needs.timeScale, needs.timeScale);
-            passed.push("purrTimeScale");
-        }
-        if (needs.chunksStreaming) {
-            this.needs.chunksStreaming = Math.max(this.needs.chunksStreaming, needs.chunksStreaming);
-            passed.push("purrChunksStreaming");
-        }
-        if (needs.physics) {
-            this.needs.physics = Math.max(this.needs.physics, needs.physics);
-            passed.push("purrPhysics");
-        }
-        for (const cls of sortedStatics(needs)) {
-            this.needs.static(cls, needs.statics.get(cls));
-            passed.push(`purr${cls.name}Statics`);
-        }
-        this.needs.borrow(needs);
-        needs.appendQueries(passed, "arguments");
-        if (needs.world) {
-            this.needs.world = Math.max(this.needs.world, needs.world);
-            passed.push("purrWorld");
-        }
-        return passed;
     }
     meshColliderCall(name, node) {
         if (this.isInput)
@@ -6133,22 +6017,13 @@ export class Code {
         // Where the tick runs apart for a class under it, its place is still in the form's class's component
         return `${this.componentName(form.owner)}.${form.place}`;
     }
-    /** A call of its Run, which is handed what each of the `methods` it runs needs. */
+    /** A call of its Run, and that each of the `methods` it runs is written. */
     formRun(form, methods) {
         form.used = true;
-        const u = new Needs();
-        for (const m of methods) {
-            if (!m)
-                continue;
-            const v = this.tree.variant(m, form.owner, "function");
-            this.ctx.use(v);
-            const ln = this.helperNeeds.get(v.key);
-            if (ln)
-                mergeNeeds(u, ln);
-        }
-        u.self = 2;
-        u.time = true;
-        return `${form.run}(${this.handed(u, form.owner).join(", ")})`;
+        for (const m of methods)
+            if (m)
+                this.ctx.use(this.tree.variant(m, form.owner, "function"));
+        return `${form.run}()`;
     }
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
@@ -6190,132 +6065,33 @@ export class Code {
         throw this.refuse("PTS0007", node, `Simulated code can't call ${method.name}, ${how}. Move the shared code to an undecorated method.`);
     }
     /**
-     * A method called on another entity of `cls` (target.damage(2)): handed that entity's components, read through the
-     * World, or, where it changes them, the names of the Edits its statement is wrapped in. Where classes under `cls`
-     * run another body for it, a function that tests the entity's class does (`Unit_takeDamage_any`).
+     * A method called on another entity of `cls` (target.damage(2)): purrc hands it that entity's components, in an Edit
+     * of those it changes (`F(2) at target`). Where classes under `cls` run another body for it, the call is of the
+     * function that picks one by the entity's class (`Unit_takeDamage_any`).
      */
-    otherCall(cls, name, node, entity, object) {
+    otherCall(cls, name, node, entity) {
         const targetMethod = this.tree.method(name, cls);
         if (targetMethod.kind === "viewCall")
             return this.viewCallSend(targetMethod, node, entity.code);
         this.unmarked(targetMethod, node);
-        if (targetMethod.isAsync) {
-            throw this.refuse("PTS0002", node, `Can't call an async method on another entity. Use ${object.getText()}.send(Evt, { ... }) ` +
-                `and an async @on(Evt) method on ${cls.name}.`);
+        const whole = this.statementCall === node || this.awaited === node;
+        if (targetMethod.isAsync && !whole) {
+            throw this.refuse("PTS0002", node, `${name} is async. Use await ${node.getText()}, or call it on its own line to run it in the background.`);
         }
-        const from = entity.type.of;
-        const text = object.getText();
         const picked = this.tree.dispatch(cls, name);
-        if ("any" in picked)
-            return this.anyCall(picked.any, node, entity, from, text);
-        const variant = picked.direct;
-        const method = variant.method;
-        if (method.isAbstract) {
+        const method = "any" in picked ? targetMethod : picked.direct.method;
+        if (method.isAbstract && !("any" in picked)) {
             throw this.refuse("PTS0002", node, `${name} is abstract, and no class under ${cls.name} that can spawn implements it. Implement it in a subclass.`);
         }
-        const needs = this.helperNeeds.get(variant.key) ?? new Needs();
-        const owner = method.owner;
-        const components = componentsOf(needs, owner);
-        const writes = components.some(([, a]) => a === 2) || needs.transform === 2 || needs.body === 2 || needs.capsule === 2;
-        if (writes && this.statementCall !== node) {
-            throw this.refuse("PTS0002", node, `${method.name} changes ${text}, so call it on its own line: ${node.getText()};`);
-        }
-        const handed = components.length + (needs.transform ? 1 : 0) + (needs.body ? 1 : 0) + (needs.capsule ? 1 : 0) + (needs.entity ? 1 : 0);
-        // Each component handed names the entity again: a name, one checked to be there (hurt!), or one narrowed by
-        // instanceof (Entity<Ship>(other))
-        if ((handed > 1 || writes) && !/^(?:Entity<\w+>\([\w.]+\)|[\w.]+!?)$/.test(entity.code)) {
-            // A name of its class's that the code doesn't use yet: never the expression's own
-            const word = cls.name[0].toLowerCase() + cls.name.slice(1);
-            let stored = word;
-            for (let n = 2; stored === text || this.find(stored); n++)
-                stored = `${word}${n}`;
-            throw this.refuse("PTS0002", object, `Store the entity first: const ${stored} = ${text}; then call ${stored}.${method.name}(...).`);
-        }
-        // `other?.hurt(1);`: the Edits it runs in are the test
+        const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i].type));
+        if ("any" in picked)
+            this.ctx.useAny(picked.any);
+        else
+            this.ctx.use(picked.direct);
+        // `other?.hurt(1);` is the test that there is one: the call runs where there is
         const asked = this.statementCall === node && !!node.expression.questionDotToken && !entity.row;
-        if (asked && !writes)
-            this.statementTest = this.there(from, entity.code);
-        const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i].type));
-        this.ctx.use(variant);
-        this.needs.time ||= needs.time;
-        this.needs.timeScale = Math.max(this.needs.timeScale, needs.timeScale);
-        this.needs.physics = Math.max(this.needs.physics, needs.physics);
-        for (const [statics, access] of needs.statics)
-            this.needs.static(statics, access);
-        let world = needs.world;
-        const passed = [];
-        const component = (name, access, cast) => {
-            const row = entity.row;
-            if (access === 1 && row && name === row.cls.name) {
-                return this.readRow(row);
-            }
-            world = Math.max(world, access);
-            if (access === 1)
-                return `purrWorld.Get<${name}>(${cast})`;
-            const edit = `purrEdit${++this.temps}`;
-            this.edits.push(this.edit(name, asked ? `Maybe(${cast})` : cast, edit));
-            return edit;
-        };
-        for (const [c, access] of components)
-            passed.push(component(c.name, access, this.cast(entity.code, from, c)));
-        if (needs.transform)
-            passed.push(component("Transform", needs.transform, entity.code));
-        if (needs.body)
-            passed.push(component("Body", needs.body, entity.code));
-        if (needs.capsule)
-            passed.push(component("Capsule", needs.capsule, entity.code));
-        if (needs.entity)
-            passed.push(this.cast(entity.code, from, owner));
-        if (needs.time)
-            passed.push("purrTime");
-        if (needs.timeScale)
-            passed.push("purrTimeScale");
-        if (needs.physics)
-            passed.push("purrPhysics");
-        for (const statics of sortedStatics(needs))
-            passed.push(`purr${statics.name}Statics`);
-        this.needs.borrow(needs);
-        needs.appendQueries(passed, "arguments");
-        if (needs.world)
-            passed.push("purrWorld");
-        for (const name of needs.edits)
-            this.edited(name);
-        this.needs.world = Math.max(this.needs.world, world);
-        return { code: `${variant.purr}(${[...passed, ...args].join(", ")})`, type: method.returns };
-    }
-    /** A call through a reference whose classes under it run other bodies: the function that tests which. */
-    anyCall(dispatch, node, entity, from, text) {
-        const method = this.tree.method(dispatch.name, dispatch.on);
-        const { needs, writes } = anyNeeds(dispatch, this.helperNeeds);
-        if (writes && this.statementCall !== node) {
-            throw this.refuse("PTS0002", node, `${method.name} changes ${text}, so call it on its own line: ${node.getText()};`);
-        }
-        if (this.statementCall === node && node.expression.questionDotToken && !entity.row) {
-            this.statementTest = this.there(from, entity.code);
-        }
-        const args = this.args(node, method.params.length).map((a, i) => this.typed(a, method.params[i].type));
-        this.ctx.useAny(dispatch);
-        this.needs.time ||= needs.time;
-        this.needs.timeScale = Math.max(this.needs.timeScale, needs.timeScale);
-        this.needs.physics = Math.max(this.needs.physics, needs.physics);
-        for (const [statics, access] of needs.statics)
-            this.needs.static(statics, access);
-        this.needs.world = Math.max(this.needs.world, needs.world);
-        for (const name of needs.edits)
-            this.edited(name);
-        const passed = [this.cast(entity.code, from, dispatch.on)];
-        if (needs.time)
-            passed.push("purrTime");
-        if (needs.timeScale)
-            passed.push("purrTimeScale");
-        if (needs.physics)
-            passed.push("purrPhysics");
-        for (const statics of sortedStatics(needs))
-            passed.push(`purr${statics.name}Statics`);
-        this.needs.borrow(needs);
-        needs.appendQueries(passed, "arguments");
-        passed.push("purrWorld");
-        return { code: `${dispatch.purr}(${[...passed, ...args].join(", ")})`, type: method.returns };
+        const code = `${"any" in picked ? picked.any.purr : picked.direct.purr}(${args.join(", ")}) at ${asked ? `Maybe(${entity.code})` : entity.code}`;
+        return { code: whole ? code : `(${code})`, type: method.returns };
     }
     /**
      * `x instanceof Harvester`: whether the World's entity has Harvester's component (a class under the reference's),
@@ -6339,7 +6115,7 @@ export class Code {
         }
         const of = this.narrowed(node.left, value.type.of);
         if (this.tree.isUnder(of, cls))
-            return { code: `${value.code} != default`, type: BOOL };
+            return { code: this.namesOne(node.left, value, true), type: BOOL };
         if (!this.tree.isUnder(cls, of)) {
             throw this.refuse("PTS0002", node, `${node.left.getText()} is a ${of.name}, so it can never be a ${cls.name}`);
         }
@@ -6454,6 +6230,10 @@ export class Code {
             if (!same) {
                 throw this.refuse("PTS0002", node, `Can't compare ${spoken(leftValue.type)} with ${spoken(rightValue.type)}`);
             }
+            if (isEntLike(leftValue.type) && rightValue.code === "default")
+                return { code: this.namesOne(node.left, leftValue, purr === "!="), type: BOOL };
+            if (isEntLike(rightValue.type) && leftValue.code === "default")
+                return { code: this.namesOne(node.right, rightValue, purr === "!="), type: BOOL };
             return { code: `${leftValue.code} ${purr} ${rightValue.code}`, type: BOOL };
         }
         const comparison = op === ts.SyntaxKind.LessThanToken || op === ts.SyntaxKind.LessThanEqualsToken
@@ -6665,7 +6445,7 @@ export class Code {
         }
         return "this";
     }
-    /** This entity, where a function of `owner`'s takes it: an Entity<Unit> said so from this code's own. */
+    /** This entity as one of `owner`'s: an Entity<Unit> said so from this code's own. */
     entityAs(owner) {
         const self = this.self();
         return owner === this.owner ? self : `Entity<${owner.name}>(${self})`;
@@ -6745,10 +6525,6 @@ export class Code {
         const uses = (n) => (ts.isIdentifier(n) && this.unknown.has(this.checker.getSymbolAtLocation(n))) || !!ts.forEachChild(n, uses);
         return uses(node);
     }
-}
-/** The statics a method reaches, in one order: its parameters' and its calls' arguments'. */
-export function sortedStatics(needs) {
-    return [...needs.statics.keys()].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }
 function isAssignment(kind) {
     return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;

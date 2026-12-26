@@ -206,8 +206,8 @@ export class Tree {
      * A call of `name` through a reference of `on`: the one body every class that can be spawned under it runs
      * (direct), or the classes to test, deepest first.
      */
-    dispatch(on, name) {
-        const variantOf = (c) => this.variant(this.method(name, c), c, "function");
+    dispatch(on, name, form = "function") {
+        const variantOf = (c) => this.variant(this.method(name, c), c, form);
         const roots = [];
         const byClass = new Map();
         for (const c of this.subtree(on)) {
@@ -225,7 +225,10 @@ export class Tree {
         const cases = written.map((r, i) => ({ r, i }))
             .sort((a, b) => this.depth(b.r.cls) - this.depth(a.r.cls) || a.i - b.i)
             .map(({ r }) => ({ cls: r.cls, variant: r.variant }));
-        const purr = `${on.name}_${name}_any`;
+        let said = `${name}_any`; // (A method of theirs may have the name)
+        while (this.subtree(on).some(c => this.method(said, c)))
+            said += '_';
+        const purr = `${on.name}_${said}`;
         return { any: { on, name, key: purr, purr, cases } };
     }
 }

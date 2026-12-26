@@ -59,6 +59,8 @@ export class ModelSimulation extends Simulation {
     }
     /** Lets go of `model`, whose entity is gone or whose match is over. For a renderer that keeps what it isn't told to free. */
     discard(model) { this.detach(model); }
+    /** Whether the page destroyed a model, in a renderer whose models can't be put back then: another is made. */
+    destroyed(_model) { return false; }
     /** The parts of `model` the match's animator poses, by name: none of another entity's model under it (`standsForEntity`). */
     bonesOf(_model) { return new Map(); }
     /** What moves a car's wheels in its model (a WheelCollider's `mesh`), or null for a renderer that moves none. Called once, as it's made. */
@@ -222,12 +224,18 @@ export class ModelSimulation extends Simulation {
     /**
      * Places the frame's models. Which there are and what each is in is worked out when the packet's entities, or which of
      * them have a component the page gave a model for, aren't what they were; every frame puts each model back where the
-     * match has it, whatever the page did with it. What's gone keeps its model till the handlers have run, as one of those
+     * match has it, whatever the page did with it, and makes another for one it destroyed. What's gone keeps its model till the handlers have run, as one of those
      * may hear why it went.
      */
     placeFrame(packet) {
         if (this.factories.length)
             this.parts?.ready();
+        for (let i = this.shown.length - 1; i >= 0; i--) {
+            if (!this.destroyed(this.shown[i].object))
+                continue;
+            this.takeOut(this.shown[i]);
+            this.arrangement = -1;
+        }
         if (this.rearranged(packet)) {
             this.collectModels(packet);
             this.attachParents();

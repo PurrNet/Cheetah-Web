@@ -5,7 +5,10 @@ import { Out } from "./out.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 /** None, read, written. */
 export type Access = 0 | 1 | 2;
-/** What a method's code reaches: its parameters in Purr. */
+/**
+ * What a method's own lines reach: its parameters in Purr, or what the function it becomes is given. What the methods
+ * it calls reach is theirs to say, and purrc's to carry here.
+ */
 export declare class Needs {
     self: Access;
     transform: Access;
@@ -17,8 +20,6 @@ export declare class Needs {
     timeScale: Access;
     chunksStreaming: Access;
     world: Access;
-    /** Components changed through World.Edit, including calls through other references. */
-    readonly edits: Set<string>;
     /** The entity itself (this): a function is handed it. */
     entity: boolean;
     /** The components of the entity's other classes it reaches, those above the method's own or under it. */
@@ -27,9 +28,14 @@ export declare class Needs {
     /** One selection per component name. Defined entity markers only need the handle. */
     readonly queries: Map<string, boolean>;
     query(name: string, reads?: boolean): void;
-    borrow(from: Needs): void;
-    /** A helper borrows its caller's rows in the same order as its parameters. */
-    appendQueries(out: string[], as: "parameters" | "arguments"): void;
+    /** The queries its text goes through, in the order of their names. */
+    private rows;
+    /** What is the match's own, whichever entity the code is for. */
+    match(): string[];
+    /** The components of the entity the code is of, by its class's name for each: the method's own class's first. */
+    entitys(owner: SimClass): string[];
+    /** A function's `given` clause: nothing where its text reaches nothing. */
+    clause(owner: SimClass, own?: readonly string[]): string;
     /** Sibling / ECS component parameters read (1) or written (2) by this method, keyed by TS parameter name. */
     readonly paramAccess: Map<string, Access>;
     /** Defined entities with compound parts / tilemaps spawned by this code. */
@@ -43,15 +49,12 @@ export declare class Needs {
     changes(): boolean;
     /** Forgets what was reached, once a worker's refusal said it: the next line is checked alone. */
     forget(): void;
-    key(): string;
 }
 /** What every method's code is lowered with: the program's classes, and what the writer keeps across methods. */
 export interface Context {
     readonly checker: ts.TypeChecker;
     readonly classes: Classes;
     readonly tree: Tree;
-    /** Each function's needs as known so far, by its variant's key: a call hands it those. */
-    readonly helperNeeds: ReadonlyMap<string, Needs>;
     /** Each `View(...)` call of a class's, numbered in the order they're written. */
     readonly shownIndex: ReadonlyMap<ts.CallExpression, number>;
     /** The functions of SUPPORT the game's code calls, which the writer adds once. */
@@ -73,16 +76,8 @@ export interface Compile {
     /** The `@worker` that reaches this method, where it is checked as what a worker calls. */
     readonly worker?: SimMethod;
 }
-/** The components a function of `owner`'s is handed, in its parameters' order: its own first, then those above. */
-export declare function componentsOf(needs: Needs, owner: SimClass): [SimClass, Access][];
 /** A component's parameter in a method of `owner`'s: its own is purrSelf, another class's purrUnit. */
 export declare function componentName(cls: SimClass, owner: SimClass): string;
-export declare function mergeNeeds(into: Needs, from: Needs): void;
-/** What a call through a reference that tests the entity's class reaches: what each case's body does. */
-export declare function anyNeeds(dispatch: Dispatch, helperNeeds: ReadonlyMap<string, Needs>): {
-    needs: Needs;
-    writes: boolean;
-};
 /** Lowers one method's body into `out`, at `indent`, and says what it reached. */
 export declare class Code {
     private readonly ctx;
@@ -101,8 +96,8 @@ export declare class Code {
     private temps;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     private statementCall;
-    /** What `other?.look();` asks first, where no Edit of the call's does. */
-    private statementTest;
+    /** The call of an async method `await` is before. */
+    private awaited;
     /** The Edits that call asked for, which the statement wraps it in. */
     private edits;
     private readonly inHelper;
@@ -110,7 +105,6 @@ export declare class Code {
     private readonly checker;
     private readonly classes;
     private readonly tree;
-    private readonly helperNeeds;
     /** The entities whose starting value was refused (`const car = Car.spawn({ wrong })`), of which nothing is known. */
     private readonly unknown;
     private readonly shownIndex;
@@ -129,11 +123,8 @@ export declare class Code {
     private readonly hasMatchedEntity;
     /** Nesting depth of `for (... of Foo.findAll())` query loops (Purr forbids `await` inside query loops). */
     private inQueryLoop;
-    private readonly rows;
-    private edited;
     private edit;
     private readRow;
-    private nestedLoop;
     /** The function given to a list's method, while its body is lowered: what its `return`s give (listBlock). */
     private block;
     /** Calls that give a list's own struct (`cells.find(...)`), as a Map's `get` gives the Map's. */
@@ -332,6 +323,14 @@ export declare class Code {
     private chained;
     /** Whether the reference `entity`, of `cls`, names one. */
     private there;
+    /**
+     * `target !== null` (`names`) or `=== null`: whether the reference names an object that is in the match. One that was
+     * destroyed is null, as in every engine, so the World is asked. What the tick itself gave is there or is none, as
+     * nothing is destroyed before the tick ends, and is asked with no lookup.
+     */
+    private namesOne;
+    /** Whether the simulation gave `node` this tick: a parent, what a ray, a query or an event met, or a const of one, which no wait came after. */
+    private givenNow;
     private readableField;
     /** The class whose statics `node` reaches: `Runner`, or `this` in a static method. */
     private staticsAt;
@@ -412,8 +411,6 @@ export declare class Code {
     private helperCall;
     /** `super.tick()`: the body above, compiled for the class this code runs for (`Unit_tick_Harvester_base`). */
     private superCall;
-    /** What a function of `owner`'s is handed from this code: its needs become this code's, as this code names them. */
-    private handed;
     private meshColliderCall;
     private chunksCall;
     private audienceStaticCall;
@@ -443,7 +440,7 @@ export declare class Code {
      * so it takes `this`, in that class's own methods. `another`: what to do about another entity's.
      */
     private formPlace;
-    /** A call of its Run, which is handed what each of the `methods` it runs needs. */
+    /** A call of its Run, and that each of the `methods` it runs is written. */
     private formRun;
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a
@@ -453,13 +450,11 @@ export declare class Code {
     /** A method the match's code may call: one with no mark. */
     private unmarked;
     /**
-     * A method called on another entity of `cls` (target.damage(2)): handed that entity's components, read through the
-     * World, or, where it changes them, the names of the Edits its statement is wrapped in. Where classes under `cls`
-     * run another body for it, a function that tests the entity's class does (`Unit_takeDamage_any`).
+     * A method called on another entity of `cls` (target.damage(2)): purrc hands it that entity's components, in an Edit
+     * of those it changes (`F(2) at target`). Where classes under `cls` run another body for it, the call is of the
+     * function that picks one by the entity's class (`Unit_takeDamage_any`).
      */
     private otherCall;
-    /** A call through a reference whose classes under it run other bodies: the function that tests which. */
-    private anyCall;
     /**
      * `x instanceof Harvester`: whether the World's entity has Harvester's component (a class under the reference's),
      * or isn't null (a class at or above it).
@@ -477,7 +472,7 @@ export declare class Code {
     /** A value given to a place of `type` (a variable, a field, a parameter): said where it can't be. */
     private coerce;
     private self;
-    /** This entity, where a function of `owner`'s takes it: an Entity<Unit> said so from this code's own. */
+    /** This entity as one of `owner`'s: an Entity<Unit> said so from this code's own. */
     private entityAs;
     /** That the code reaches this entity's component of `cls`, as it does: purrSelf for its own class. */
     private need;
@@ -497,8 +492,6 @@ export declare class Code {
     /** Whether the expression `node` is in uses a variable whose own value was refused: that was said, and this follows from it. */
     private ofUnknown;
 }
-/** The statics a method reaches, in one order: its parameters' and its calls' arguments'. */
-export declare function sortedStatics(needs: Needs): SimClass[];
 /** A number as Purr's float literal: the same 32-bit value, with a point so it's never an int. */
 export declare function floatText(value: number): string;
 /** The text a string literal or a template with no `${}` holds, or null for anything else. */

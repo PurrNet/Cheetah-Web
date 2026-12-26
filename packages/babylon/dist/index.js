@@ -64,6 +64,7 @@ export class Simulation extends ModelSimulation {
     detach(model) { model.parent = null; }
     /** Its materials and textures stay: other models may have them too. */
     discard(model) { model.dispose(); }
+    destroyed(model) { return model.isDisposed(); }
     // What a model has already isn't given to it again: most stand still in a frame, and Babylon.js works out the matrix
     // of what was set, whatever it was set to. The model itself is asked, so one the page moved goes back.
     move(model, x, y, z, qx, qy, qz, qw) {

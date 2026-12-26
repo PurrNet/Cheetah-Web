@@ -1,8 +1,12 @@
 {
   "name": "@purrnet/ts-plugin",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "description": "TypeScript language-service plugin for PurrNet Cheetah simulated TypeScript: live PTSxxxx diagnostics in editors.",
   "license": "MIT",
+  "homepage": "https://purrnet.dev/docs/cheetah/three-js",
+  "repository": { "type": "git", "url": "git+https://github.com/PurrNet/Cheetah.git", "directory": "web/packages/ts-plugin" },
+  "bugs": "https://github.com/PurrNet/Cheetah/issues",
+  "keywords": ["multiplayer", "netcode", "rollback", "prediction", "deterministic", "game", "networking", "typescript", "purrnet"],
   "type": "module",
   "engines": { "node": ">=24.22.1" },
   "main": "./dist/index.js",
@@ -18,7 +22,7 @@
     "src"
   ],
   "dependencies": {
-    "@purrnet/vite": "0.48.0"
+    "@purrnet/vite": "0.49.0"
   },
   "peerDependencies": {
     "typescript": ">=5.0.0"

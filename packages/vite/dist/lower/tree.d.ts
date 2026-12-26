@@ -80,7 +80,7 @@ export declare class Tree {
      * A call of `name` through a reference of `on`: the one body every class that can be spawned under it runs
      * (direct), or the classes to test, deepest first.
      */
-    dispatch(on: SimClass, name: string): {
+    dispatch(on: SimClass, name: string, form?: Variant["form"]): {
         readonly direct: Variant;
     } | {
         readonly any: Dispatch;

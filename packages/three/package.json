@@ -1,8 +1,12 @@
 {
   "name": "@purrnet/three",
-  "version": "0.48.0",
+  "version": "0.49.0",
   "description": "A PurrNet Cheetah game shown with Three.js: a model for each entity, placed where the match has it, every frame.",
   "license": "MIT",
+  "homepage": "https://purrnet.dev/docs/cheetah/three-js",
+  "repository": { "type": "git", "url": "git+https://github.com/PurrNet/Cheetah.git", "directory": "web/packages/three" },
+  "bugs": "https://github.com/PurrNet/Cheetah/issues",
+  "keywords": ["multiplayer", "netcode", "rollback", "prediction", "deterministic", "game", "networking", "threejs", "purrnet"],
   "type": "module",
   "engines": { "node": ">=24.22.1" },
   "sideEffects": false,
@@ -18,7 +22,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@purrnet/cheetah": "0.48.0"
+    "@purrnet/cheetah": "0.49.0"
   },
   "peerDependencies": {
     "three": ">=0.170.0"
