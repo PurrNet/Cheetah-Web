@@ -278,6 +278,18 @@ export declare namespace Physics2D {
         readonly angle?: f32;
         readonly skin?: f32;
     }
+    interface SweepOptions {
+        /** Where the body starts: where it is, if left out. */
+        readonly from?: Vec2;
+        /** ...and how it's turned there. */
+        readonly angle?: f32;
+        readonly includeSensors?: boolean;
+        /** Also hit what the body overlaps or touches where it starts, with a `fraction` of 0 and no normal. */
+        readonly includeStart?: boolean;
+        /** With `category` or `mask`, every shape uses this filter in place of its own layers. */
+        readonly category?: i32;
+        readonly mask?: i32;
+    }
     interface OverlapOptions {
         readonly angle?: f32;
         readonly includeSensors?: boolean;
@@ -303,6 +315,13 @@ export declare namespace Physics2D {
     function cast(_shape: CastShape, _from: Vec2, _to: Vec2, _options?: CastOptions): RayHit | null;
     /** Sweeps a 2D shape from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function castAll(_shape: CastShape, _from: Vec2, _to: Vec2, _options?: CastOptions): RayHit[];
+    /**
+     * What a body would hit if it moved along `way`, without moving it: the first hit or `null`. Every collider of the body
+     * is swept and hits what it collides with. What the body overlaps or touches at the start is skipped. Only in simulated code.
+     */
+    function sweep(_body: EntityTarget, _way: Vec2, _options?: SweepOptions): RayHit | null;
+    /** ...and all hits, nearest-first: one for each of the body's colliders that hits. Only in simulated code. */
+    function sweepAll(_body: EntityTarget, _way: Vec2, _options?: SweepOptions): RayHit[];
     /** Returns every entity whose body overlaps `shape` at `at`. Only in simulated code. */
     function overlap(_shape: OverlapShape, _at: Vec2, _options?: OverlapOptions): Simulated[];
     /** Returns every entity whose body contains the point `at`. Only in simulated code. */

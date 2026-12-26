@@ -2095,7 +2095,7 @@ export const Session = Object.freeze({
     },
     join(code) {
         const sim = activeSimulation("Session.join(...)");
-        if (typeof code !== "string" || !/^[0-9a-z]+(\/[0-9]+)?$/i.test(code.trim())) {
+        if (typeof code !== "string" || !/^[\w-]+(\/[0-9]+)?$/.test(code.trim())) { // A pass has - and _ too
             throw new PurrError("PWB0010", `Session.join needs a room code from the host's Session.room, like "K7QF2M", not ${described(code)}`);
         }
         sim.request(SessionRequest.Join, "Session.join(...)", code.trim());

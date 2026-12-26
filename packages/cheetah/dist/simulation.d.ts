@@ -611,7 +611,7 @@ type NamedCamera = {
 export declare const Session: {
     /** Lets others join this machine's match. The code appears in `Session.room`. */
     open(): void;
-    /** Joins a match by `code`, from its host's `Session.room`. */
+    /** Joins a match by `code`: its `Session.room`, or the pass your own server made for this player. */
     join(code: string): void;
     /** Leaves the current match. */
     leave(): void;

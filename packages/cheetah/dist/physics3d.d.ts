@@ -438,6 +438,18 @@ export declare namespace Physics3D {
         readonly rotation?: Quat;
         readonly includeStart?: boolean;
     }
+    interface SweepOptions {
+        /** Where the body starts: where it is, if left out. */
+        readonly from?: Vec3;
+        /** ...and how it's turned there. */
+        readonly rotation?: Quat;
+        readonly includeSensors?: boolean;
+        /** Also hit what the body overlaps or touches where it starts, with a `fraction` of 0 and no normal. */
+        readonly includeStart?: boolean;
+        /** With `category` or `mask`, every shape uses this filter in place of its own layers. */
+        readonly category?: i32;
+        readonly mask?: i32;
+    }
     interface OverlapOptions {
         readonly rotation?: Quat;
         readonly includeSensors?: boolean;
@@ -454,6 +466,13 @@ export declare namespace Physics3D {
     function cast(_shape: CastShape, _from: Vec3, _to: Vec3, _options?: CastOptions): RayHit | null;
     /** Sweeps a 3D shape from `from` to `to`, returning all hits nearest-first. Only in simulated code. */
     function castAll(_shape: CastShape, _from: Vec3, _to: Vec3, _options?: CastOptions): RayHit[];
+    /**
+     * What a body would hit if it moved along `way`, without moving it: the first hit or `null`. Every collider of the body
+     * is swept and hits what it collides with. What the body overlaps or touches at the start is skipped. Only in simulated code.
+     */
+    function sweep(_body: EntityTarget, _way: Vec3, _options?: SweepOptions): RayHit | null;
+    /** ...and all hits, nearest-first: one for each of the body's colliders that hits. Only in simulated code. */
+    function sweepAll(_body: EntityTarget, _way: Vec3, _options?: SweepOptions): RayHit[];
     /** Returns every entity whose body overlaps `shape` at `at`. Only in simulated code. */
     function overlap(_shape: CastShape, _at: Vec3, _options?: OverlapOptions): Simulated[];
     /** Returns every entity currently inside `sensor`'s sensor shapes. Only in simulated code. */

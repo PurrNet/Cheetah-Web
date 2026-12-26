@@ -363,6 +363,19 @@ export var Physics3D;
         throw simulatedOnly("Physics3D.castAll(...)");
     }
     Physics3D.castAll = castAll;
+    /**
+     * What a body would hit if it moved along `way`, without moving it: the first hit or `null`. Every collider of the body
+     * is swept and hits what it collides with. What the body overlaps or touches at the start is skipped. Only in simulated code.
+     */
+    function sweep(_body, _way, _options) {
+        throw simulatedOnly("Physics3D.sweep(...)");
+    }
+    Physics3D.sweep = sweep;
+    /** ...and all hits, nearest-first: one for each of the body's colliders that hits. Only in simulated code. */
+    function sweepAll(_body, _way, _options) {
+        throw simulatedOnly("Physics3D.sweepAll(...)");
+    }
+    Physics3D.sweepAll = sweepAll;
     /** Returns every entity whose body overlaps `shape` at `at`. Only in simulated code. */
     function overlap(_shape, _at, _options) {
         throw simulatedOnly("Physics3D.overlap(...)");

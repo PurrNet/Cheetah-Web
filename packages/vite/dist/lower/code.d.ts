@@ -395,7 +395,7 @@ export declare class Code {
     private parseOptionsMap;
     private queryFilterCode;
     private queryRewind;
-    /** `Physics3D.raycast / raycastAll / cast / castAll / overlap / inside` & `Physics2D.*` equivalents. */
+    /** `Physics3D.raycast / raycastAll / cast / castAll / sweep / sweepAll / overlap / inside` & `Physics2D.*` equivalents. */
     private physicsQuery;
     /** `Physics3D.distanceJoint(a, b, opts?)` -> `Spawn(Joint { a = ..., b = ..., ... }, DistanceJoint { ... })`. */
     private physicsJoint;

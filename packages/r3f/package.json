@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/r3f",
-  "version": "0.50.0",
+  "version": "0.51.0",
   "description": "A PurrNet Cheetah game shown with React Three Fiber: components for each entity, moved to where the match has it without rendering React.",
   "license": "MIT",
   "homepage": "https://purrnet.dev/docs/cheetah/three-js",
@@ -22,8 +22,8 @@
     "README.md"
   ],
   "dependencies": {
-    "@purrnet/cheetah": "0.50.0",
-    "@purrnet/three": "0.50.0"
+    "@purrnet/cheetah": "0.51.0",
+    "@purrnet/three": "0.51.0"
   },
   "peerDependencies": {
     "@react-three/fiber": ">=9.0.0",

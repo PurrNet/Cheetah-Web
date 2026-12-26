@@ -1,6 +1,29 @@
 // The values simulated TypeScript computes with. In simulated code they're lowered to Purr's
 // float2, float3 and quaternion, and Purr's math runs them; here they're the page's own, which a view or the page's code
 // uses, and what the match's vectors are read as.
+const word = new Float32Array(1), bits = new Int32Array(word.buffer);
+const rotl = (x, by) => x << by | x >>> 32 - by;
+// Purr's Math.Hash (engine/include/purr/math.h): xxHash32 of the parts' 32-bit floats, without its top bit. Equal vectors
+// have one number, so -0 is hashed as 0, and every NaN as the one a match has.
+function hashOf(...parts) {
+    const words = parts.map(part => {
+        word[0] = part + 0;
+        return part !== part ? 0xFFC00000 | 0 : bits[0];
+    });
+    let h;
+    if (words.length === 4) {
+        const lane = (from, at) => Math.imul(rotl(from + Math.imul(words[at], 0x85EBCA77) | 0, 13), 0x9E3779B1);
+        h = rotl(lane(0x9E3779B1 + 0x85EBCA77, 0), 1) + rotl(lane(0x85EBCA77, 1), 7) + rotl(lane(0, 2), 12) + rotl(lane(-0x9E3779B1, 3), 18) + 16 | 0;
+    }
+    else {
+        h = 0x165667B1 + words.length * 4 | 0;
+        for (const one of words)
+            h = Math.imul(rotl(h + Math.imul(one, 0xC2B2AE3D) | 0, 17), 0x27D4EB2F);
+    }
+    h = Math.imul(h ^ h >>> 15, 0x85EBCA77);
+    h = Math.imul(h ^ h >>> 13, 0xC2B2AE3D);
+    return (h ^ h >>> 16) & 0x7FFFFFFF;
+}
 /** A 2D point or direction. Immutable, so each operation returns a new one. */
 export class Vec2 {
     static zero = new Vec2(0, 0);
@@ -29,6 +52,8 @@ export class Vec2 {
         return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec2.zero : this.scale(1 / Math.sqrt(sq));
     }
     lerp(to, t) { return new Vec2(this.x + (to.x - this.x) * t, this.y + (to.y - this.y) * t); }
+    /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
+    hash() { return hashOf(this.x, this.y); }
     equals(v) { return this.x === v.x && this.y === v.y; }
     toString() { return `(${this.x}, ${this.y})`; }
 }
@@ -80,6 +105,8 @@ export class Vec3 {
         const length = left.length();
         return length <= step || length === 0 ? to : this.add(left.scale(step / length));
     }
+    /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
+    hash() { return hashOf(this.x, this.y, this.z); }
     equals(v) { return this.x === v.x && this.y === v.y && this.z === v.z; }
     toString() { return `(${this.x}, ${this.y}, ${this.z})`; }
 }
@@ -148,6 +175,8 @@ export class Quat {
     }
     /** The direction this rotation faces (+z). */
     forward() { return this.rotate(Vec3.forward); }
+    /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
+    hash() { return hashOf(this.x, this.y, this.z, this.w); }
     equals(q) { return this.x === q.x && this.y === q.y && this.z === q.z && this.w === q.w; }
     toString() { return `(${this.x}, ${this.y}, ${this.z}, ${this.w})`; }
 }

@@ -23,6 +23,8 @@ export declare class Vec2 {
     /** The same direction with length 1, or zero for a vector too short to have one. */
     normalized(): Vec2;
     lerp(to: Vec2, t: f32): Vec2;
+    /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
+    hash(): i32;
     equals(v: Vec2): boolean;
     toString(): string;
 }
@@ -58,6 +60,8 @@ export declare class Vec3 {
     lerp(to: Vec3, t: f32): Vec3;
     /** Moves up to `step` toward `to`, without passing it. */
     moveTowards(to: Vec3, step: f32): Vec3;
+    /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
+    hash(): i32;
     equals(v: Vec3): boolean;
     toString(): string;
 }
@@ -82,6 +86,8 @@ export declare class Quat {
     inverse(): Quat;
     /** The direction this rotation faces (+z). */
     forward(): Vec3;
+    /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
+    hash(): i32;
     equals(q: Quat): boolean;
     toString(): string;
 }
