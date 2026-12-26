@@ -168,6 +168,7 @@ export interface Schema {
     }[];
     /** The type of a player's input, -1 for a game with none. */
     readonly input?: number;
+    readonly inputs?: readonly number[];
 }
 /** The arguments `send` takes after the command: its values, which may be left out when all have defaults, then the
  * entity it's for, when its code takes an entity's components. */
@@ -407,7 +408,8 @@ export declare class Simulation implements SimulatedHost {
      * Sets this player's input: `input` is an object of the game's `Input` class, which simulated code reads as
      * `controls: Controls`. Each call copies the fields. The next local sample takes the latest values and keeps
      * any boolean set true since the previous sample. For a tap that may end before the next frame, call setInput
-     * on press and release. Changing the object alone sends nothing. Throws if `input` isn't this game's input.
+     * on press and release. Changing the object alone sends nothing. In a game with several input classes, set each
+     * on its own: the others stay as they are. Throws if `input` isn't an input of this game.
      */
     setInput(input: Input): void;
     /** The named camera, as its world matrix was last worked out (as Three.js does to draw it). */

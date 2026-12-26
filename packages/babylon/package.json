@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/babylon",
-  "version": "0.49.0",
+  "version": "0.50.0",
   "description": "A PurrNet Cheetah game shown with Babylon.js: a mesh for each entity, placed where the match has it, every frame.",
   "license": "MIT",
   "homepage": "https://purrnet.dev/docs/cheetah/three-js",
@@ -22,7 +22,7 @@
     "README.md"
   ],
   "dependencies": {
-    "@purrnet/cheetah": "0.49.0"
+    "@purrnet/cheetah": "0.50.0"
   },
   "peerDependencies": {
     "@babylonjs/core": ">=9.0.0"
