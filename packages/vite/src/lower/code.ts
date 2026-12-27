@@ -5,18 +5,18 @@ import ts from "@typescript/typescript6";
 import type { AnimatorUse } from "./animator.js";
 import { ownName, type Classes } from "./classes.js";
 import {
-    ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, WHEEL,
+    ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, WHEEL,
     articled, CARRIED, heardByEach, holdsText, problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot,
     type Problem, type PType, type Shown, type SimBehaviorTree, type SimClass, type SimEntity, type SimEntitySlot, type SimMethod, type SimStruct,
-    type SimStateMachine,
 } from "./model.js";
 import { Out } from "./out.js";
 import { objects } from "../shared.js";
 import {
-    bodyTypePurr, jointCommonFields, jointSpec, mergeTilemapCells, physicsComponentFromOwn,
-    physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS,
+    isWordType, jointCommonFields, jointSpec, mergeTilemapCells, physicsComponentFromOwn,
+    physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS, wordPurr, wordsOf,
     type PhysicsDim, type PhysicsFieldSpec,
 } from "./physics.js";
+import { isConstant, type Helpers } from "./helpers.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 import {
     FRICTION_DEFAULTS, isWheel, SPRING_FIELDS, WHEEL_CHANGES, WHEEL_COMPONENT, WHEEL_HIT_FIELDS, WHEEL_MEMBERS, WHEEL_METHODS, WHEEL_REFUSED,
@@ -290,6 +290,7 @@ export interface Context {
     readonly checker: ts.TypeChecker;
     readonly classes: Classes;
     readonly tree: Tree;
+    readonly helpers: Helpers;
     /** Each `View(...)` call of a class's, numbered in the order they're written. */
     readonly shownIndex: ReadonlyMap<ts.CallExpression, number>;
     /** The functions of SUPPORT the game's code calls, which the writer adds once. */
@@ -1225,6 +1226,10 @@ export class Code {
             if (ts.isPropertyAccessExpression(n)) {
                 const root = n.expression;
                 const name = n.name.text;
+                const helper = this.ctx.helpers.named(n.name), changing = helper?.kind === "helper" && this.ctx.helpers.matchOf(helper);
+                if (changing) {
+                    throw this.refuse("PTS0007", n, `View(() => ...) can't call ${name}: it ${this.ctx.helpers.changes(changing)}, which only the match can. Call it before View().`);
+                }
                 if (ofComponent(root)) {
                     if (!ts.isCallExpression(n.parent) || n.parent.expression !== n) {
                         capture(n);
@@ -1249,7 +1254,7 @@ export class Code {
                         return;
                     }
                     const called = this.tree.method(name, cls) ?? this.tree.method(name, cls, true);
-                    if ((called && !["view", "local", "viewCall", "command"].includes(called.kind)) || name === "send"
+                    if ((called && !["view", "local", "viewCall", "command", "helper"].includes(called.kind)) || name === "send"
                         || name === "setParent" || name === "destroy" || name === "giveOwnership" || name === "removeOwnership" || name === "snap") {
                         throw this.refuse("PTS0007", n, `${name} only runs in simulated code. Call it before View() and use its result.`);
                     }
@@ -1627,6 +1632,7 @@ export class Code {
                         throw this.refuse("PTS0002", node.name,
                             `Physics${local.type.dim}D.${local.type.name} has no field ${name}`);
                     }
+                    if (field.read) throw this.leftByStep(node, local.type.dim, local.type.name);
                     if (field.target === "self") {
                         this.needs.param(local.componentParam.tsName, 2);
                         return { kind: "plain", code: `${local.purr}.${field.purr}`, type: field.type, ...(field.not ? { not: true } : {}) };
@@ -1694,6 +1700,7 @@ export class Code {
                 const spec = physicsComponentSpec(slot.dim, slot.tsName);
                 const field = spec?.fields[name];
                 if (!field) throw this.refuse("PTS0002", node.name, `Physics${slot.dim}D.${slot.tsName} has no field ${name}`);
+                if (field.read) throw this.leftByStep(node, slot.dim, slot.tsName);
                 return {
                     kind: "edit",
                     component: field.target === "self" ? slot.purr
@@ -2003,6 +2010,11 @@ export class Code {
     private queuedWrite(node: ts.Node, spawned: string, slot: string, field: string): Refused {
         return this.refuse("PTS0002", node, `This spawn is queued, so a write to ${node.getText()} here has no effect. Set it in ` +
             `${spawned}.spawn({ ${slot}: { ${field}: ... } }) instead.`);
+    }
+
+    /** Why a field a step leaves can't be set. */
+    private leftByStep(node: ts.PropertyAccessExpression, dim: PhysicsDim, tsName: string): Error {
+        return this.refuse("PTS0002", node.name, `Physics${dim}D.${tsName}.${node.name.text} is read-only: it's what the last step left.`);
     }
 
     // ---------------------------------------------------------------------------------------- colliders that are parts
@@ -2369,10 +2381,10 @@ export class Code {
                      type, rounded: type.k === "float" && isWhole(a) && isWhole(b) };
         }
         if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-            if (want?.k === "bodyType") {
-                const bt = bodyTypePurr(node.text);
-                if (!bt) throw this.refuse("PTS0002", node, `Unknown BodyType ${JSON.stringify(node.text)}. Use "static", "kinematic" or "dynamic".`);
-                return { code: bt, type: BODY_TYPE };
+            if (isWordType(want)) {
+                const code = wordPurr(want, node.text), { said, list } = wordsOf(want);
+                if (!code) throw this.refuse("PTS0002", node, `Unknown ${said} ${JSON.stringify(node.text)}. Use ${list}.`);
+                return { code, type: want };
             }
             return this.textLiteral(node.text, node);
         }
@@ -3122,7 +3134,7 @@ export class Code {
         const constant = declared && ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
             ? declared : undefined;
         const initializer = constant?.initializer;
-        if (initializer && this.isConstant(initializer)) {
+        if (initializer && isConstant(this.classes, initializer)) {
             // A constant literal or compile-time constant expression (const SPEED = 5, const LAYER = 1 << 1): inlined where read
             const declaredType = !want && constant?.type ? this.classes.typeOfNode(constant.type, constant.name) : null;
             const inlined = this.expression(initializer, want ?? (declaredType?.k === "int" ? INT : undefined));
@@ -3145,29 +3157,6 @@ export class Code {
             throw this.refuse("PTS0003", node, `${node.text} is computed on the page. Use a numeric literal for the shared constant. ${fix}`);
         }
         throw this.refuse("PTS0003", node, `${node.text} belongs to the page. Access it in View(() => ...) or @view. Only literal constants can be shared.`);
-    }
-
-    private isConstant(node: ts.Expression): boolean {
-        node = skipOuter(node);
-        if (ts.isAsExpression(node)) return this.isConstant(node.expression);
-        if (this.classes.enumMember(node)) return true;
-        if (ts.isNumericLiteral(node) || node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword
-            || textOf(node) !== null) {
-            return true;
-        }
-        if (ts.isPrefixUnaryExpression(node) && (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.TildeToken)) {
-            return this.isConstant(node.operand);
-        }
-        if (ts.isBinaryExpression(node)) {
-            const op = node.operatorToken.kind;
-            if (op === ts.SyntaxKind.LessThanLessThanToken || op === ts.SyntaxKind.GreaterThanGreaterThanToken
-                || op === ts.SyntaxKind.BarToken || op === ts.SyntaxKind.AmpersandToken
-                || op === ts.SyntaxKind.CaretToken || op === ts.SyntaxKind.PlusToken
-                || op === ts.SyntaxKind.MinusToken || op === ts.SyntaxKind.AsteriskToken) {
-                return this.isConstant(node.left) && this.isConstant(node.right);
-            }
-        }
-        return false;
     }
 
     private property(node: ts.PropertyAccessExpression): Value {
@@ -3801,11 +3790,6 @@ export class Code {
                 const btCls = this.staticsAt(object.expression);
                 const bt = btCls?.behaviorTrees.find(b => b.name === object.name.text);
                 if (bt) return this.behaviorTreeCall(bt, name, node);
-            }
-            if (ts.isPropertyAccessExpression(object) && (name === "run" || name === "restart" || name === "ticksIn")) {
-                const smCls = this.staticsAt(object.expression);
-                const sm = smCls?.stateMachines.find(s => s.name === object.name.text);
-                if (sm) return this.stateMachineCall(sm, name, node);
             }
             const event = this.eventAt(object);
             if (event) {
@@ -4741,7 +4725,7 @@ export class Code {
         const fields: string[] = [];
         for (const [k, expr] of options) {
             const f = spec.fields[k];
-            if (!f) throw this.refuse("PTS0002", expr, `Physics${dim}D.${tsName} has no option ${k}`);
+            if (!f || f.read) throw this.refuse("PTS0002", expr, `Physics${dim}D.${tsName} has no option ${k}`);
             if (f.target === "self") fields.push(`${f.purr} = ${this.renderPhysicsField(expr, f)}`);
         }
         return fields.length ? `${purrName} { ${fields.join(", ")} }` : purrName;
@@ -5730,22 +5714,11 @@ export class Code {
         return { code: `${edit}.${bt.place}.Reset()`, type: VOID };
     }
 
-    /** A state machine's run, restart or ticksIn on this entity. */
-    private stateMachineCall(sm: SimStateMachine, name: string, node: ts.CallExpression): Value {
-        const place = this.formPlace(sm, name, node, `To change another entity's state, set its ${sm.field} field.`);
-        if (name === "restart") return { code: `${place}.Restart()`, type: VOID };
-        if (name === "ticksIn") {
-            this.needs.time = true;
-            return { code: `${place}.TicksIn(purrTime.tick)`, type: INT };
-        }
-        return { code: this.formRun(sm, sm.states.flatMap(s => [s.enter, s.simulate, s.exit])), type: VOID };
-    }
-
     /**
-     * Where this entity keeps its place in a tree or a machine: a field of the component of the class that declares it,
-     * so it takes `this`, in that class's own methods. `another`: what to do about another entity's.
+     * Where this entity keeps its place in a tree: a field of the component of the class that declares it, so it takes
+     * `this`, in that class's own methods. `another`: what to do about another entity's.
      */
-    private formPlace(form: SimBehaviorTree | SimStateMachine, name: string, node: ts.CallExpression, another: string): string {
+    private formPlace(form: SimBehaviorTree, name: string, node: ts.CallExpression, another: string): string {
         if (this.isInput) throw this.refuse("PTS0002", node, "An input's sample can only read devices");
         const [arg] = this.args(node, 1);
         if (arg!.kind !== ts.SyntaxKind.ThisKeyword || this.method.isStatic) {
@@ -5756,13 +5729,13 @@ export class Code {
             throw this.refuse("PTS0002", node, `${form.name} is ${form.owner.name}'s: call ${form.owner.name}.${form.name}.${name}(this) in ` +
                 `${form.owner.name}'s own methods, which run for ${this.method.owner.name} too.`);
         }
-        this.need(form.owner, name === "ticksIn" ? 1 : 2);
+        this.need(form.owner, 2);
         // Where the tick runs apart for a class under it, its place is still in the form's class's component
         return `${this.componentName(form.owner)}.${form.place}`;
     }
 
     /** A call of its Run, and that each of the `methods` it runs is written. */
-    private formRun(form: SimBehaviorTree | SimStateMachine, methods: readonly (SimMethod | null)[]): string {
+    private formRun(form: SimBehaviorTree, methods: readonly (SimMethod | null)[]): string {
         form.used = true;
         for (const m of methods) if (m) this.ctx.use(this.tree.variant(m, form.owner, "function"));
         return `${form.run}()`;
@@ -5792,7 +5765,18 @@ export class Code {
 
     /** A method the match's code may call: one with no mark. */
     private unmarked(method: SimMethod, node: ts.CallExpression): void {
-        if (method.kind === "helper") return;
+        if (method.kind === "helper") {
+            const page = this.ctx.helpers.pageOf(method);
+            if (page && this.worker) {
+                throw this.workerCant(node, `call ${page.name}, which ${this.ctx.helpers.uses(page)}`, "Pass the worker what it needs, and do the page's part with what it gives back.");
+            }
+            if (page) {
+                const asked = this.statementCall !== node && !ts.isExpressionStatement(node.parent);
+                throw this.refuse("PTS0007", node, this.ctx.helpers.refusal(page, node, asked));
+            }
+            if (method.signature) throw new Refused(); // Said where it's declared
+            return;
+        }
         if (method.kind === "worker") {
             if (this.worker) throw this.workerStarts(method, node);
             throw this.refuse("PTS0014", node, `Simulated code can't start the worker \`${method.name}\`, because every machine would finish it at ` +
@@ -5901,11 +5885,10 @@ export class Code {
         }
         const left = this.expression(node.left, want && isNumber(want) ? undefined : undefined);
         const right = this.expression(node.right, isNumber(left.type) ? undefined : left.type);
-        if (equality && (left.type.k === "bodyType" || right.type.k === "bodyType")) {
+        const words = isWordType(left.type) ? left.type : right.type;
+        if (equality && isWordType(words)) {
             const purr = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken ? "==" : "!=";
-            const lCode = left.type.k === "bodyType" ? left.code : this.coerce(left, BODY_TYPE, node.left);
-            const rCode = right.type.k === "bodyType" ? right.code : this.coerce(right, BODY_TYPE, node.right);
-            return { code: `${lCode} ${purr} ${rCode}`, type: BOOL };
+            return { code: `${this.coerce(left, words, node.left)} ${purr} ${this.coerce(right, words, node.right)}`, type: BOOL };
         }
         if (equality && (left.type.k === "rayHit" || right.type.k === "rayHit")) {
             const purr = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken ? "==" : "!=";
@@ -6098,13 +6081,11 @@ export class Code {
     /** A value given to a place of `type` (a variable, a field, a parameter): said where it can't be. */
     private coerce(value: Value, type: PType, node: ts.Node): string {
         if (value.optional) throw this.mayBeMissing(value, node);
-        if (type.k === "bodyType") {
-            if (value.type.k === "bodyType") return value.code;
-            if (value.textLiteral !== undefined) {
-                const bt = bodyTypePurr(value.textLiteral);
-                if (bt) return bt;
-            }
-            throw this.refuse("PTS0001", node, `Expected "static", "kinematic" or "dynamic", got ${spoken(value.type)}`);
+        if (isWordType(type)) {
+            if (value.type.k === type.k) return value.code;
+            const word = value.textLiteral === undefined ? null : wordPurr(type, value.textLiteral);
+            if (word) return word;
+            throw this.refuse("PTS0001", node, `Expected ${wordsOf(type).list}, got ${spoken(value.type)}`);
         }
         if (type.k === "rayHit" && value.code === "default") return "default";
         if ((type.k === "defined" || type.k === "wheel") && value.code === "default") return "default";
@@ -6235,6 +6216,15 @@ export class Code {
     }
 
     private refuse(code: string, node: ts.Node, message: string): Refused {
+        // A line of the page's in a helper that changes the match too: which of the two it does is what has to go
+        if (this.method.kind === "helper" && !this.worker && (code === "PTS0003" || code === "PTS0002" || code === "PTS0007")) {
+            const also = this.ctx.helpers.alsoChanges(this.method);
+            const use = also ? this.ctx.helpers.pageUse(this.method, node) : null;
+            if (use && !use.plain) {
+                code = "PTS0003";
+                message = `${this.method.name} ${use.said}, which belongs to the page, and it also ${also}. Put the page's part in View(() => ...), or in a method of its own.`;
+            }
+        }
         if (!this.unknown.size || !this.ofUnknown(node)) this.problems.push(problemAt(code, node, message));
         return new Refused(message);
     }

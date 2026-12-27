@@ -123,6 +123,14 @@ export const WHEEL_SUPPORT = {
         "}",
     ],
 };
+/** purr's own TrackedTransform, for the declaration that names it. */
+export function trackedStruct(node) {
+    const field = (name, type) => ({ name, type, node: node, doc: "" });
+    return {
+        name: "TrackedTransform", said: "TrackedTransform", own: "package", node, broken: false, doc: "",
+        fields: [field("position", VEC3), field("rotation", QUAT)],
+    };
+}
 /** The struct of the match's that one of WHEEL_STRUCTS is, for the declaration that names it. */
 export function wheelStruct(name, node) {
     const of = WHEEL_STRUCTS[name];

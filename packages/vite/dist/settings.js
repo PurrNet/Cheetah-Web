@@ -41,7 +41,7 @@ export function settingOrigins(file, overrides) {
         return null;
     };
 }
-const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration"]);
+const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration", "propagateOwnership"]);
 /** The options the config's one call of purr() is written with. */
 function setupOf(file) {
     let text;
@@ -87,6 +87,7 @@ export function simulationSettings(root, options, defaults = {}) {
     const timeout = options.timeout ?? defaults.timeout;
     const maxRewind = options.maxRewind ?? defaults.maxRewind;
     const hostMigration = options.hostMigration ?? defaults.hostMigration;
+    const propagateOwnership = options.propagateOwnership ?? defaults.propagateOwnership;
     return {
         title: title || "game",
         ...(tickRate !== undefined ? { tickRate } : {}),
@@ -94,6 +95,7 @@ export function simulationSettings(root, options, defaults = {}) {
         ...(timeout !== undefined ? { timeout } : {}),
         ...(maxRewind !== undefined ? { maxRewind } : {}),
         ...(hostMigration !== undefined ? { hostMigration } : {}),
+        ...(propagateOwnership !== undefined ? { propagateOwnership } : {}),
     };
 }
 //# sourceMappingURL=settings.js.map

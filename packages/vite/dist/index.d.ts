@@ -22,6 +22,8 @@ export interface PurrOptions {
     readonly maxRewind?: number;
     /** Move the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state. */
     readonly hostMigration?: boolean;
+    /** Give an entity's owner to its children too, and take it from them with it. `false` leaves each child's its own. Default: true. */
+    readonly propagateOwnership?: boolean;
     /**
      * The module that checks who joins, like "./src/auth.ts". It exports a class that extends `MatchAuthenticator`.
      * Without it, anyone can join. Dedicated servers built with purr-server use the same one.

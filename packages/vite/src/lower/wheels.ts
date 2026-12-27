@@ -157,6 +157,15 @@ export const WHEEL_SUPPORT: Readonly<Record<string, readonly string[]>> = {
     ],
 };
 
+/** purr's own TrackedTransform, for the declaration that names it. */
+export function trackedStruct(node: SimStruct["node"]): SimStruct {
+    const field = (name: string, type: PType) => ({ name, type, node: node as ts.Node, doc: "" });
+    return {
+        name: "TrackedTransform", said: "TrackedTransform", own: "package", node, broken: false, doc: "",
+        fields: [field("position", VEC3), field("rotation", QUAT)],
+    };
+}
+
 /** The struct of the match's that one of WHEEL_STRUCTS is, for the declaration that names it. */
 export function wheelStruct(name: string, node: SimStruct["node"]): SimStruct {
     const of = WHEEL_STRUCTS[name]!;

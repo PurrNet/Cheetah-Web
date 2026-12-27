@@ -1,7 +1,8 @@
 /** A system a dedicated server is built for, with its CPU, purr's option for it and the systems it's built on. */
 export interface ServerTarget {
     readonly system: "windows" | "linux" | "macos";
-    readonly cpu: "x86_64" | "arm64";
+    /** "universal": both of a Mac's, in one file. */
+    readonly cpu: "x86_64" | "universal";
     readonly flag: string;
     readonly from: readonly string[];
 }

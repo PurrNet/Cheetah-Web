@@ -96,7 +96,7 @@ work later. `usage()` says how many checks the project had this month and what t
 ## On your own machines
 
 `checkHere` runs a match on this machine and answers as `check` does, so you need nobody's word for a result. It takes a
-**replay file** (`.prw`) of each build you released, which has the simulation of that build and nothing else, in a folder
+**replay file** (`.prw`) of each build you released, which has the simulation of that build and the names of its state's fields, in a folder
 you name: `new ConsensusServer({ secretKey, replays: "replays" })`. A match of any other build is `unknown-build`.
 
 For each release, play one match with it and save its file:

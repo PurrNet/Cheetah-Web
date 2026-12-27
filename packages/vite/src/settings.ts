@@ -41,7 +41,7 @@ export function settingOrigins(file: string | false | undefined, overrides?: Par
     };
 }
 
-const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration"]);
+const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration", "propagateOwnership"]);
 
 /** The options the config's one call of purr() is written with. */
 function setupOf(file: string): ts.ObjectLiteralExpression | undefined {
@@ -81,6 +81,7 @@ export function simulationSettings(root: string, options: Partial<Settings>, def
     const timeout = options.timeout ?? defaults.timeout;
     const maxRewind = options.maxRewind ?? defaults.maxRewind;
     const hostMigration = options.hostMigration ?? defaults.hostMigration;
+    const propagateOwnership = options.propagateOwnership ?? defaults.propagateOwnership;
     return {
         title: title || "game",
         ...(tickRate !== undefined ? { tickRate } : {}),
@@ -88,5 +89,6 @@ export function simulationSettings(root: string, options: Partial<Settings>, def
         ...(timeout !== undefined ? { timeout } : {}),
         ...(maxRewind !== undefined ? { maxRewind } : {}),
         ...(hostMigration !== undefined ? { hostMigration } : {}),
+        ...(propagateOwnership !== undefined ? { propagateOwnership } : {}),
     };
 }

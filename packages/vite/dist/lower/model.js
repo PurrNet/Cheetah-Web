@@ -13,6 +13,7 @@ export const PLAYER = { k: "player" };
 export const VOID = { k: "void" };
 export const TEXT = { k: "text" };
 export const BODY_TYPE = { k: "bodyType" };
+export const CAR_DRIVE = { k: "carDrive" };
 export const GEO_MESH = { k: "geoMesh" };
 export const GEO_BOUNDS = { k: "geoBounds" };
 export const NAV_MESH = { k: "navMesh" };
@@ -75,6 +76,7 @@ export function purrType(type) {
         case "input": return type.of.name;
         case "event": return type.name;
         case "bodyType": return "BodyType";
+        case "carDrive": return "Box3D.CarDrive";
         case "rayHit": return type.wheel ? "Box3D.WheelGround" : "RayHit";
         case "physicsComp": return type.purr;
         case "wheel": return "Entity<Box3D.Wheel>";
@@ -123,6 +125,7 @@ export function spoken(type) {
         case "input": return `a ${type.of.name}`;
         case "event": return type.of ? `a ${type.name}` : type.physics ? `a Physics${type.physics}D.${type.name}` : `an Events.${type.name}`;
         case "bodyType": return "a BodyType";
+        case "carDrive": return "a Physics3D.CarDrive";
         case "rayHit": return `a Physics${type.dim}D.${type.wheel ? "WheelHit" : "RayHit"}`;
         case "physicsComp": return `a Physics${type.dim}D.${type.name}`;
         case "wheel": return "a Physics3D.WheelCollider";

@@ -49,7 +49,6 @@ export declare class Classes {
     usesBodySettings: boolean;
     usesAnimator: boolean;
     private readonly pendingBehaviorTrees;
-    private readonly pendingStateMachines;
     /** The static marked @matchResult, whose class declares it, and whether the lowered code sets it. */
     matchResult: SimField | null;
     private matchResultOf;
@@ -77,7 +76,7 @@ export declare class Classes {
     private enumOf;
     /** The declaration of a type of the game's own that may be a struct: an alias or an interface, not @purrnet/cheetah's. */
     private structNode;
-    /** One of Physics3D's values that is a struct of the match's (a wheel's curve, spring or pose), by its declaration. */
+    /** One of @purrnet/cheetah's values that is a struct of the match's (a TrackedTransform, a wheel's curve, spring or pose), by its declaration. */
     private ownStruct;
     /**
      * The struct a type's name declares: `type Cell = { x: i32; y: i32 }`, or an interface of
@@ -195,7 +194,10 @@ export declare class Classes {
     /** A Set<K>: K is an i32, enum, string, PlayerID or entity. */
     setOf(key: PType | null, node: ts.Node): PType | null;
     private refuseType;
+    /** Where the problems of what an unmarked method takes and returns begin, once it's read that far. */
+    private signatureFrom;
     private method;
+    private readMethod;
     private parseBehaviorTrees;
     /**
      * A tree's node and those under it; null after saying what's wrong. What's wrong with the tree's shape (a composite
@@ -203,24 +205,11 @@ export declare class Classes {
      */
     private treeNode;
     /**
-     * What a tree or a machine of `cls` runs is its class's own methods: an override under it wouldn't run, so it's
+     * What a tree of `cls` runs is its class's own methods: an override under it wouldn't run, so it's
      * refused. So is a method with the name of its Run, which is the class's in the match and would be written twice.
      */
     private formMethods;
     /** A field of @purrnet/cheetah's `own` type, by its type or its value's. */
     private isOwnTyped;
-    /**
-     * `StateMachine.of<T, S>(g => g.mode).state(Mode.Patrol, { simulate: g => g.patrol() })...`: the enum field that holds
-     * the state, and each state's methods
-     */
-    private parseStateMachines;
-    /** `g => g.mode` where mode is a class above `cls`'s: that class and the field's name. */
-    private stateFieldAbove;
-    /** `g => g.mode`, a field of `cls` whose type is an enum: that field. */
-    private stateField;
-    /** `Mode.Chase`, a member of `decl`: its name in Purr. */
-    private stateMember;
-    /** `g => g.chase()`, a method of `cls` with no parameters: that method, or null after saying what's wrong. */
-    private stateMethod;
 }
 //# sourceMappingURL=classes.d.ts.map

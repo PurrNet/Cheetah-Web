@@ -59,6 +59,8 @@ export interface PurrOptions {
     readonly maxRewind?: number;
     /** Move the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state. */
     readonly hostMigration?: boolean;
+    /** Give an entity's owner to its children too, and take it from them with it. `false` leaves each child's its own. Default: true. */
+    readonly propagateOwnership?: boolean;
     /**
      * The module that checks who joins, like "./src/auth.ts". It exports a class that extends `MatchAuthenticator`.
      * Without it, anyone can join. Dedicated servers built with purr-server use the same one.
@@ -67,7 +69,7 @@ export interface PurrOptions {
 }
 
 const MODES = ["debug", "release", "distribution"] as const;
-const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration", "authenticator"];
+const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration", "propagateOwnership", "authenticator"];
 
 // The dev server's page hears its game's program fail (@purrnet/cheetah's `purr:failure` event, PWB0005) and says
 // so to the server, which puts it in the terminal and the overlay, as a build's error is; and receives `purr:reload`
@@ -757,6 +759,9 @@ function check(options: PurrOptions): void {
     }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
         throw new Error(prefixed(`purr({ hostMigration }) must be true or false, not ${JSON.stringify(options.hostMigration)}`));
+    }
+    if (options.propagateOwnership !== undefined && typeof options.propagateOwnership !== "boolean") {
+        throw new Error(prefixed(`purr({ propagateOwnership }) must be true or false, not ${JSON.stringify(options.propagateOwnership)}`));
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(prefixed(`purr({ title }) must be a non-empty string, not ${JSON.stringify(options.title)}`));

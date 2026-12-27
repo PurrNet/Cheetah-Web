@@ -327,6 +327,51 @@ export var Physics3D;
         }
     }
     Physics3D.WheelCollider = WheelCollider;
+    /**
+     * Drives a car by its pedals: it sets the motor, the brake and the angle of every `WheelCollider` of its entity, each
+     * tick. Put one beside the Body and the wheels in `defineEntity`, and ask for it: `@simulate drive(car: Physics3D.Car)`.
+     */
+    class Car {
+        [PHYSICS_COMPONENT] = "Box3D.Car";
+        /** 1 forward, -1 backward. Against the way the car goes it brakes first. Stays until it's set again. */
+        throttle;
+        /** 1 turns the front wheels all the way to +x, the left of a car that faces +z, and -1 to its right: a wheel's `steerAngle` the same. */
+        steer;
+        /** 0 to 1. */
+        brake;
+        /** Locks the rear wheels, so the tail slides out. */
+        handbrake;
+        drive;
+        topSpeed;
+        reverseSpeed;
+        acceleration;
+        brakeForce;
+        steerAngle;
+        steerAngleAtTopSpeed;
+        steerSpeed;
+        antiRoll;
+        downforce;
+        /** How fast it goes forward, in meters/second, as the last step left it. Below 0 is backward. */
+        speed;
+        constructor(options = {}) {
+            this.throttle = options.throttle ?? 0;
+            this.steer = options.steer ?? 0;
+            this.brake = options.brake ?? 0;
+            this.handbrake = options.handbrake ?? false;
+            this.drive = options.drive ?? "rear";
+            this.topSpeed = options.topSpeed ?? 40;
+            this.reverseSpeed = options.reverseSpeed ?? 10;
+            this.acceleration = options.acceleration ?? 6;
+            this.brakeForce = options.brakeForce ?? 9;
+            this.steerAngle = options.steerAngle ?? 35;
+            this.steerAngleAtTopSpeed = options.steerAngleAtTopSpeed ?? 8;
+            this.steerSpeed = options.steerSpeed ?? 120;
+            this.antiRoll = options.antiRoll ?? 0.5;
+            this.downforce = options.downforce ?? 0.3;
+            this.speed = 0;
+        }
+    }
+    Physics3D.Car = Car;
     /** Two 3D bodies started touching (or entered a trigger). Heard with `@on(Physics3D.Touched)`. */
     class Touched {
     }

@@ -173,6 +173,9 @@ function validateBuildOptions(options) {
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
         throw new Error(`purr: hostMigration must be true or false, got ${JSON.stringify(options.hostMigration)}`);
     }
+    if (options.propagateOwnership !== undefined && typeof options.propagateOwnership !== "boolean") {
+        throw new Error(`purr: propagateOwnership must be true or false, got ${JSON.stringify(options.propagateOwnership)}`);
+    }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(`purr: title must be a non-empty string, got ${JSON.stringify(options.title)}`);
     }

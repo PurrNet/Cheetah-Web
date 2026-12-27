@@ -34,7 +34,7 @@ export function componentView(host, entity, componentName) {
     if (!row)
         return componentName.endsWith("D.Body") ? Object.freeze({}) : undefined;
     const besides = BESIDE[componentName];
-    if (!besides && !("off" in row))
+    if (!besides && !("off" in row) && componentName !== "Box3D.Car")
         return row;
     let view = views.get(row);
     if (view)
@@ -42,6 +42,8 @@ export function componentView(host, entity, componentName) {
     const out = { ...row };
     if (typeof out.type === "string")
         out.type = out.type.toLowerCase(); // BodyType
+    if (typeof out.drive === "string")
+        out.drive = out.drive.toLowerCase(); // CarDrive
     if ("sensor" in row)
         out.trigger = row.sensor;
     if ("off" in row)

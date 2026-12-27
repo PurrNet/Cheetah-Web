@@ -42,6 +42,8 @@ export declare const FRICTION_DEFAULTS: Readonly<Record<string, Readonly<Record<
 export declare const WHEEL_HIT_FIELDS: Readonly<Record<string, readonly [string, PType]>>;
 /** What the code calls of a wheel, each written once where a game's code calls it. */
 export declare const WHEEL_SUPPORT: Readonly<Record<string, readonly string[]>>;
+/** purr's own TrackedTransform, for the declaration that names it. */
+export declare function trackedStruct(node: SimStruct["node"]): SimStruct;
 /** The struct of the match's that one of WHEEL_STRUCTS is, for the declaration that names it. */
 export declare function wheelStruct(name: string, node: SimStruct["node"]): SimStruct;
 //# sourceMappingURL=wheels.d.ts.map

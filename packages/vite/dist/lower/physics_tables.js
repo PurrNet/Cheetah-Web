@@ -1,5 +1,5 @@
 // Written by tools/web_physics.mjs from packages/box3d/box3d.purr and packages/box2d/box2d.purr: change it there.
-import { BODY_TYPE, BOOL, FLOAT, INT, QUAT, VEC2, VEC3 } from "./model.js";
+import { BODY_TYPE, BOOL, CAR_DRIVE, FLOAT, INT, QUAT, VEC2, VEC3 } from "./model.js";
 const VEC3_LIST = { k: "list", of: VEC3 };
 const VEC2_LIST = { k: "list", of: VEC2 };
 const INT_LIST = { k: "list", of: INT };
@@ -109,6 +109,26 @@ export const PHYSICS3D_COMPONENTS = {
         dim: 3, tsName: "WheelCollider", purr: "Wheel", schemaName: "Box3D.Wheel", isCollider: false,
         fields: {},
     },
+    Car: {
+        dim: 3, tsName: "Car", purr: "Box3D.Car", schemaName: "Box3D.Car", isCollider: false,
+        fields: {
+            throttle: { purr: "throttle", type: FLOAT, target: "self" },
+            steer: { purr: "steer", type: FLOAT, target: "self" },
+            brake: { purr: "brake", type: FLOAT, target: "self" },
+            handbrake: { purr: "handbrake", type: BOOL, target: "self" },
+            drive: { purr: "drive", type: CAR_DRIVE, target: "self" },
+            topSpeed: { purr: "topSpeed", type: FLOAT, target: "self" },
+            reverseSpeed: { purr: "reverseSpeed", type: FLOAT, target: "self" },
+            acceleration: { purr: "acceleration", type: FLOAT, target: "self" },
+            brakeForce: { purr: "brakeForce", type: FLOAT, target: "self" },
+            steerAngle: { purr: "steerAngle", type: FLOAT, target: "self" },
+            steerAngleAtTopSpeed: { purr: "steerAngleAtTopSpeed", type: FLOAT, target: "self" },
+            steerSpeed: { purr: "steerSpeed", type: FLOAT, target: "self" },
+            antiRoll: { purr: "antiRoll", type: FLOAT, target: "self" },
+            downforce: { purr: "downforce", type: FLOAT, target: "self" },
+            speed: { purr: "speed", type: FLOAT, target: "self", read: true },
+        },
+    },
     CharacterController: {
         dim: 3, tsName: "CharacterController", purr: "CharacterController", schemaName: "Box3D.CharacterController", isCollider: false,
         fields: {
@@ -119,8 +139,8 @@ export const PHYSICS3D_COMPONENTS = {
             stepOffset: { purr: "stepOffset", type: FLOAT, target: "self" },
             skinWidth: { purr: "skinWidth", type: FLOAT, target: "self" },
             minMoveDistance: { purr: "minMoveDistance", type: FLOAT, target: "self" },
-            velocity: { purr: "velocity", type: VEC3, target: "self" },
-            collisionFlags: { purr: "collisionFlags", type: INT, target: "self" },
+            velocity: { purr: "velocity", type: VEC3, target: "self", read: true },
+            collisionFlags: { purr: "collisionFlags", type: INT, target: "self", read: true },
             enabled: { purr: "enabled", type: BOOL, target: "self" },
             detectCollisions: { purr: "detectCollisions", type: BOOL, target: "self" },
         },

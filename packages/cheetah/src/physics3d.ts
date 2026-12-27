@@ -571,6 +571,87 @@ export namespace Physics3D {
         }
     }
 
+    /** Which of a car's wheels its engine turns. */
+    export type CarDrive = "rear" | "front" | "all";
+
+    export interface CarOptions {
+        /** Throttle from the start: 1 forward, -1 backward (default `0`). */
+        readonly throttle?: f32;
+        /** Steering from the start, -1 to 1 (default `0`). */
+        readonly steer?: f32;
+        /** Brake from the start, 0 to 1 (default `0`). */
+        readonly brake?: f32;
+        /** Handbrake from the start (default `false`). */
+        readonly handbrake?: boolean;
+        /** Which wheels the engine turns (default `"rear"`). */
+        readonly drive?: CarDrive;
+        /** Top speed in meters/second (default `40`, which is 144 km/h). */
+        readonly topSpeed?: f32;
+        /** Top speed backward, in meters/second (default `10`). */
+        readonly reverseSpeed?: f32;
+        /** How much speed it gains each second, in meters/second (default `6`). The tires still have to hold. */
+        readonly acceleration?: f32;
+        /** How much speed full brakes take each second, in meters/second (default `9`). */
+        readonly brakeForce?: f32;
+        /** How far the front wheels turn standing still, in degrees (default `35`). */
+        readonly steerAngle?: f32;
+        /** ...and at top speed, in degrees (default `8`). */
+        readonly steerAngleAtTopSpeed?: f32;
+        /** How quickly they turn there, in degrees/second (default `120`). */
+        readonly steerSpeed?: f32;
+        /** How much the car resists leaning in a turn (default `0.5`). `0` leaves it to the springs. */
+        readonly antiRoll?: f32;
+        /** What presses the car on the road at top speed (default `0.3`). `1` is its own weight again. */
+        readonly downforce?: f32;
+    }
+
+    /**
+     * Drives a car by its pedals: it sets the motor, the brake and the angle of every `WheelCollider` of its entity, each
+     * tick. Put one beside the Body and the wheels in `defineEntity`, and ask for it: `@simulate drive(car: Physics3D.Car)`.
+     */
+    export class Car implements PhysicsComponent<CarOptions> {
+        readonly [PHYSICS_COMPONENT] = "Box3D.Car";
+        declare readonly __override?: CarOptions;
+        /** 1 forward, -1 backward. Against the way the car goes it brakes first. Stays until it's set again. */
+        throttle: f32;
+        /** 1 turns the front wheels all the way to +x, the left of a car that faces +z, and -1 to its right: a wheel's `steerAngle` the same. */
+        steer: f32;
+        /** 0 to 1. */
+        brake: f32;
+        /** Locks the rear wheels, so the tail slides out. */
+        handbrake: boolean;
+        drive: CarDrive;
+        topSpeed: f32;
+        reverseSpeed: f32;
+        acceleration: f32;
+        brakeForce: f32;
+        steerAngle: f32;
+        steerAngleAtTopSpeed: f32;
+        steerSpeed: f32;
+        antiRoll: f32;
+        downforce: f32;
+        /** How fast it goes forward, in meters/second, as the last step left it. Below 0 is backward. */
+        readonly speed: f32;
+
+        constructor(options: CarOptions = {}) {
+            this.throttle = options.throttle ?? 0;
+            this.steer = options.steer ?? 0;
+            this.brake = options.brake ?? 0;
+            this.handbrake = options.handbrake ?? false;
+            this.drive = options.drive ?? "rear";
+            this.topSpeed = options.topSpeed ?? 40;
+            this.reverseSpeed = options.reverseSpeed ?? 10;
+            this.acceleration = options.acceleration ?? 6;
+            this.brakeForce = options.brakeForce ?? 9;
+            this.steerAngle = options.steerAngle ?? 35;
+            this.steerAngleAtTopSpeed = options.steerAngleAtTopSpeed ?? 8;
+            this.steerSpeed = options.steerSpeed ?? 120;
+            this.antiRoll = options.antiRoll ?? 0.5;
+            this.downforce = options.downforce ?? 0.3;
+            this.speed = 0;
+        }
+    }
+
     /** Shapes supported by 3D `cast`, `castAll` and `overlap` queries. */
     export type CastShape = BoxCollider | SphereCollider | CapsuleCollider;
 

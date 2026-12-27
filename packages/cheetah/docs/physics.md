@@ -260,6 +260,36 @@ A collider that is off, or a trigger, weighs nothing while another of the body's
 it turns, and its mass where you gave none are those of its solid colliders. A `CharacterController` has its own
 `enabled`.
 
+## A collider's size
+
+Simulated code reads and sets a collider's `size`, `radius`, `height`, `offset` and `rotation`, and a hull's or a mesh's
+`scale`, of the entity's own or another's. What it touches follows from the next step.
+
+```ts
+import { command, defineEntity, Physics3D, Simulated, Vec3, withOwnership } from "@purrnet/cheetah";
+
+export class Croucher extends Simulated {
+    crouched = false;
+
+    @command @withOwnership
+    crouch(down: boolean, body: Physics3D.CapsuleCollider) {
+        if (down === this.crouched) return;
+        this.crouched = down;
+        body.height = down ? 1 : 2;
+        body.offset = body.offset.add(new Vec3(0, down ? -0.5 : 0.5, 0)); // the feet stay where they are
+    }
+}
+
+export const Sneak = defineEntity({
+    croucher: Croucher,
+    physics: new Physics3D.Body({ lockRotationX: true, lockRotationZ: true }),
+    body: new Physics3D.CapsuleCollider({ radius: 0.4, height: 2 }),
+});
+```
+
+A `Vec3` is set whole: `box.size = new Vec3(1, 2, 1)`, not `box.size.y = 2`. A body with no `mass` of its own weighs what its
+colliders do at their new size.
+
 ## Touches
 
 The match reports when two colliders start and stop touching. A trigger's touch is marked as a trigger's. A touch is heard in simulated

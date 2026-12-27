@@ -11,16 +11,16 @@ import {
     type SimAnimatorController,
 } from "./animator.js";
 import {
-    ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID,
-    articled, CARRIED, docOf, problemAt, purrType, purrTypeName, purrWord, sameType, schemaName, spoken,
+    ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CAR_DRIVE, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID,
+    articled, CARRIED, docOf, problemAt, purrType, purrWord, sameType, schemaName, spoken,
     holdsText, holdsWheel, WHEEL,
     type MethodKind, type PType, type Problem, type SimTreeNode, type SimClass, type SimEntity, type SimEntitySlot, type SimStruct,
-    type SimField, type SimMethod, type SimParam, type SimState,
+    type SimField, type SimMethod, type SimParam,
 } from "./model.js";
 import {
     PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, physicsComponentSpec, type PhysicsDim,
 } from "./physics.js";
-import { isWheel, WHEEL_STRUCTS, wheelsOf, wheelStruct, type PhysicsSlot } from "./wheels.js";
+import { isWheel, trackedStruct, WHEEL_STRUCTS, wheelsOf, wheelStruct, type PhysicsSlot } from "./wheels.js";
 import { BUILTIN, ENGINE, WORDS } from "./words.g.js";
 
 // The page binds a class and a struct by its own name, so unlike a field's it can't be written otherwise in the game
@@ -31,7 +31,7 @@ const STRUCT_HOLDS: readonly string[] = ["float", "int", "bool", "vec2", "vec3",
                                         "entity", "defined", "struct", "shared"];
 
 /** Where @purrnet/cheetah's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|state-machines|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
+const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
 
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined {
@@ -118,7 +118,6 @@ export class Classes {
     usesBodySettings = false;
     usesAnimator = false;
     private readonly pendingBehaviorTrees: { cls: SimClass; node: ts.PropertyDeclaration; name: string }[] = [];
-    private readonly pendingStateMachines: { cls: SimClass; node: ts.PropertyDeclaration; name: string }[] = [];
     /** The static marked @matchResult, whose class declares it, and whether the lowered code sets it. */
     matchResult: SimField | null = null;
     private matchResultOf: SimClass | null = null;
@@ -199,7 +198,6 @@ export class Classes {
         for (const cls of [...this.all].sort((a, b) => depth(a) - depth(b))) this.read(cls);
         for (const file of files) ts.forEachChild(file, node => this.findAnimatorController(file, node));
         this.parseBehaviorTrees();
-        this.parseStateMachines();
         this.scanMatchFeatures();
         this.order();
         for (const type of [...this.all, ...this.entities]) {
@@ -265,8 +263,13 @@ export class Classes {
         return decl;
     }
 
-    /** One of Physics3D's values that is a struct of the match's (a wheel's curve, spring or pose), by its declaration. */
+    /** One of @purrnet/cheetah's values that is a struct of the match's (a TrackedTransform, a wheel's curve, spring or pose), by its declaration. */
     private ownStruct(node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration): SimStruct | undefined {
+        if (node.name.text === "TrackedTransform" && ownName(this.checker, this.checker.getSymbolAtLocation(node.name)) === "TrackedTransform") {
+            const tracked = this.structs.get(node) ?? trackedStruct(node);
+            this.structs.set(node, tracked);
+            return tracked;
+        }
         if (!Object.hasOwn(WHEEL_STRUCTS, node.name.text) || ownName(this.checker, this.checker.getSymbolAtLocation(node.name)) !== `Physics3D.${node.name.text}`) {
             return undefined;
         }
@@ -811,7 +814,7 @@ export class Classes {
         // An entity has one component of a kind: the first collider of each is on it, and the others are its parts
         const here = new Set(slots.some(s => s.kind === "physics" && s.tsName === "CharacterController") ? ["Capsule"] : []);
         slots.forEach((slot, i) => {
-            if (slot.kind !== "physics" || slot.tsName === "Body" || slot.tsName === "CharacterController") return;
+            if (slot.kind !== "physics" || slot.tsName === "Body" || slot.tsName === "CharacterController" || slot.tsName === "Car") return;
             const tiles = slot.tsName === "TilemapCollider";
             const named = tiles && this.namesPart(slot.key, obj); // ...a part of the entity, as all its boxes are then
             const kind = tiles ? "Box" : slot.purr; // Boxes, the first of them on the entity
@@ -827,8 +830,18 @@ export class Classes {
             }
         });
         const wheels = slots.filter(isWheel);
-        if (!wheels.length) return;
         const body = slots.find((s): s is PhysicsSlot => s.kind === "physics" && s.tsName === "Body");
+        const [car, second] = slots.filter(s => s.kind === "physics" && s.tsName === "Car");
+        if (second) this.problems.push(problemAt("PTS0008", second.node, `${name} has two Physics3D.Car: ${car!.key} and ${second.key}. Remove one.`));
+        if (car && !body) {
+            this.problems.push(problemAt("PTS0004", car.node, `A Physics3D.Car drives a Body, and ${name} has none. Add body: new Physics3D.Body({ mass: 1500 }) to ${name}.`));
+            return;
+        }
+        if (car && !wheels.length) {
+            this.problems.push(problemAt("PTS0004", car.node, `A Physics3D.Car drives its wheels, and ${name} has none. Add them, like ` +
+                "frontLeft: new Physics3D.WheelCollider({ center: new Vec3(0.8, -0.1, 1.3) })."));
+        }
+        if (!wheels.length) return;
         const controller = slots.find(s => s.kind === "physics" && s.tsName === "CharacterController");
         if (!body) {
             this.problems.push(problemAt("PTS0004", wheels[0]!.node, controller
@@ -1098,7 +1111,7 @@ export class Classes {
         const name = node.name.text;
         const cls: SimClass = {
             name, kind: BASES[base], node, file, doc: docOf(node), ...(!extended ? { nativeOnly: true } : {}),
-            fields: [], statics: [], behaviorTrees: [], stateMachines: [], locals: [], methods: [], staticsName: `${name}Statics`,
+            fields: [], statics: [], behaviorTrees: [], locals: [], methods: [], staticsName: `${name}Statics`,
             base: null, isAbstract: (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Abstract) !== 0,
         };
         this.all.push(cls);
@@ -1229,7 +1242,7 @@ export class Classes {
             }
             if (!name) {
                 this.problems.push(problemAt("PTS0004", d, "Unknown decorator. A simulated class can use @simulate, @on, @onChanged, @command, @withOwnership, @secret, @view, " +
-                    "@viewCall, @local, @position, @rotation, @matchResult, @verified, @after, @before and @worker; an input's fields @absolute and @dontExtrapolate."));
+                    "@viewCall, @local, @position, @rotation, @matchResult, @verified, @after, @before and @worker; an input's fields @absolute, @dontExtrapolate and @precision."));
                 continue;
             }
             out.push({ name, node: d, args: call ? call.arguments : [] });
@@ -1277,6 +1290,21 @@ export class Classes {
             }
             guess = first.name === "absolute" ? "Absolute" : "DontExtrapolate";
         }
+        const fine = marks.find(m => m.name === "precision");
+        let precision: number | undefined;
+        if (fine) {
+            const step = fine.args[0] && ts.isNumericLiteral(fine.args[0]) ? Number(fine.args[0].text.replace(/_/g, "")) : NaN;
+            const why = cls.kind !== "input" ? `@precision goes on an input's TrackedTransform: it says how finely one is sent. Remove it from ${name}.`
+                : marks.filter(m => m.name === "precision").length > 1 ? `${name} already has @precision. Keep one.`
+                : fine.args.length !== 1 || !(step >= 0.0001 && step <= 0.1)
+                    ? "@precision takes one number, from 0.0001 to 0.1 metres: @precision(0.001) is a millimetre."
+                : null;
+            if (why) {
+                this.problems.push(problemAt("PTS0004", fine.node, why));
+                return;
+            }
+            precision = step;
+        }
         const result = marks.find(m => m.name === "matchResult");
         if (result) {
             const why = cls.kind === "input" ? `An input is one player's, and the result is the match's. Move ${name} to a class that extends Simulated.`
@@ -1297,7 +1325,7 @@ export class Classes {
             return;
         }
         for (const m of marks) {
-            if (m === pose || m === result || guesses.includes(m)) continue;
+            if (m === pose || m === result || m === fine || guesses.includes(m)) continue;
             this.problems.push(problemAt("PTS0004", m.node, `@${m.name} only works on methods. Remove it from this field.`));
         }
         if (node.questionToken || node.exclamationToken) {
@@ -1313,14 +1341,6 @@ export class Classes {
                 return;
             }
             this.pendingBehaviorTrees.push({ cls, node, name });
-            return;
-        }
-        if (!pose && this.isOwnTyped(node, "StateMachine")) {
-            if (!isStatic || !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Readonly)) {
-                this.problems.push(problemAt("PTS0004", node.name, `Make ${name} \`static readonly\`. A StateMachine is built once, when the match starts.`));
-                return;
-            }
-            this.pendingStateMachines.push({ cls, node, name });
             return;
         }
         const type = this.fieldType(node);
@@ -1348,6 +1368,10 @@ export class Classes {
                 "Use a struct of numbers, booleans and vectors, or send it with a @command."));
             return;
         }
+        if (fine && !(type.k === "struct" && type.of.own && type.of.name === "TrackedTransform")) {
+            this.problems.push(problemAt("PTS0004", fine.node, `@precision needs a TrackedTransform, and ${name} is ${spoken(type)}. Change its type or remove the decorator.`));
+            return;
+        }
         const correction = pose?.name === "position" ? "Position" : pose ? "Rotation" : undefined;
         if (pose && type.k !== "float" && (correction === "Position"
             ? type.k !== "vec2" && type.k !== "vec3" : type.k !== "quat")) {
@@ -1355,7 +1379,7 @@ export class Classes {
             this.problems.push(problemAt("PTS0004", pose.node, `@${pose.name} needs ${allowed}. Change ${name}'s type or remove the decorator.`));
             return;
         }
-        const field: SimField = { name, purr: purrWord(name), node, type, doc: docOf(node), isStatic, correction, guess, result: !!result };
+        const field: SimField = { name, purr: purrWord(name), node, type, doc: docOf(node), isStatic, correction, guess, precision, result: !!result };
         if (result) {
             const why = this.whyNoResult(cls, field);
             if (why) {
@@ -1539,6 +1563,10 @@ export class Classes {
                     this.usePhysics(3, node);
                     return { k: "event", name: rest, of: null, physics: 3 };
                 }
+                if (rest === "CarDrive") {
+                    this.usePhysics(3, node);
+                    return CAR_DRIVE;
+                }
                 const spec = physicsComponentFromOwn(own);
                 if (spec) {
                     this.usePhysics(3, node);
@@ -1627,6 +1655,7 @@ export class Classes {
         if (own === "Quat") return QUAT;
         if (own === "PlayerID" || own === "Sender") return PLAYER; // (= noPlayer)
         if (own === "BodyType") return BODY_TYPE;
+        if (own === "Physics3D.CarDrive") return CAR_DRIVE;
         if (own === "Geometry.Mesh") return GEO_MESH;
         if (own === "Geometry.Bounds") return GEO_BOUNDS;
         if (own === "Navigation.NavMesh") return NAV_MESH;
@@ -1703,7 +1732,26 @@ export class Classes {
         this.problems.push(problemAt("PTS0001", at, `${written} isn't supported in simulated code. ${fix}`));
     }
 
+    /** Where the problems of what an unmarked method takes and returns begin, once it's read that far. */
+    private signatureFrom: number | null = null;
+
     private method(cls: SimClass, node: ts.MethodDeclaration): void {
+        this.signatureFrom = null;
+        this.readMethod(cls, node);
+        if (this.signatureFrom === null || this.problems.length === this.signatureFrom) return;
+        // The page's own helper may take an element or be generic. It's an error where simulated code calls it (Helpers)
+        const signature = this.problems.splice(this.signatureFrom);
+        const at = cls.methods.findIndex(m => m.node === node);
+        const flags = ts.getCombinedModifierFlags(node), name = (node.name as ts.Identifier).text;
+        const read = at >= 0 ? cls.methods.splice(at, 1)[0]! : {
+            name, node, owner: cls, kind: "helper" as const, isStatic: (flags & ts.ModifierFlags.Static) !== 0, event: null, eventOf: null,
+            verified: false, withOwnership: false, isAsync: (flags & ts.ModifierFlags.Async) !== 0, params: [], sender: null, returns: VOID,
+            doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [], isAbstract: (flags & ts.ModifierFlags.Abstract) !== 0,
+        };
+        cls.methods.push({ ...read, signature });
+    }
+
+    private readMethod(cls: SimClass, node: ts.MethodDeclaration): void {
         if (!ts.isIdentifier(node.name)) {
             this.problems.push(problemAt("PTS0002", node.name, "A simulated method needs a plain name"));
             return;
@@ -1712,6 +1760,7 @@ export class Classes {
         const flags = ts.getCombinedModifierFlags(node);
         const isStatic = (flags & ts.ModifierFlags.Static) !== 0;
         const isAsync = (flags & ts.ModifierFlags.Async) !== 0;
+        if (cls.kind === "simulated" && !ts.getDecorators(node)?.length && (node.asteriskToken || node.typeParameters?.length)) this.signatureFrom = this.problems.length;
         if (node.asteriskToken) {
             this.problems.push(problemAt("PTS0002", node.name, `${name} can't be a generator. Use an async method with await Match.wait(seconds).`));
             return;
@@ -2060,6 +2109,7 @@ export class Classes {
         }
         const page = kind === "view" || kind === "local";
         const beforeParams = this.problems.length;
+        if (kind === "helper") this.signatureFrom = beforeParams;
         const params: SimParam[] = [];
         let sender: SimParam | null = null;
         const seenComps = new Set<string>();
@@ -2455,7 +2505,7 @@ export class Classes {
     }
 
     /**
-     * What a tree or a machine of `cls` runs is its class's own methods: an override under it wouldn't run, so it's
+     * What a tree of `cls` runs is its class's own methods: an override under it wouldn't run, so it's
      * refused. So is a method with the name of its Run, which is the class's in the match and would be written twice.
      */
     private formMethods(cls: SimClass, name: string, methods: ReadonlySet<SimMethod>): void {
@@ -2487,144 +2537,6 @@ export class Classes {
         return false;
     }
 
-    /**
-     * `StateMachine.of<T, S>(g => g.mode).state(Mode.Patrol, { simulate: g => g.patrol() })...`: the enum field that holds
-     * the state, and each state's methods
-     */
-    private parseStateMachines(): void {
-        for (const { cls, node, name } of this.pendingStateMachines) {
-            const states: SimState[] = [];
-            let expr: ts.Expression | undefined = node.initializer;
-            const calls: ts.CallExpression[] = [];
-            while (expr && ts.isParenthesizedExpression(expr)) expr = expr.expression;
-            while (expr && ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression) && expr.expression.name.text === "state") {
-                calls.unshift(expr);
-                expr = expr.expression.expression;
-                while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
-            }
-            const of = expr && ts.isCallExpression(expr) && ts.isPropertyAccessExpression(expr.expression)
-                && expr.expression.name.text === "of" && ts.isIdentifier(expr.expression.expression)
-                && ownName(this.checker, this.checker.getSymbolAtLocation(expr.expression.expression)) === "StateMachine" ? expr : null;
-            if (!of) {
-                this.problems.push(problemAt("PTS0004", node.name, `${name} needs a StateMachine value, like StateMachine.of<${cls.name}, Mode>(g => g.mode).state(Mode.Idle, { simulate: g => g.idle() })`));
-                continue;
-            }
-            const named = of.typeArguments?.[0] && this.classOf(this.checker.getTypeAtLocation(of.typeArguments[0]).getSymbol());
-            if (named && named !== cls) {
-                this.problems.push(problemAt("PTS0004", node.name, `${name} runs ${named.name}'s states: declare it in ${named.name}, ` +
-                    `the class whose states it runs, as a static readonly field.`));
-                continue;
-            }
-            const inherited = this.stateFieldAbove(of.arguments[0], cls);
-            if (inherited) {
-                this.problems.push(problemAt("PTS0004", node.name, `${inherited.field} is ${inherited.owner.name}'s: declare ${name} on ` +
-                    `${inherited.owner.name}, where ${inherited.field} is declared. Its run works for the classes under it too.`));
-                continue;
-            }
-            const field = this.stateField(of.arguments[0], cls);
-            if (!field) {
-                this.problems.push(problemAt("PTS0004", of.arguments[0] ?? of, `StateMachine.of takes the enum field of ${cls.name} that holds the state, like g => g.mode, where mode is declared as mode: Mode = Mode.Idle`));
-                continue;
-            }
-            const decl = (field.type as { of: ts.EnumDeclaration }).of;
-            let ok = true;
-            for (const call of calls) {
-                const [value, methods] = call.arguments;
-                const member = value && this.stateMember(value, decl);
-                if (!member || call.arguments.length > 2) {
-                    this.problems.push(problemAt("PTS0004", value ?? call, `.state takes a value of ${decl.name.text} and its methods, like .state(${decl.name.text}.${decl.members[0]?.name.getText() ?? "Idle"}, { simulate: g => g.idle() })`));
-                    ok = false;
-                    break;
-                }
-                const found: Record<"enter" | "simulate" | "exit", SimMethod | null> = { enter: null, simulate: null, exit: null };
-                if (methods) {
-                    if (!ts.isObjectLiteralExpression(methods)) {
-                        this.problems.push(problemAt("PTS0004", methods, "A state's methods are an object: { enter: g => g.shout(), simulate: g => g.chase(), exit: g => g.calm() }"));
-                        ok = false;
-                        break;
-                    }
-                    for (const p of methods.properties) {
-                        const key = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : "";
-                        if (!ts.isPropertyAssignment(p) || (key !== "enter" && key !== "simulate" && key !== "exit")) {
-                            this.problems.push(problemAt("PTS0004", p, "A state has enter, simulate and exit, each an arrow like g => g.chase()"));
-                            ok = false;
-                            break;
-                        }
-                        const method = this.stateMethod(p.initializer, cls);
-                        if (!method) {
-                            ok = false;
-                            break;
-                        }
-                        found[key] = method;
-                    }
-                    if (!ok) break;
-                }
-                states.push({ member, node: value!, ...found });
-            }
-            if (!ok) continue;
-            cls.stateMachines.push({
-                owner: cls, name, node, field: field.purr, enumName: purrTypeName(decl.name.text),
-                place: `purrMachine_${name}`, run: `${cls.name}_${name}_Run`, states, used: false,
-            });
-            this.formMethods(cls, name, new Set(states.flatMap(s => [s.enter, s.simulate, s.exit]).filter((m): m is SimMethod => !!m)));
-        }
-    }
-
-    /** `g => g.mode` where mode is a class above `cls`'s: that class and the field's name. */
-    private stateFieldAbove(arrow: ts.Expression | undefined, cls: SimClass): { owner: SimClass; field: string } | null {
-        if (!arrow || !ts.isArrowFunction(arrow) || !ts.isPropertyAccessExpression(arrow.body)) return null;
-        const name = arrow.body.name.text;
-        if (cls.fields.some(f => f.name === name)) return null;
-        for (let at = cls.base; at; at = at.base) if (at.fields.some(f => f.name === name)) return { owner: at, field: name };
-        return null;
-    }
-
-    /** `g => g.mode`, a field of `cls` whose type is an enum: that field. */
-    private stateField(arrow: ts.Expression | undefined, cls: SimClass): SimField | null {
-        if (!arrow || !ts.isArrowFunction(arrow) || arrow.parameters.length !== 1 || !ts.isIdentifier(arrow.parameters[0]!.name)) return null;
-        const p = arrow.parameters[0]!.name.text;
-        const body = ts.isBlock(arrow.body)
-            ? (arrow.body.statements.length === 1 && ts.isReturnStatement(arrow.body.statements[0]!) ? arrow.body.statements[0]!.expression : undefined)
-            : arrow.body;
-        if (!body || !ts.isPropertyAccessExpression(body) || !ts.isIdentifier(body.expression) || body.expression.text !== p) return null;
-        const field = cls.fields.find(f => f.name === body.name.text);
-        return field && field.type.k === "enum" ? field : null;
-    }
-
-    /** `Mode.Chase`, a member of `decl`: its name in Purr. */
-    private stateMember(value: ts.Expression, decl: ts.EnumDeclaration): string | null {
-        const symbol = this.checker.getSymbolAtLocation(value);
-        const member = symbol?.valueDeclaration;
-        if (!member || !ts.isEnumMember(member) || member.parent !== decl) return null;
-        return purrWord(member.name.getText());
-    }
-
-    /** `g => g.chase()`, a method of `cls` with no parameters: that method, or null after saying what's wrong. */
-    private stateMethod(arrow: ts.Expression, cls: SimClass): SimMethod | null {
-        if (ts.isArrowFunction(arrow) && arrow.parameters.length === 1 && ts.isIdentifier(arrow.parameters[0]!.name)) {
-            const p = arrow.parameters[0]!.name.text;
-            const body = ts.isBlock(arrow.body)
-                ? (arrow.body.statements.length === 1 && ts.isExpressionStatement(arrow.body.statements[0]!) ? arrow.body.statements[0]!.expression : undefined)
-                : arrow.body;
-            if (body && ts.isCallExpression(body) && body.arguments.length === 0 && ts.isPropertyAccessExpression(body.expression)
-                && ts.isIdentifier(body.expression.expression) && body.expression.expression.text === p) {
-                const mname = body.expression.name.text;
-                const method = cls.methods.find(m => m.name === mname && !m.isStatic && m.kind === "helper" && m.params.length === 0);
-                if (method) return method;
-                let above = cls.base;
-                while (above && !above.methods.some(m => m.name === mname)) above = above.base;
-                if (above && !cls.methods.some(m => m.name === mname)) {
-                    this.problems.push(problemAt("PTS0004", arrow, `${mname} is ${above.name}'s: declare the machine on ${above.name}, ` +
-                        `where ${mname} is declared, or give ${cls.name} a method of its own for the state.`));
-                    return null;
-                }
-                this.problems.push(problemAt("PTS0004", arrow, `${cls.name}.${mname} can't be a state's method. It must be a method of ${cls.name} with no parameters and no decorator.`));
-                return null;
-            }
-        }
-        this.problems.push(problemAt("PTS0004", arrow, `A state's method is an arrow that calls a method of ${cls.name} with no arguments, like g => g.chase()`));
-        return null;
-    }
 }
 
 /** What a reference to a game's class is: an entity of a simulated class, an input, an event. */

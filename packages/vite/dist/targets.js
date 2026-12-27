@@ -3,6 +3,6 @@
 export const serverTargets = [
     { system: "windows", cpu: "x86_64", flag: "", from: ["windows"] },
     { system: "linux", cpu: "x86_64", flag: "--linux", from: ["windows", "linux", "macos"] },
-    { system: "macos", cpu: "arm64", flag: "", from: ["macos"] },
+    { system: "macos", cpu: "universal", flag: "", from: ["macos"] },
 ];
 //# sourceMappingURL=targets.js.map

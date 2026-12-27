@@ -12,7 +12,7 @@ export type { Command, Component, Entity, Game, GameFile, Rotation, Singleton, V
 export { Quat, Vec2, Vec3 } from "./math.js";
 export type { f32, i32 } from "./math.js";
 export {
-    absolute, after, before, command, defineEntity, dontExtrapolate, Events, Input, local, Match, MatchEvent, matchResult, noPlayer, on, onChanged, position, rotation, simulate, Simulated, Stages,
+    absolute, after, before, command, defineEntity, dontExtrapolate, Events, Input, local, Match, MatchEvent, matchResult, noPlayer, on, onChanged, position, precision, rotation, simulate, Simulated, Stages,
     dev, verified, view, View, viewCall, withOwnership, secret, native, worker, Workers, PlayerCamera,
 } from "./authoring.js";
 export type {
@@ -38,6 +38,7 @@ export type {
     Ray,
     ResolvedSlot,
     Screen,
+    TrackedTransform,
     Sender,
     SimulatedClass,
     SlotOverride,
@@ -57,8 +58,6 @@ export { Chunk, Chunks, Int3 } from "./chunks.js";
 export { Audience, Visibility, VisibilityGroup } from "./visibility.js";
 export { BehaviorStatus, BehaviorTree } from "./behavior-trees.js";
 export type { BehaviorNode } from "./behavior-trees.js";
-export { StateMachine } from "./state-machines.js";
-export type { StateMethods } from "./state-machines.js";
 export { AnimatorController, PurrAnimator } from "./animator.js";
 export type {
     AnimatorBlend1DChildDef,

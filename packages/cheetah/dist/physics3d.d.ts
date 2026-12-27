@@ -388,6 +388,67 @@ export declare namespace Physics3D {
         /** On the page, only a car's wheel (`car.frontLeft`, a view's parameter) is somewhere: this one is a definition. */
         private unbound;
     }
+    /** Which of a car's wheels its engine turns. */
+    type CarDrive = "rear" | "front" | "all";
+    interface CarOptions {
+        /** Throttle from the start: 1 forward, -1 backward (default `0`). */
+        readonly throttle?: f32;
+        /** Steering from the start, -1 to 1 (default `0`). */
+        readonly steer?: f32;
+        /** Brake from the start, 0 to 1 (default `0`). */
+        readonly brake?: f32;
+        /** Handbrake from the start (default `false`). */
+        readonly handbrake?: boolean;
+        /** Which wheels the engine turns (default `"rear"`). */
+        readonly drive?: CarDrive;
+        /** Top speed in meters/second (default `40`, which is 144 km/h). */
+        readonly topSpeed?: f32;
+        /** Top speed backward, in meters/second (default `10`). */
+        readonly reverseSpeed?: f32;
+        /** How much speed it gains each second, in meters/second (default `6`). The tires still have to hold. */
+        readonly acceleration?: f32;
+        /** How much speed full brakes take each second, in meters/second (default `9`). */
+        readonly brakeForce?: f32;
+        /** How far the front wheels turn standing still, in degrees (default `35`). */
+        readonly steerAngle?: f32;
+        /** ...and at top speed, in degrees (default `8`). */
+        readonly steerAngleAtTopSpeed?: f32;
+        /** How quickly they turn there, in degrees/second (default `120`). */
+        readonly steerSpeed?: f32;
+        /** How much the car resists leaning in a turn (default `0.5`). `0` leaves it to the springs. */
+        readonly antiRoll?: f32;
+        /** What presses the car on the road at top speed (default `0.3`). `1` is its own weight again. */
+        readonly downforce?: f32;
+    }
+    /**
+     * Drives a car by its pedals: it sets the motor, the brake and the angle of every `WheelCollider` of its entity, each
+     * tick. Put one beside the Body and the wheels in `defineEntity`, and ask for it: `@simulate drive(car: Physics3D.Car)`.
+     */
+    class Car implements PhysicsComponent<CarOptions> {
+        readonly [PHYSICS_COMPONENT] = "Box3D.Car";
+        readonly __override?: CarOptions;
+        /** 1 forward, -1 backward. Against the way the car goes it brakes first. Stays until it's set again. */
+        throttle: f32;
+        /** 1 turns the front wheels all the way to +x, the left of a car that faces +z, and -1 to its right: a wheel's `steerAngle` the same. */
+        steer: f32;
+        /** 0 to 1. */
+        brake: f32;
+        /** Locks the rear wheels, so the tail slides out. */
+        handbrake: boolean;
+        drive: CarDrive;
+        topSpeed: f32;
+        reverseSpeed: f32;
+        acceleration: f32;
+        brakeForce: f32;
+        steerAngle: f32;
+        steerAngleAtTopSpeed: f32;
+        steerSpeed: f32;
+        antiRoll: f32;
+        downforce: f32;
+        /** How fast it goes forward, in meters/second, as the last step left it. Below 0 is backward. */
+        readonly speed: f32;
+        constructor(options?: CarOptions);
+    }
     /** Shapes supported by 3D `cast`, `castAll` and `overlap` queries. */
     type CastShape = BoxCollider | SphereCollider | CapsuleCollider;
     /** Two 3D bodies started touching (or entered a trigger). Heard with `@on(Physics3D.Touched)`. */

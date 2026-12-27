@@ -69,7 +69,8 @@ export class Mover extends Simulated {
 ```
 
 In a game of one player that is the player's. In a game of several, give each player's object its owner where you
-make it:
+make it. Its children get the same owner ([Owners](spawning.md#its-children-get-the-owner-too)), so a hand or a weapon
+under it reads that player's input too:
 
 ```ts
 import { Events, on, Simulated, Vec3 } from "@purrnet/cheetah";
@@ -232,6 +233,8 @@ requestAnimationFrame(frame);
 Each tick, `sample(devices)` starts with the values the page last submitted through `sim.setInput(input)`.
 Changes made inside `sample` apply to that tick only. To keep a lane selection between key presses,
 store the lane on the page and submit it with `sim.setInput` when it changes.
+
+A headset, a hand or anything else that's tracked goes in a `TrackedTransform`: [VR](vr.md).
 
 ### Several inputs
 

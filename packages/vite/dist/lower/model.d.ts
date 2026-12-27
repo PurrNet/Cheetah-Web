@@ -111,6 +111,10 @@ export type PType = {
  | {
     readonly k: "bodyType";
 }
+/** Which wheels a Physics3D.Car's engine turns ("rear" | "front" | "all"). */
+ | {
+    readonly k: "carDrive";
+}
 /** Physics RayHit struct (3D or 2D), or what a wheel stands on (`wheel`: Physics3D.WheelHit). Null where it has no entity. */
  | {
     readonly k: "rayHit";
@@ -144,6 +148,7 @@ export declare const PLAYER: PType;
 export declare const VOID: PType;
 export declare const TEXT: PType;
 export declare const BODY_TYPE: PType;
+export declare const CAR_DRIVE: PType;
 export declare const GEO_MESH: PType;
 export declare const GEO_BOUNDS: PType;
 export declare const NAV_MESH: PType;
@@ -205,6 +210,8 @@ export interface SimField {
     readonly result?: boolean;
     /** An input's field marked @absolute or @dontExtrapolate: what a late player's guessed input does with it. */
     readonly guess?: "Absolute" | "DontExtrapolate" | undefined;
+    /** An input's TrackedTransform marked @precision: how many metres a step of its place is. */
+    readonly precision?: number | undefined;
     readonly name: string;
     /** Its name in Purr: a Purr keyword gets a _. */
     readonly purr: string;
@@ -294,6 +301,8 @@ export interface SimMethod {
     tick?: "First" | "Last";
     /** `abstract armor(): i32;`: no body, a class under gives it one. */
     readonly isAbstract: boolean;
+    /** What a method with no mark takes or returns that the match can't have, said once simulated code calls it: the page's may take anything. */
+    readonly signature?: readonly Problem[];
 }
 /** One slot inside a top-level `export const Name = defineEntity({ ... })` bundle. */
 export type SimEntitySlot = {
@@ -361,29 +370,6 @@ export interface SimBehaviorTree {
     /** Run somewhere, so its Run is written. */
     used: boolean;
 }
-/** One state of a StateMachine: its enum member and its methods (null for one it hasn't). */
-export interface SimState {
-    readonly member: string;
-    readonly node: ts.Expression;
-    readonly enter: SimMethod | null;
-    readonly simulate: SimMethod | null;
-    readonly exit: SimMethod | null;
-}
-/** A `static readonly` StateMachine over an enum field of its class. */
-export interface SimStateMachine {
-    readonly owner: SimClass;
-    readonly name: string;
-    readonly node: ts.PropertyDeclaration;
-    /** The enum field that holds the state, and its enum's name in Purr. */
-    readonly field: string;
-    readonly enumName: string;
-    /** The component's hidden field (`purrMachine_<name>`) and the Purr function written for it. */
-    readonly place: string;
-    readonly run: string;
-    readonly states: readonly SimState[];
-    /** Run somewhere, so its Run is written. */
-    used: boolean;
-}
 export interface SimClass {
     readonly nativeOnly?: boolean;
     readonly name: string;
@@ -394,7 +380,6 @@ export interface SimClass {
     readonly fields: SimField[];
     readonly statics: SimField[];
     readonly behaviorTrees: SimBehaviorTree[];
-    readonly stateMachines: SimStateMachine[];
     readonly locals: string[];
     readonly methods: SimMethod[];
     /** Its statics' singleton in Purr, RunnerStatics. */

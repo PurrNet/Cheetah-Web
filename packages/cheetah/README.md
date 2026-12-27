@@ -560,6 +560,7 @@ The simulation, on the page:
   - Strings (`string`): `.length`, `includes`, `startsWith`, `endsWith`, `indexOf`, `slice`, `charAt`, `trim`, `replaceAll`, `<` / `<=` / `>` / `>=`, `+`, and template literals.
 - **3D Character Controller, Joints, Procedural Mesh Colliders, Lag Compensation & Endless Chunks**:
   - Use `new Physics3D.CharacterController({ ... })` inside `defineEntity(...)` (`controller.move(delta)`, `controller.simpleMove(speed)`, `controller.isGrounded`, `controller.velocity`, `controller.collisionFlags`).
+  - Drive a car by its pedals with `new Physics3D.Car({ topSpeed, drive: "all" })` beside its Body and its `Physics3D.WheelCollider`s (`car.throttle`, `car.steer`, `car.brake`, `car.handbrake`, `car.speed`).
   - Create deterministic 3D joints in simulated code with `Physics3D.hingeJoint(bodyA, bodyB, { ... })` (and `fixedJoint`, `ballJoint`, `sliderJoint`).
   - Layer-masked shape overlaps: `Physics3D.overlap(new Physics3D.SphereCollider({ radius }), origin, { mask })` (`BodyOptions` sets `layer` & `mask`; `QueryOptions` / `OverlapOptions` filter by `category` & `mask`).
   - Lag compensation (physics rewind): set `purr({ maxRewind: 0.5 })` in `vite.config.ts`, mark target bodies with `new Physics3D.Body({ ..., rewind: true })` (or `Physics2D.Body`), and pass `{ rewind: true }` to `Physics3D.raycast` / `cast` / `overlap` (or `Physics2D.*`) from an owned entity's `@simulate` / `@command`.

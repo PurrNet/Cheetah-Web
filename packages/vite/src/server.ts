@@ -31,6 +31,8 @@ export interface BuildServerOptions {
     readonly maxRewind?: number;
     /** Move the match to another player when the host leaves. */
     readonly hostMigration?: boolean;
+    /** Give an entity's owner to its children too. Default: true. */
+    readonly propagateOwnership?: boolean;
     /**
      * The module that checks who joins, like "./src/auth.ts". It runs in its own program beside the server.
      * Default: the `authenticator` in vite.config. `false` builds a server with no check.
@@ -253,6 +255,9 @@ function validateBuildOptions(options: BuildServerOptions): void {
     }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
         throw new Error(`purr: hostMigration must be true or false, got ${JSON.stringify(options.hostMigration)}`);
+    }
+    if (options.propagateOwnership !== undefined && typeof options.propagateOwnership !== "boolean") {
+        throw new Error(`purr: propagateOwnership must be true or false, got ${JSON.stringify(options.propagateOwnership)}`);
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(`purr: title must be a non-empty string, got ${JSON.stringify(options.title)}`);

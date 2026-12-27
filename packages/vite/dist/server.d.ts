@@ -17,6 +17,8 @@ export interface BuildServerOptions {
     readonly maxRewind?: number;
     /** Move the match to another player when the host leaves. */
     readonly hostMigration?: boolean;
+    /** Give an entity's owner to its children too. Default: true. */
+    readonly propagateOwnership?: boolean;
     /**
      * The module that checks who joins, like "./src/auth.ts". It runs in its own program beside the server.
      * Default: the `authenticator` in vite.config. `false` builds a server with no check.

@@ -297,6 +297,16 @@ export interface Devices {
     readonly screen: Screen;
 }
 /**
+ * Where something that's tracked is and how it's turned: a headset, a hand, a controller. In an input it takes about a
+ * third of what a `Vec3` and a `Quat` do to send, and while a player's input is late the others see it go on moving for
+ * a moment and then stay, instead of stopping dead or going back to its default. Its place is rounded to a tenth of a
+ * millimetre (`@precision` for coarser) and its turn to about a hundredth of a degree.
+ */
+export interface TrackedTransform {
+    position: Vec3;
+    rotation: Quat;
+}
+/**
  * A player's camera, as their input says: every input carries the camera its player's page draws with, rounded to a
  * tenth of a millimetre and 1/16777216 of a turn, so any machine knows what each player sees. Read it with
  * `PlayerCamera.of(player)` in a `@simulate`, `@on` or `@command` method's own body (not a method it calls); a remote
@@ -369,6 +379,11 @@ export declare function absolute(_member: undefined, _context: ClassFieldDecorat
  * the first tick, so a jump isn't held down for others: `@dontExtrapolate jump = false`.
  */
 export declare function dontExtrapolate(_member: undefined, _context: ClassFieldDecoratorContext): void;
+/**
+ * On an input's `TrackedTransform`: how finely its place is sent, in metres from 0.0001 (what it has without this) to
+ * 0.1. Coarser takes less to send, and its turn is rounded more too: `@precision(0.001) leftHand: TrackedTransform = ...`.
+ */
+export declare function precision(_metres: number): (member: undefined, context: ClassFieldDecoratorContext) => void;
 /** Smooths prediction corrections on a number, Vec2 or Vec3 in views. Simulated code still reads the exact value. */
 export declare function position(_member: undefined, _context: ClassFieldDecoratorContext): void;
 /** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
@@ -744,9 +759,9 @@ export declare abstract class Simulated {
     get local(): boolean;
     /** Sends it `event`. Its class's `@on(...)` methods run at the end of the tick. Only in simulated code. */
     send<E extends MatchEvent>(_event: abstract new () => E, _values?: EventValues<E>): void;
-    /** Makes `player` the owner at the end of the tick. Only in simulated code. */
+    /** Makes `player` the owner at the end of the tick, and of its children too. Only in simulated code. */
     giveOwnership(_player: PlayerID): void;
-    /** Removes its owner at the end of the tick. Only in simulated code. */
+    /** Removes its owner at the end of the tick, and its children's with it. Only in simulated code. */
     removeOwnership(): void;
     /** Skips view smoothing for this tick, for teleports and respawns. Only in simulated code. */
     snap(): void;

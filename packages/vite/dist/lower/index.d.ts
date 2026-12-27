@@ -18,6 +18,8 @@ export interface Settings {
     readonly maxRewind?: number;
     /** Hand the match over to another peer when the host leaves. */
     readonly hostMigration?: boolean;
+    /** Whether an entity's owner is given to its children too (true when left out). */
+    readonly propagateOwnership?: boolean;
 }
 /** A component a method of the page's asks for: its name, or for a collider that is a part of the entity the one that keeps it too. */
 export type Asked = string | {

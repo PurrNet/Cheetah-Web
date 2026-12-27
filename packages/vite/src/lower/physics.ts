@@ -23,6 +23,8 @@ export interface PhysicsFieldSpec {
     readonly asLong?: boolean;
     /** True when Purr stores the opposite: a collider's `enabled` is its shape's `off`. */
     readonly not?: boolean;
+    /** True for what a step leaves and no code sets (`car.speed`). */
+    readonly read?: boolean;
 }
 
 export interface PhysicsCompSpec {
@@ -94,13 +96,33 @@ export function jointSpec(dim: PhysicsDim, name: string): JointSpec | undefined 
     return (dim === 3 ? PHYSICS3D_JOINTS : PHYSICS2D_JOINTS)[name];
 }
 
-export function bodyTypePurr(literal: string): string | null {
-    switch (literal) {
-    case "static": return "BodyType.Static";
-    case "kinematic": return "BodyType.Kinematic";
-    case "dynamic": return "BodyType.Dynamic";
-    default: return null;
-    }
+/** A package's enum that TypeScript has as a union of words: `"static" | "kinematic" | "dynamic"`. */
+export type WordType = Extract<PType, { k: "bodyType" | "carDrive" }>;
+
+const ENUM_WORDS: Readonly<Record<WordType["k"], { readonly said: string; readonly list: string; readonly purr: Readonly<Record<string, string>> }>> = {
+    bodyType: {
+        said: "BodyType", list: '"static", "kinematic" or "dynamic"',
+        purr: { static: "BodyType.Static", kinematic: "BodyType.Kinematic", dynamic: "BodyType.Dynamic" },
+    },
+    carDrive: {
+        said: "CarDrive", list: '"rear", "front" or "all"',
+        purr: { rear: "Box3D.CarDrive.Rear", front: "Box3D.CarDrive.Front", all: "Box3D.CarDrive.All" },
+    },
+};
+
+export function isWordType(type: PType | undefined): type is WordType {
+    return type?.k === "bodyType" || type?.k === "carDrive";
+}
+
+/** The Purr value a word is of `type`: null where it's none of them. */
+export function wordPurr(type: WordType, word: string): string | null {
+    const { purr } = ENUM_WORDS[type.k];
+    return Object.hasOwn(purr, word) ? purr[word]! : null;
+}
+
+/** What `type` is called and the words it has, for a message. */
+export function wordsOf(type: WordType): { readonly said: string; readonly list: string } {
+    return ENUM_WORDS[type.k];
 }
 
 export interface MergedTileRect {

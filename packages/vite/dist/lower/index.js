@@ -13,11 +13,9 @@ import { loadsOf, opensRooms } from "./loads.js";
 import { TILES } from "./physics.js";
 import { Out } from "./out.js";
 import { Tree } from "./tree.js";
-import { unmarkedMethods } from "./unmarked.js";
+import { Helpers, MATCH_CLOCKS } from "./helpers.js";
 import { isWheel, WHEEL_CHANGES, WHEEL_COMPONENT } from "./wheels.js";
 // These Match getters throw as soon as the page reads them, even without a call.
-const MATCH_CLOCKS = new Set(["tick", "time", "deltaTime", "fixedTime", "fixedDeltaTime",
-    "unscaledTime", "unscaledDeltaTime", "timeScale", "dt", "t"]);
 /**
  * The camera the page draws with, on this machine: the page writes it every frame (`@purrnet/cheetah`'s
  * Simulation.frame, its type found by this name) and an input's Sample that reads `devices.camera` or
@@ -129,8 +127,10 @@ export class Frontend {
         for (const file of withClasses)
             addTypeScriptErrors(file);
         const said = classes.problems.length;
-        const writer = new Writer(checker, classes, problems, settings);
+        const tree = new Tree(classes.all), helpers = new Helpers(checker, classes, tree, sources);
+        const writer = new Writer(checker, classes, tree, helpers, problems, settings);
         const out = writer.write();
+        problems.push(...helpers.problems());
         // What reading a type said while the methods were lowered (a local's type, a struct first named in a body):
         // once each, since a method is lowered more than once
         for (const late of classes.problems.slice(said)) {
@@ -154,7 +154,7 @@ export class Frontend {
         for (const cls of classes.all) {
             texts.set(cls.file.fileName, cls.file.text);
             const list = bindings.get(cls.file.fileName) ?? [];
-            list.push(bindingOf(cls, classes.all, writer.shown.filter(s => s.owner === cls), classes));
+            list.push(bindingOf(cls, classes.all, writer.shown.filter(s => s.owner === cls), classes, helpers));
             bindings.set(cls.file.fileName, list);
         }
         for (const [node, command] of classes.localCommands) {
@@ -208,11 +208,15 @@ export class Frontend {
                 visit(file);
             }
         }
+        // A method the classes under its own inherit is lowered for each: its mistake is one
+        const once = new Set();
+        const each = problems.filter(p => {
+            const key = `${p.file}:${p.line}:${p.column}:${p.code}:${p.message}`;
+            return !once.has(key) && !!once.add(key);
+        });
         const assets = animatorAssets(classes.animatorControllers, classes.playedAnimators(), [...classes.animatorUses.values()]);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
-        if (!problems.length)
-            problems.push(...unmarkedMethods(checker, classes.all, writer.tree, sources, m => writer.changes(m)));
-        return { purr: out.text(), assets, assetSources, map: out.map(), problems, files: bindings, texts,
+        return { purr: out.text(), assets, assetSources, map: out.map(), problems: each, files: bindings, texts,
             empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program),
             opensRooms: opensRooms(program) };
     }
@@ -280,10 +284,11 @@ function asked(p) {
 class Writer {
     checker;
     classes;
+    tree;
+    helpers;
     problems;
     settings;
     out = new Out();
-    tree;
     /** The functions written, by their keys, and those the code calls that are still to write. */
     written = new Set();
     /** The functions already lowered as what a worker calls (workerReach), by their variants' keys. */
@@ -303,12 +308,13 @@ class Writer {
     attachParts = new Set();
     /** The Views, as their methods were lowered. */
     shown = [];
-    constructor(checker, classes, problems, settings) {
+    constructor(checker, classes, tree, helpers, problems, settings) {
         this.checker = checker;
         this.classes = classes;
+        this.tree = tree;
+        this.helpers = helpers;
         this.problems = problems;
         this.settings = settings;
-        this.tree = new Tree(classes.all);
     }
     write() {
         const out = this.out;
@@ -330,6 +336,8 @@ class Writer {
             out.raw(1, `maxRewind = ${this.settings.maxRewind};`);
         if (this.settings.hostMigration)
             out.raw(1, "hostMigration = true;");
+        if (this.settings.propagateOwnership === false)
+            out.raw(1, "propagateOwnership = false;");
         out.raw(0, "}");
         out.blank();
         out.raw(0, "scene Main { }");
@@ -360,7 +368,9 @@ class Writer {
                     this.worker(method);
                 else if (method.kind === "helper") {
                     // Its own class's body; the bodies of the classes under it whose calls resolve otherwise, where called
-                    if (method.isStatic || !this.tree.abstractIn(method, cls)) {
+                    if (method.signature && this.helpers.lowered(method))
+                        this.problems.push(...method.signature);
+                    else if (this.helpers.lowered(method) && (method.isStatic || !this.tree.abstractIn(method, cls))) {
                         this.function(this.tree.variant(method, cls, "function"));
                     }
                 }
@@ -521,7 +531,7 @@ class Writer {
             after: [], before: [], isAbstract: false,
         };
         const helper = new Code({
-            checker: this.checker, classes: this.classes, tree: this.tree,
+            checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers,
             shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport, use: () => { }, useAny: () => { },
         }, dummyMethod, new Out(), this.problems);
         const { params, lines } = helper.compileEntityParts(ent);
@@ -603,11 +613,9 @@ class Writer {
         out.line(0, "{", null);
         for (const field of cls.fields)
             this.field(field, cls.kind !== "input");
-        // Where the entity is in each of the class's trees, and which state of each machine it last entered and since when
+        // Where the entity is in each of the class's trees
         for (const bt of cls.behaviorTrees)
             out.line(1, `BehaviorTrees.Mind ${bt.place};`, bt.node.name);
-        for (const sm of cls.stateMachines)
-            out.line(1, `StateMachines.Machine ${sm.place};`, sm.node.name);
         const sample = cls.methods.find(m => m.kind === "sample");
         if (sample) {
             if (cls.fields.length)
@@ -642,7 +650,8 @@ class Writer {
         this.out.doc(1, field.doc, field.node);
         const value = withDefault && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
         const mark = field.correction ? `[${field.correction}] ` : field.guess ? `[${field.guess}] ` : field.result ? "[MatchResult] " : "";
-        this.out.line(1, `${mark}${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
+        const fine = field.precision === undefined ? "" : `[Precision(${floatText(field.precision)})] `;
+        this.out.line(1, `${mark}${fine}${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
     }
     /** A field's initializer, as Purr's default: a constant. null for the type's zero. */
     constant(node, type) {
@@ -918,26 +927,12 @@ class Writer {
                 return refuse("a literal value");
         }
     }
-    /** Whether a method with no mark changes the match, itself or through those it calls: one nothing calls isn't written, so purrc never sees it. */
-    changes(m) {
-        const reached = [this.tree.variant(m, m.owner, "function")], seen = new Set();
-        for (let next = reached.shift(); next; next = reached.shift()) {
-            if (seen.has(next.key))
-                continue;
-            seen.add(next.key);
-            const code = this.code(next.method, new Out(), [], this.compileOf(next), false, reached);
-            code.body(1);
-            if (code.needs.changes())
-                return true;
-        }
-        return false;
-    }
     compileOf(v) {
         return { view: v.view, form: v.form === "base" ? "base" : "function" };
     }
     code(method, out, problems = this.problems, as, writing = true, called) {
         const context = {
-            checker: this.checker, classes: this.classes, tree: this.tree,
+            checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers,
             shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport,
             use: v => {
                 called?.push(v);
@@ -989,6 +984,8 @@ class Writer {
             return;
         this.written.add(variant.key);
         const method = variant.method;
+        if (method.signature || this.helpers.side(method) === "page")
+            return; // Said where it's declared, or where it's called
         const body = new Out();
         const code = this.code(method, body, this.problems, this.compileOf(variant));
         if (!code.body(1))
@@ -1220,8 +1217,7 @@ class Writer {
         out.line(0, "}", null);
     }
     /**
-     * Each behavior tree and state machine run in the match: `<Class>_<name>_Run`, a `tree` or a `machine` statement over
-     * the class's hidden field.
+     * Each behavior tree run in the match: `<Class>_<name>_Run`, a `tree` statement over the class's hidden field.
      */
     writeForms() {
         const out = this.out;
@@ -1254,23 +1250,6 @@ class Writer {
                 out.line(1, `return purrSelf.${bt.place}.last;`, origin);
                 out.line(0, "}", null);
             }
-            for (const sm of cls.stateMachines) {
-                if (!sm.used)
-                    continue;
-                const origin = sm.node.name;
-                out.blank();
-                out.name(sm.run, `${cls.name}.${sm.name}.run`, origin);
-                out.line(0, `void ${sm.run}() ${given}`, origin);
-                out.line(0, "{", null);
-                out.line(1, `machine (purrSelf.${sm.place}, purrSelf.${sm.field}, purrTime.tick)`, origin);
-                out.line(1, "{", null);
-                for (const s of sm.states) {
-                    const parts = ["enter", "simulate", "exit"].filter(part => s[part]).map(part => ` ${part} ${call(s[part])};`);
-                    out.line(2, `case ${sm.enumName}.${s.member}:${parts.join("")}`, s.node);
-                }
-                out.line(1, "}", null);
-                out.line(0, "}", null);
-            }
         }
     }
     /** The member of a wheel that `expr` is or is in (`car.frontLeft.steerAngle`, `wheel.suspensionSpring.spring`). */
@@ -1296,14 +1275,6 @@ class Writer {
                     const fix = method.eventOf ? "include it in the event when you send it" : "store it in a simulated field";
                     this.problems.push(problemAt("PTS0007", node, `Match.${key} only works in simulated code. Use it in @simulate. To show its value, ${fix}.`));
                 }
-            }
-            if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
-                && ["run", "restart", "ticksIn"].includes(node.expression.name.text)
-                && ownName(this.checker, this.checker.getTypeAtLocation(node.expression.expression).getSymbol()) === "StateMachine") {
-                const what = node.expression.name.text;
-                this.problems.push(problemAt("PTS0007", node, what === "ticksIn"
-                    ? `${method.name} can't read ticksIn: only the match keeps it. Copy it to a field in @simulate, and read the field here.`
-                    : `${what} changes the state in the match, which ${method.name} can't change. Call it in @simulate.`));
             }
             const write = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
                 && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment ? node.left
@@ -1334,7 +1305,7 @@ class Writer {
                 }
                 if (!write && owner) {
                     const called = this.tree.method(field, owner);
-                    if ((called && !["view", "local", "viewCall", "command", "worker", "native"].includes(called.kind))
+                    if ((called && !["view", "local", "viewCall", "command", "worker", "native", "helper"].includes(called.kind))
                         || ["giveOwnership", "removeOwnership", "snap"].includes(field)) {
                         this.problems.push(problemAt("PTS0007", node, `Call ${field} in @simulate. Read its result in ${method.name}.`));
                     }
@@ -1346,8 +1317,8 @@ class Writer {
             visit(method.node.body);
     }
 }
-/** What the bundle keeps of a class: its views and @local fields; the rest is the match's. */
-function bindingOf(cls, all, shown, classes) {
+/** What the bundle keeps of a class: its views, the helpers a view may call and @local fields; the rest is the match's. */
+function bindingOf(cls, all, shown, classes, helpers) {
     const file = cls.file;
     const blank = [];
     const whole = (node) => blank.push({ start: node.getStart(file), end: node.end });
@@ -1380,6 +1351,9 @@ function bindingOf(cls, all, shown, classes) {
             const method = cls.methods.find(m => m.node === member);
             if (method?.kind === "view" || method?.kind === "local" || method?.kind === "viewCall")
                 decorators.forEach(whole);
+            // (a helper that changes nothing of the match is the page's to call too)
+            else if (method?.kind === "helper" && helpers.kept(method))
+                continue;
             else if (!withViews.has(member))
                 whole(member); // One with Views is made into the Views' methods
         }

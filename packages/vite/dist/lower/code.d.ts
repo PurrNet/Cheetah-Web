@@ -2,6 +2,7 @@ import ts from "@typescript/typescript6";
 import { type Classes } from "./classes.js";
 import { type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimMethod } from "./model.js";
 import { Out } from "./out.js";
+import { type Helpers } from "./helpers.js";
 import type { Dispatch, Tree, Variant } from "./tree.js";
 /** None, read, written. */
 export type Access = 0 | 1 | 2;
@@ -55,6 +56,7 @@ export interface Context {
     readonly checker: ts.TypeChecker;
     readonly classes: Classes;
     readonly tree: Tree;
+    readonly helpers: Helpers;
     /** Each `View(...)` call of a class's, numbered in the order they're written. */
     readonly shownIndex: ReadonlyMap<ts.CallExpression, number>;
     /** The functions of SUPPORT the game's code calls, which the writer adds once. */
@@ -218,6 +220,8 @@ export declare class Code {
     private tryDefinedExpr;
     /** A write to a part of an entity this code has just spawned, which is only there once the code is over. */
     private queuedWrite;
+    /** Why a field a step leaves can't be set. */
+    private leftByStep;
     /** The entity of the collider a parameter asks for by its name: kept by this entity's component, or handed to a function. */
     private partOf;
     /** `lid.size = ...`, `crate.lid.size = ...`: a field of a second collider of a kind, on its own entity. */
@@ -314,7 +318,6 @@ export declare class Code {
     private objectValue;
     private number;
     private identifier;
-    private isConstant;
     private property;
     /**
      * `if (other?.isDown())`: where `other` names nothing it is TypeScript's undefined, which no condition takes for true.
@@ -433,11 +436,9 @@ export declare class Code {
     private behaviorTreeCall;
     /** `Guard.tree.reset(other)`: that entity's place in the tree, through the World. */
     private resetOther;
-    /** A state machine's run, restart or ticksIn on this entity. */
-    private stateMachineCall;
     /**
-     * Where this entity keeps its place in a tree or a machine: a field of the component of the class that declares it,
-     * so it takes `this`, in that class's own methods. `another`: what to do about another entity's.
+     * Where this entity keeps its place in a tree: a field of the component of the class that declares it, so it takes
+     * `this`, in that class's own methods. `another`: what to do about another entity's.
      */
     private formPlace;
     /** A call of its Run, and that each of the `methods` it runs is written. */

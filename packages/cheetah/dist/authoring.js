@@ -133,6 +133,13 @@ export function absolute(_member, _context) { }
  * the first tick, so a jump isn't held down for others: `@dontExtrapolate jump = false`.
  */
 export function dontExtrapolate(_member, _context) { }
+/**
+ * On an input's `TrackedTransform`: how finely its place is sent, in metres from 0.0001 (what it has without this) to
+ * 0.1. Coarser takes less to send, and its turn is rounded more too: `@precision(0.001) leftHand: TrackedTransform = ...`.
+ */
+export function precision(_metres) {
+    return () => { };
+}
 /** Smooths prediction corrections on a number, Vec2 or Vec3 in views. Simulated code still reads the exact value. */
 export function position(_member, _context) { }
 /** Smooths corrections on a Quat or an angle in radians in views, turning the short way. */
@@ -428,11 +435,11 @@ export class Simulated {
     send(_event, _values) {
         throw simulatedOnly(`${nameOf(this.constructor)}.send(...)`);
     }
-    /** Makes `player` the owner at the end of the tick. Only in simulated code. */
+    /** Makes `player` the owner at the end of the tick, and of its children too. Only in simulated code. */
     giveOwnership(_player) {
         throw simulatedOnly(`${nameOf(this.constructor)}.giveOwnership(...)`);
     }
-    /** Removes its owner at the end of the tick. Only in simulated code. */
+    /** Removes its owner at the end of the tick, and its children's with it. Only in simulated code. */
     removeOwnership() {
         throw simulatedOnly(`${nameOf(this.constructor)}.removeOwnership()`);
     }

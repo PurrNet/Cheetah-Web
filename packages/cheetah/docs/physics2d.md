@@ -114,7 +114,8 @@ holds the point. `Physics2D.sweep(body, way)` and `sweepAll` say what a body wou
 ## Layers
 
 A body's `layer`, `mask` and `group` are 3D's ([Layers](physics.md)), and so is a collider's `enabled`, which turns that
-one collider off and on as the match runs ([A collider turned off](physics.md)). A `TilemapCollider`'s turns
+one collider off and on as the match runs ([A collider turned off](physics.md)). Its `size`, `radius` and `offset`, a
+capsule's or a segment's `a` and `b`, and a polygon's `points` are set as it runs too ([A collider's size](physics.md)). A `TilemapCollider`'s turns
 all of its tiles off and on at once. `Physics2D.ignoreCollision(a, b)` keeps two
 bodies from touching (Joints, above).
 

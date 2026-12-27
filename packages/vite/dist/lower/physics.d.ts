@@ -12,6 +12,8 @@ export interface PhysicsFieldSpec {
     readonly asLong?: boolean;
     /** True when Purr stores the opposite: a collider's `enabled` is its shape's `off`. */
     readonly not?: boolean;
+    /** True for what a step leaves and no code sets (`car.speed`). */
+    readonly read?: boolean;
 }
 export interface PhysicsCompSpec {
     readonly dim: PhysicsDim;
@@ -44,7 +46,18 @@ export interface JointSpec {
 }
 export declare function jointCommonFields(dim: PhysicsDim): Readonly<Record<string, PType>>;
 export declare function jointSpec(dim: PhysicsDim, name: string): JointSpec | undefined;
-export declare function bodyTypePurr(literal: string): string | null;
+/** A package's enum that TypeScript has as a union of words: `"static" | "kinematic" | "dynamic"`. */
+export type WordType = Extract<PType, {
+    k: "bodyType" | "carDrive";
+}>;
+export declare function isWordType(type: PType | undefined): type is WordType;
+/** The Purr value a word is of `type`: null where it's none of them. */
+export declare function wordPurr(type: WordType, word: string): string | null;
+/** What `type` is called and the words it has, for a message. */
+export declare function wordsOf(type: WordType): {
+    readonly said: string;
+    readonly list: string;
+};
 export interface MergedTileRect {
     readonly col: number;
     readonly row: number;

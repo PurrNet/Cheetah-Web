@@ -44,13 +44,27 @@ export function jointCommonFields(dim) {
 export function jointSpec(dim, name) {
     return (dim === 3 ? PHYSICS3D_JOINTS : PHYSICS2D_JOINTS)[name];
 }
-export function bodyTypePurr(literal) {
-    switch (literal) {
-        case "static": return "BodyType.Static";
-        case "kinematic": return "BodyType.Kinematic";
-        case "dynamic": return "BodyType.Dynamic";
-        default: return null;
-    }
+const ENUM_WORDS = {
+    bodyType: {
+        said: "BodyType", list: '"static", "kinematic" or "dynamic"',
+        purr: { static: "BodyType.Static", kinematic: "BodyType.Kinematic", dynamic: "BodyType.Dynamic" },
+    },
+    carDrive: {
+        said: "CarDrive", list: '"rear", "front" or "all"',
+        purr: { rear: "Box3D.CarDrive.Rear", front: "Box3D.CarDrive.Front", all: "Box3D.CarDrive.All" },
+    },
+};
+export function isWordType(type) {
+    return type?.k === "bodyType" || type?.k === "carDrive";
+}
+/** The Purr value a word is of `type`: null where it's none of them. */
+export function wordPurr(type, word) {
+    const { purr } = ENUM_WORDS[type.k];
+    return Object.hasOwn(purr, word) ? purr[word] : null;
+}
+/** What `type` is called and the words it has, for a message. */
+export function wordsOf(type) {
+    return ENUM_WORDS[type.k];
 }
 /**
  * Deterministic greedy maximal rectangle merger for 2D TilemapCollider grids.
