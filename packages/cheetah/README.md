@@ -349,9 +349,13 @@ By default, `Simulation.load` starts a match on this page alone. An invite URL s
 ```ts
 import { Session } from "@purrnet/cheetah";
 
-Session.open();          // host: others join with the code in sim.status.room
-Session.join(roomCode);  // join the host's room, like "K7QF2M"
-Session.leave();         // leave the current match
+const opened = await Session.open();          // host: done once others can join
+menu.say(opened.ok ? opened.room : opened.message);
+
+const joined = await Session.join(roomCode);  // join the host's room, like "K7QF2M"
+if (!joined.ok) menu.say(joined.message);     // why it failed, in words to show
+
+Session.leave();                              // leave the current match
 Session.onDisconnected(({ reason, message }) => {
     menu.say(message || (reason === "server-left" ? "The host left." : "Disconnected: " + reason));
 });
@@ -359,15 +363,23 @@ Session.onDisconnected(({ reason, message }) => {
 
 | Member | What it does |
 |---|---|
-| `open()` | Lets others join this machine's match. The code appears in `Session.room` and `sim.status.room` |
-| `join(code)` | Joins a match by its host's code (letters and digits; a dedicated server's is `server/match`) |
+| `open()` | Lets others join this machine's match. The code appears in `Session.room` and `sim.status.room`. Await it to know how it went |
+| `join(code)` | Joins a match by its host's code (letters and digits; a dedicated server's is `server/match`). Await it to know how it went |
 | `leave()` | Leaves the current match |
 | `start()` | Starts a new match on this machine (after leaving one) |
 | `close()` | Stops new players from joining; current players stay |
 | `end()` | Ends this machine's match for everyone |
 | `kick(player, message?)`, `kickAll(message?)`, `ban(player, message?)`, `unban(player)` | On the machine that runs the match |
 | `room` | The code others join with, or `""` |
-| `onDisconnected(listener)` | Calls `listener({ reason, message })` when this machine leaves, is removed or can't join; returns a function that stops it ([reasons](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)) |
+| `players` | The players in the match, this machine's too |
+| `onConnected(listener)` | Calls `listener()` once this machine is in a match, one of its own too. `players` has everyone by then |
+| `onPlayerJoined(listener)`, `onPlayerLeft(listener)` | Calls `listener(player)` when another player joins or leaves |
+| `onRoomChanged(listener)` | Calls `listener(room)` when the code comes, and with `""` once nobody can join |
+| `onHostChanged(listener)` | Calls `listener(here)` when the host left and another player's machine runs the match: `true` if it's this one |
+| `onDisconnected(listener)` | Calls `listener({ reason, message })` when this machine leaves, is removed or can't join ([reasons](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)) |
+
+`await Session.open()` and `await Session.join(code)` give `{ ok, reason, message, room }`. A match that can't be opened or joined
+is `ok: false`, never an exception. Each `on...` returns a function that stops it.
 
 Rooms go through PurrLay, PurrNet's relay. On the pages of `npm run dev`, and of a build published to a [temporary link](https://purrnet.github.io/Cheetah/share-link.html?engine=web) (`npm run share`), they work with nothing to sign up for. On any other site a page can't open or join rooms until you pass the public key of a free project from [purrnet.dev](https://purrnet.dev) (`LoadOptions.projectKey`). On a LAN, or with no internet, run `npx purr-relay` on one machine (it comes with `@purrnet/vite`) and load the game with the address it prints on every machine, `Simulation.load(game, { relay: "ws://192.168.1.20:5280", hosting: "player-hosted" })`: it only introduces the players, whose packets then go straight between them ([`@purrnet/vite`'s README](https://www.npmjs.com/package/@purrnet/vite#a-relay-on-this-machine-npx-purr-relay)). How many may join is `purr({ maxPlayers })` in `vite.config.ts`; the next player is refused with the reason `"full"`.
 

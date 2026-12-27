@@ -4,6 +4,7 @@ export interface PageCalls {
     player_camera: [x: number, y: number, z: number, pitch: number, yaw: number, roll: number, fieldOfView: number, aspect: number, nearClip: number, farClip: number, halfHeight: number, orthographic: number];
     view_again: [];
     view_pass: [pass: number];
+    player_at: [place: number];
     travel_keep: [seconds: number];
     pause: [paused: number];
     step: [];
@@ -78,11 +79,8 @@ export interface PageHost {
     ask<K extends keyof PageCalls>(name: K, ...values: PageCalls[K]): number | null;
     /** Why the last call that gave 0 did nothing, in words with what to do, as UTF-8 (purr_embed_refused). */
     refused(): Uint8Array;
-    /** The next match this page left, was sent out of or failed to join, its message as UTF-8: null for no more. */
-    disconnectNext(): {
-        readonly reason: number;
-        readonly message: Uint8Array;
-    } | null;
+    /** The next thing that became of this page's session (purr_embed_session_event): null for no more. */
+    sessionNext(): Uint8Array | null;
     /** Runs a frame of `input` (purr_embed_input): false once the program stopped for a fault. */
     frame(seconds: number, width: number, height: number, input: Uint8Array): boolean;
     status(): Uint8Array | null;

@@ -30,7 +30,73 @@ function show() {
 requestAnimationFrame(show);
 ```
 
-The room is empty until the match is open: show it every frame, not on the line after the call.
+The room is empty until the match is open: show it every frame, not on the line after the call. Or await the call, below.
+
+### Know how a join went
+
+Joining takes a moment, and can fail. To know how it went, await it. The result says whether this machine is in the match,
+and why not in words you can show the player. Opening a match works the same way: it is done once others can join.
+
+```ts
+import { Session } from "@purrnet/cheetah";
+
+const code = document.querySelector<HTMLInputElement>("#code")!;
+const line = document.querySelector("#line")!;
+
+document.querySelector("#join")!.addEventListener("click", async () => {
+    line.textContent = "Joining...";
+    const result = await Session.join(code.value);
+    line.textContent = result.ok ? "" : result.message;     // "No room with the code K7QF2M is running..."
+});
+
+document.querySelector("#host")!.addEventListener("click", async () => {
+    line.textContent = "Opening a room...";
+    const result = await Session.open();
+    line.textContent = result.ok ? "Room: " + result.room : result.message;
+});
+```
+
+| C# | GDScript, TypeScript | In the result |
+|---|---|---|
+| `result.ok` (Godot: `result.Ok`) | `result.ok` | `true` once this machine is in the match, or once others can join the one it opened |
+| `result.message` (`result.Message`) | `result.message` | Why it failed, in words to show the player |
+| `result.reason` (`result.Reason`) | `result.reason` | Why it failed, [as one of these](who-joins.md#show-why-a-join-failed), for code that acts on it |
+| `result.room` (`result.Room`) | `result.room` | The code others join the match with. Empty for a match without one |
+
+- **A failed join is a result, not an exception.** So is a code with a typing mistake, or an empty one.
+- **The last call wins.** If the player presses **Join** again before the first one is done, the first ends with the
+  reason `Left`.
+
+### Show who is in the match
+
+A plain script, such as a menu's, isn't simulated, so it can't hear the match's events. `Session` tells it when someone comes
+or goes, and lists who is there:
+
+```ts
+import { Session } from "@purrnet/cheetah";
+
+const line = document.querySelector("#players")!;
+
+Session.onConnected(() => { line.textContent = `${Session.players.length} playing`; });
+Session.onPlayerJoined(player => { line.textContent = `Player ${player} joined, ${Session.players.length} playing`; });
+Session.onPlayerLeft(player => { line.textContent = `Player ${player} left, ${Session.players.length} playing`; });
+```
+
+| C# | GDScript | TypeScript | When |
+|---|---|---|---|
+| `Session.Connected` | `Session.connected` | `Session.onConnected(f)` | This machine is in a match, one of its own too. Everyone there is in the list already |
+| `Session.PlayerJoined` | `Session.player_joined` | `Session.onPlayerJoined(f)` | Another player joined, after this machine |
+| `Session.PlayerLeft` | `Session.player_left` | `Session.onPlayerLeft(f)` | Another player left |
+| `Session.RoomChanged` | `Session.room_changed` | `Session.onRoomChanged(f)` | The room's code came, or is empty as nobody can join any more |
+| `Session.HostChanged` | `Session.host_changed` | `Session.onHostChanged(f)` | The host left, and another player's machine runs the match: `true` if it is this one |
+| `Session.Disconnected` | `Session.disconnected` | `Session.onDisconnected(f)` | This machine left the match, was removed or couldn't join, and [why](who-joins.md#show-why-a-join-failed) |
+| `Session.players` (Godot: `Session.Players`) | `Session.players` | `Session.players` | The players in the match, this machine's too. Empty when it is in none |
+
+Each `on...` gives back a function that takes the listener off again.
+
+- **A player is told once the host has them**, so nobody is listed and taken back a moment later.
+- **A Consensus room has no host**, so nothing says that its host changed.
+- **In simulated code**, use the match's own events: [Events](events.md).
 
 A page joins by room code. For a manual join, call `await Simulation.load(game)` before `Session.join(code)`.
 A page playing solo goes from `"connecting"` to `"connected"` with `sim.status.server === true`. A guest is

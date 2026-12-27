@@ -25,6 +25,13 @@ export const STATUS_AT = {
 export const STATUS_SIZE = 408;
 /** How many each of its arrays holds. */
 export const STATUS_ROOM = { room: 64, message: 256 };
+/** Where the fields of purr_embed_session_event are, in bytes. */
+export const SESSION_EVENT_AT = {
+    kind: 0, number: 4, request: 8, ok: 12, room: 16, text: 80,
+};
+export const SESSION_EVENT_SIZE = 336;
+/** How many each of its arrays holds. */
+export const SESSION_EVENT_ROOM = { room: 64, text: 256 };
 /** Where the fields of purr_embed_travel are, in bytes. */
 export const TRAVEL_AT = {
     state: 0, first: 4, kept: 8, last: 12, shown: 16, tickRate: 20, checked: 24, differs: 28, unreadable: 32,
@@ -69,6 +76,10 @@ export const ConsoleMode = {
 /** purr_embed_work_state. */
 export const WorkState = {
     Unknown: 0, Pending: 1, Result: 2, Refused: 3,
+};
+/** purr_embed_session_kind. */
+export const SessionKind = {
+    Connected: 1, Disconnected: 2, Room: 3, Joined: 4, Left: 5, Host: 6, Asked: 7,
 };
 /** purr_embed_words_kind. */
 export const Words = {

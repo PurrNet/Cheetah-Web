@@ -9,17 +9,11 @@ const STYLE = `
 #invite output { color: #e8edf2; text-align: right; overflow-wrap: anywhere; user-select: text; text-shadow: 0 1px 2px #000; }`;
 
 /** The room's code, once the match is open. */
-function opened(): Promise<string> {
-    if (!Session.room) Session.open();
-    return new Promise((resolve, reject) => {
-        const until = performance.now() + 20_000;
-        const stop = () => { clearInterval(timer); heard(); };
-        const heard = Session.onDisconnected(({ message }) => { stop(); reject(new Error(message || "The room could not be opened.")); });
-        const timer = setInterval(() => {
-            if (Session.room) { stop(); resolve(Session.room); }
-            else if (performance.now() > until) { stop(); reject(new Error("The room is taking too long to open. Check the connection and try again.")); }
-        }, 100);
-    });
+async function opened(): Promise<string> {
+    if (Session.room) return Session.room;
+    const result = await Session.open();
+    if (!result.ok) throw new Error(result.message || "The room could not be opened.");
+    return result.room;
 }
 
 /** This page's address with the room in it: whoever opens it joins, with no code of the page's for it. */

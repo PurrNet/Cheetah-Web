@@ -37,7 +37,7 @@ export class Scoreboard extends Simulated {
 
 `T[]`, `Map<K, V>` and `Set<T>`, each with its element type written: `i32[]`, `new Map<PlayerID, i32>()`,
 `new Set<i32>()`. An untyped `[]`, `new Map()` or `new Set()`, `any[]`, a `readonly` list and a list of lists are
-refused (`PTS0001`).
+refused (`PTS0001`). A list read right where it's written needs no type: `if ([1, 2].includes(this.hp))`, `[a, b][i]`.
 
 | Collection | What works |
 |---|---|

@@ -4,7 +4,7 @@ import { boundClasses, boundEntities, boundEvents, definedEntityObject, entityIn
 import { componentsRead, componentView, partView } from "./components.js";
 import { Authentication, keepAuthenticator, namedAuthenticator } from "./authentication.js";
 import { described, PurrError } from "./errors.js";
-import { CHECKPOINT_AT, CHECKPOINT_ROOM, DISCONNECT_REASONS, SESSION_STATES, SessionRequest, STATUS_AT, STATUS_ROOM, TRAVEL_AT, TRAVEL_ROOM, TRAVEL_STATES, WorkState } from "./embed.g.js";
+import { CHECKPOINT_AT, CHECKPOINT_ROOM, DISCONNECT_REASONS, SESSION_EVENT_AT, SESSION_EVENT_ROOM, SESSION_STATES, SessionKind, SessionRequest, STATUS_AT, STATUS_ROOM, TRAVEL_AT, TRAVEL_ROOM, TRAVEL_STATES, WorkState } from "./embed.g.js";
 import { reportFailure } from "./failure.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
 import { localConsole } from "./local-commands.js";
@@ -14,7 +14,29 @@ import { FramePacket, PacketEntity } from "./packet.js";
 import { textAt, u32, utf8 } from "./page.js";
 import { ComponentRows } from "./rows.js";
 import { Values } from "./values.js";
-const disconnectedHearers = new Set();
+const failed = (message, reason = "failed") => ({ ok: false, reason, message, room: "" });
+// What Session's events are heard by, whichever simulation runs: a page may listen before its game loads
+const sessionHearers = {
+    onConnected: new Set(),
+    onDisconnected: new Set(),
+    onRoomChanged: new Set(),
+    onPlayerJoined: new Set(),
+    onPlayerLeft: new Set(),
+    onHostChanged: new Set(),
+};
+function listen(event, takes, listener) {
+    if (typeof listener !== "function") {
+        throw new PurrError("PWB0010", `Session.${event} needs a function${takes && ` that takes ${takes}`}, not ${described(listener)}`);
+    }
+    const hearers = sessionHearers[event];
+    const hearer = (value) => listener(value); // One listener given twice hears twice, and each stops by itself
+    hearers.add(hearer);
+    return () => { hearers.delete(hearer); };
+}
+function tell(hearers, value) {
+    for (const hearer of [...hearers])
+        hearer(value);
+}
 const NO_TEXTS = Object.freeze({});
 const BUILD_AGAIN = "The page's bundle and the game were built from different code. Build the game again (`purr web`, or let " +
     "the dev server finish), then reload the page without its cache.";
@@ -266,7 +288,16 @@ export class Simulation {
     /** The build the dev server was asked to register, "" for none. */
     registering = "";
     authentication = null;
-    disconnects = 0;
+    // Session: what its events told last, the calls of join and open that aren't over by their requests' numbers, and
+    // those that wait for the match this page's own address joins
+    toldRoom = "";
+    here = [];
+    /** The next build goes on with the last one's match: what it tells of that was told before. */
+    goesOn = false;
+    awaited = new Map();
+    invited = [];
+    framedAt = 0;
+    driver;
     /** @internal Made by load(), through create(). */
     constructor(game, page, schema, options) {
         this._game = game;
@@ -294,7 +325,6 @@ export class Simulation {
     authenticate() {
         const authenticator = namedAuthenticator(this._game);
         this.authentication = authenticator ? new Authentication(authenticator, this.page.host) : null;
-        this.disconnects = 0;
     }
     /**
      * How softly objects move to their right place after a wrong prediction. 1 adapts to the player's ping, 2 takes twice
@@ -454,8 +484,11 @@ export class Simulation {
         const room = carry !== null && page !== this.page && page.host.has("carried")
             && (page.takeRoom?.(this.page) ?? false);
         const replaced = page !== this.page;
-        if (replaced)
+        if (replaced) {
             this.page.dispose?.();
+            this.goesOn = state === "connected";
+            this.endAsked("The game was built again before this was done. Try again.");
+        }
         keepAuthenticator(this._game, nextGame);
         this._game = nextGame;
         this.page = page;
@@ -480,6 +513,7 @@ export class Simulation {
             restored = this.loadCheckpoint(checkpoint);
         else if (!restored && state === "offline" && page.host.has("request")) {
             this.request(SessionRequest.Leave, "reload"); // The last build was in no match, and this one began its own as it started
+            while (page.host.sessionNext()) { /* ...which nobody hears of */ }
             restored = true;
         }
         if (input)
@@ -684,6 +718,7 @@ export class Simulation {
             this.writeCamera(width, height);
         if (this.cameraKnown && this.sendsCamera)
             host.ask("player_camera", ...this.playerCamera);
+        this.framedAt = performance.now();
         host.frame(0, width, height, input);
         if (this.failure)
             throw this.failure;
@@ -898,6 +933,7 @@ export class Simulation {
     backgroundFrame() {
         if (this.closed || this.failure)
             return;
+        this.framedAt = performance.now();
         if (this.hearersOf !== boundClasses.length)
             this.bindHearers();
         if (this.wantedDirty && this.viewWantEnabled)
@@ -943,7 +979,7 @@ export class Simulation {
         this.atHand();
         this.placeFrame(this.packet); // Before the handlers, which find the model of what the event is of
         this.hear();
-        this.hearDisconnects();
+        this.hearSession();
         for (const show of this.staticViews) {
             this.atHand(); // What the page ran before it may have sent a command
             show();
@@ -956,20 +992,118 @@ export class Simulation {
         if (this.registers)
             this.askToRegister(this.registers);
     }
-    /** Each match gone from since the last frame, with its own reason. */
-    hearDisconnects() {
-        const status = this.page.host.status();
-        const count = status ? u32(status, STATUS_AT.disconnects) : this.disconnects;
-        if (count === this.disconnects)
+    /** What became of the page's session since the last frame, each thing once and in order. */
+    hearSession() {
+        const host = this.page.host, told = [];
+        for (let next = host.sessionNext(); next; next = host.sessionNext())
+            told.push(next.slice());
+        if (told.length === 0)
             return;
-        this.disconnects = count;
-        const all = [];
-        for (let gone = this.page.host.disconnectNext(); gone; gone = this.page.host.disconnectNext()) {
-            all.push({ reason: DISCONNECT_REASONS[gone.reason] ?? "failed", message: utf8(gone.message) });
+        const before = this.here, here = [];
+        for (let player = host.ask("player_at", 0); player; player = host.ask("player_at", here.length))
+            here.push(player);
+        this.here = here;
+        let entered = false;
+        for (const event of told) {
+            const number = u32(event, SESSION_EVENT_AT.number), text = textAt(event, SESSION_EVENT_AT.text, SESSION_EVENT_ROOM.text);
+            const reason = DISCONNECT_REASONS[number] ?? "failed";
+            switch (u32(event, SESSION_EVENT_AT.kind)) {
+                case SessionKind.Connected:
+                    entered = true;
+                    if (!this.goesOn)
+                        tell(sessionHearers.onConnected, undefined);
+                    else { // The same match, in the next build: who came and went meanwhile
+                        this.goesOn = false;
+                        for (const player of before)
+                            if (!here.includes(player))
+                                tell(sessionHearers.onPlayerLeft, player);
+                        for (const player of here)
+                            if (!before.includes(player))
+                                tell(sessionHearers.onPlayerJoined, player);
+                    }
+                    break;
+                case SessionKind.Disconnected:
+                    this.goesOn = false;
+                    tell(sessionHearers.onDisconnected, { reason, message: text });
+                    for (const done of this.invited.splice(0))
+                        done(failed(text, reason));
+                    break;
+                case SessionKind.Room:
+                    if (text === this.toldRoom)
+                        break; // The next build's, of the match the last was in
+                    this.toldRoom = text;
+                    tell(sessionHearers.onRoomChanged, text);
+                    break;
+                case SessionKind.Joined:
+                    tell(sessionHearers.onPlayerJoined, number);
+                    break;
+                case SessionKind.Left:
+                    tell(sessionHearers.onPlayerLeft, number);
+                    break;
+                case SessionKind.Host:
+                    tell(sessionHearers.onHostChanged, number !== 0);
+                    break;
+                case SessionKind.Asked: {
+                    const request = u32(event, SESSION_EVENT_AT.request), done = this.awaited.get(request);
+                    this.awaited.delete(request);
+                    const ok = event[SESSION_EVENT_AT.ok] !== 0;
+                    done?.({ ok, reason, message: text, room: ok ? textAt(event, SESSION_EVENT_AT.room, SESSION_EVENT_ROOM.room) : "" });
+                    break;
+                }
+            }
         }
-        for (const gone of all)
-            for (const hearer of [...disconnectedHearers])
-                hearer(gone);
+        if (entered)
+            for (const done of this.invited.splice(0))
+                done({ ok: true, reason: "left", message: "", room: this.toldRoom });
+    }
+    /** @internal Session's: who is in the match, as its events told. */
+    get players() {
+        return this.here;
+    }
+    /** @internal Session's `join` and `open`: a request, and how it went once that's known. It never rejects. */
+    ask(kind, member, text = null) {
+        this.check();
+        return new Promise(done => {
+            try {
+                const request = this.request(kind, member, text);
+                if (request)
+                    this.awaited.set(request, done);
+                else
+                    this.invited.push(done);
+                this.drive();
+            }
+            catch (error) {
+                if (!(error instanceof PurrError) || error.code !== "PWB0014")
+                    throw error;
+                console.warn(`Purr: ${error.message}`); // For a page that doesn't look at the result
+                done(failed(error.message));
+            }
+        });
+    }
+    /** Frames while a call of Session's is waited for and the page runs none: `await Session.join(code)` before its loop starts. */
+    drive() {
+        this.framedAt = performance.now();
+        this.driver ??= setInterval(() => {
+            if (this.closed || this.failure)
+                this.endAsked("This machine's game ended first.");
+            if (this.awaited.size === 0 && this.invited.length === 0) {
+                clearInterval(this.driver);
+                this.driver = undefined;
+            }
+            else if (performance.now() - this.framedAt > 100) {
+                try {
+                    this.frame();
+                }
+                catch { /* Its failure is said where it happened, and ends the wait */ }
+            }
+        }, 16);
+    }
+    endAsked(why) {
+        const waiting = [...this.awaited.values(), ...this.invited];
+        this.awaited.clear();
+        this.invited = [];
+        for (const done of waiting)
+            done(failed(why));
     }
     takeInHand() {
         const view = this.packet.view;
@@ -1537,6 +1671,8 @@ export class Simulation {
             return;
         this.closed = true;
         this.workQueue.dropWork(asking => new PurrError("PWB0019", `${asking} has no result: the simulation was closed while it ran.`));
+        this.endAsked("This machine's game ended first.");
+        clearInterval(this.driver);
         this.page.dispose?.();
         this.detachConsole?.();
         this.devices.close();
@@ -1745,7 +1881,10 @@ export class Simulation {
     ownerOf(entity) { return Number(this.fieldOf(entity, this.place.owner) ?? 0); }
     /** @internal SimulatedHost's. */
     isOwner(entity) { return entity.isOwner; }
-    /** @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match. */
+    /**
+     * @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match.
+     * The request's number, or 0 for a join of the match this page's address joins already.
+     */
     request(kind, member, text = null, number = 0) {
         this.check();
         const host = this.page.host;
@@ -1757,14 +1896,16 @@ export class Simulation {
         if (invite) {
             this.page.initialJoin = "";
             if (kind === SessionRequest.Join && this.packet.frame === 0 && text === invite)
-                return;
+                return 0;
         }
         this.statusFrame = -1;
-        if (!host.ask("request", kind, text ?? 0, number >>> 0)) {
+        const request = host.ask("request", kind, text ?? 0, number >>> 0);
+        if (!request) {
             const why = utf8(host.refused());
             this.check(); // It may be the request that stopped the game
             throw new PurrError("PWB0014", why);
         }
+        return request;
     }
     /** @internal SimulatedHost's. */
     isAlive(entity) { return entity.alive; }
@@ -2091,14 +2232,20 @@ function checkPlayer(member, player) {
 /** Opens, joins, leaves and manages the page's match. Call `await Simulation.load(game)` first. */
 export const Session = Object.freeze({
     open() {
-        activeSimulation("Session.open()").request(SessionRequest.Open, "Session.open()");
+        return activeSimulation("Session.open()").ask(SessionRequest.Open, "Session.open()");
     },
     join(code) {
         const sim = activeSimulation("Session.join(...)");
-        if (typeof code !== "string" || !/^[\w-]+(\/[0-9]+)?$/.test(code.trim())) { // A pass has - and _ too
+        if (typeof code !== "string") {
             throw new PurrError("PWB0010", `Session.join needs a room code from the host's Session.room, like "K7QF2M", not ${described(code)}`);
         }
-        sim.request(SessionRequest.Join, "Session.join(...)", code.trim());
+        const typed = code.trim();
+        if (!typed)
+            return Promise.resolve(failed("Enter the match's code."));
+        if (!/^[\w-]+(\/[0-9]+)?$/.test(typed)) { // A pass has - and _ too
+            return Promise.resolve(failed(`"${typed}" isn't a match's code. A code is letters and numbers, like K7QF2M.`));
+        }
+        return sim.ask(SessionRequest.Join, "Session.join(...)", typed);
     },
     leave() {
         activeSimulation("Session.leave()").request(SessionRequest.Leave, "Session.leave()");
@@ -2127,18 +2274,19 @@ export const Session = Object.freeze({
     start() {
         activeSimulation("Session.start()").request(SessionRequest.Start, "Session.start()");
     },
-    onDisconnected(listener) {
-        if (typeof listener !== "function") {
-            throw new PurrError("PWB0010", `Session.onDisconnected needs a function that takes ({ reason, message }), not ${described(listener)}`);
-        }
-        const hearer = (gone) => listener(gone); // One listener given twice hears twice, and each stops by itself
-        disconnectedHearers.add(hearer);
-        return () => { disconnectedHearers.delete(hearer); };
-    },
+    onConnected: (listener) => listen("onConnected", "", listener),
+    onDisconnected: (listener) => listen("onDisconnected", "({ reason, message })", listener),
+    onRoomChanged: (listener) => listen("onRoomChanged", "the room's code", listener),
+    onPlayerJoined: (listener) => listen("onPlayerJoined", "a player", listener),
+    onPlayerLeft: (listener) => listen("onPlayerLeft", "a player", listener),
+    onHostChanged: (listener) => listen("onHostChanged", "whether this machine runs the match", listener),
     get room() {
         if (!current || current === "loading")
             return "";
         return current.status.room;
+    },
+    get players() {
+        return current && current !== "loading" ? current.players : [];
     },
 });
 // Scripts read two page globals. Keep overlapping rebuilds from booting each other's program.
@@ -2259,8 +2407,7 @@ async function boot(game, options, attach, resumes = false) {
     // purr.js still handles ?host, latency and the other page arguments, and skips its own join for --join.
     const initialJoin = resumes || typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("join") ?? "").replace(/[^0-9a-z/]/gi, "");
     const words = initialJoin ? ["--join", initialJoin] : [];
-    if (options.hosting !== "player-hosted")
-        words.push("--hosting", "consensus");
+    words.push("--hosting", options.hosting === "player-hosted" ? "player" : "consensus"); // Either is said: the embed's own default is Consensus
     if (options.region)
         words.push("--region", options.region);
     let refuse = () => { };

@@ -35,7 +35,7 @@ import {
 import { componentsRead, componentView, partView } from "./components.js";
 import { Authentication, keepAuthenticator, namedAuthenticator } from "./authentication.js";
 import { described, PurrError } from "./errors.js";
-import { CHECKPOINT_AT, CHECKPOINT_ROOM, DISCONNECT_REASONS, SESSION_STATES, SessionRequest, STATUS_AT, STATUS_ROOM, TRAVEL_AT, TRAVEL_ROOM, TRAVEL_STATES, WorkState } from "./embed.g.js";
+import { CHECKPOINT_AT, CHECKPOINT_ROOM, DISCONNECT_REASONS, SESSION_EVENT_AT, SESSION_EVENT_ROOM, SESSION_STATES, SessionKind, SessionRequest, STATUS_AT, STATUS_ROOM, TRAVEL_AT, TRAVEL_ROOM, TRAVEL_STATES, WorkState } from "./embed.g.js";
 import { reportFailure } from "./failure.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
 import { localConsole } from "./local-commands.js";
@@ -172,7 +172,43 @@ export interface Disconnected {
     readonly message: string;
 }
 
-const disconnectedHearers = new Set<(gone: Disconnected) => void>();
+/** How a call of `Session.join` or `Session.open` went. */
+export interface SessionResult {
+    /** Whether this machine is in the match, or others can join the one it opened. */
+    readonly ok: boolean;
+    /** Why it failed. "left" if another `Session` call took its place. */
+    readonly reason: DisconnectReason;
+    /** Why it failed, in words to show the player. "" if there is nothing to add. */
+    readonly message: string;
+    /** The code others join the match with. "" for a match without one. */
+    readonly room: string;
+}
+
+const failed = (message: string, reason: DisconnectReason = "failed"): SessionResult => ({ ok: false, reason, message, room: "" });
+
+// What Session's events are heard by, whichever simulation runs: a page may listen before its game loads
+const sessionHearers = {
+    onConnected: new Set<() => void>(),
+    onDisconnected: new Set<(gone: Disconnected) => void>(),
+    onRoomChanged: new Set<(room: string) => void>(),
+    onPlayerJoined: new Set<(player: PlayerID) => void>(),
+    onPlayerLeft: new Set<(player: PlayerID) => void>(),
+    onHostChanged: new Set<(here: boolean) => void>(),
+};
+
+function listen<T>(event: keyof typeof sessionHearers, takes: string, listener: (value: T) => void): () => void {
+    if (typeof listener !== "function") {
+        throw new PurrError("PWB0010", `Session.${event} needs a function${takes && ` that takes ${takes}`}, not ${described(listener)}`);
+    }
+    const hearers = sessionHearers[event] as Set<(value: T) => void>;
+    const hearer = (value: T) => listener(value); // One listener given twice hears twice, and each stops by itself
+    hearers.add(hearer);
+    return () => { hearers.delete(hearer); };
+}
+
+function tell<T>(hearers: ReadonlySet<(value: T) => void>, value: T): void {
+    for (const hearer of [...hearers]) hearer(value);
+}
 
 /** @internal purr.js, as the page reaches it (platform/web/purr.js). */
 export interface PurrPage {
@@ -534,7 +570,16 @@ export class Simulation implements SimulatedHost {
     /** The build the dev server was asked to register, "" for none. */
     private registering = "";
     private authentication: Authentication | null = null;
-    private disconnects = 0;
+    // Session: what its events told last, the calls of join and open that aren't over by their requests' numbers, and
+    // those that wait for the match this page's own address joins
+    private toldRoom = "";
+    private here: readonly PlayerID[] = [];
+    /** The next build goes on with the last one's match: what it tells of that was told before. */
+    private goesOn = false;
+    private readonly awaited = new Map<number, (result: SessionResult) => void>();
+    private invited: ((result: SessionResult) => void)[] = [];
+    private framedAt = 0;
+    private driver: ReturnType<typeof setInterval> | undefined;
 
     /** @internal Made by load(), through create(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions) {
@@ -563,7 +608,6 @@ export class Simulation implements SimulatedHost {
     private authenticate(): void {
         const authenticator = namedAuthenticator(this._game);
         this.authentication = authenticator ? new Authentication(authenticator, this.page.host) : null;
-        this.disconnects = 0;
     }
 
     /**
@@ -732,7 +776,11 @@ export class Simulation implements SimulatedHost {
         const room = carry !== null && page !== this.page && page.host.has("carried")
             && (page.takeRoom?.(this.page) ?? false);
         const replaced = page !== this.page;
-        if (replaced) this.page.dispose?.();
+        if (replaced) {
+            this.page.dispose?.();
+            this.goesOn = state === "connected";
+            this.endAsked("The game was built again before this was done. Try again.");
+        }
         keepAuthenticator(this._game, nextGame);
         this._game = nextGame;
         this.page = page;
@@ -752,6 +800,7 @@ export class Simulation implements SimulatedHost {
         if (!restored && checkpoint !== null && checkpoint.byteLength > 0) restored = this.loadCheckpoint(checkpoint);
         else if (!restored && state === "offline" && page.host.has("request")) {
             this.request(SessionRequest.Leave, "reload"); // The last build was in no match, and this one began its own as it started
+            while (page.host.sessionNext()) { /* ...which nobody hears of */ }
             restored = true;
         }
         if (input) page.host.ask("input_again", input);
@@ -954,6 +1003,7 @@ export class Simulation implements SimulatedHost {
         if (this.namedCamera && (this.cameraNumber >= 0 || this.sendsCamera)) this.askNamedCamera(this.namedCamera);
         if (this.cameraNumber >= 0) this.writeCamera(width, height);
         if (this.cameraKnown && this.sendsCamera) host.ask("player_camera", ...this.playerCamera);
+        this.framedAt = performance.now();
         host.frame(0, width, height, input);
         if (this.failure) throw this.failure;
         this.syncPacket();
@@ -1146,6 +1196,7 @@ export class Simulation implements SimulatedHost {
     /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
     backgroundFrame(): void {
         if (this.closed || this.failure) return;
+        this.framedAt = performance.now();
         if (this.hearersOf !== boundClasses.length) this.bindHearers();
         if (this.wantedDirty && this.viewWantEnabled) this.sendWant();
         this.syncPacket();
@@ -1182,7 +1233,7 @@ export class Simulation implements SimulatedHost {
         this.atHand();
         this.placeFrame(this.packet); // Before the handlers, which find the model of what the event is of
         this.hear();
-        this.hearDisconnects();
+        this.hearSession();
         for (const show of this.staticViews) {
             this.atHand(); // What the page ran before it may have sent a command
             show();
@@ -1193,17 +1244,100 @@ export class Simulation implements SimulatedHost {
         if (this.registers) this.askToRegister(this.registers);
     }
 
-    /** Each match gone from since the last frame, with its own reason. */
-    private hearDisconnects(): void {
-        const status = this.page.host.status();
-        const count = status ? u32(status, STATUS_AT.disconnects) : this.disconnects;
-        if (count === this.disconnects) return;
-        this.disconnects = count;
-        const all: Disconnected[] = [];
-        for (let gone = this.page.host.disconnectNext(); gone; gone = this.page.host.disconnectNext()) {
-            all.push({ reason: DISCONNECT_REASONS[gone.reason] ?? "failed", message: utf8(gone.message) });
+    /** What became of the page's session since the last frame, each thing once and in order. */
+    private hearSession(): void {
+        const host = this.page.host, told: Uint8Array[] = [];
+        for (let next = host.sessionNext(); next; next = host.sessionNext()) told.push(next.slice());
+        if (told.length === 0) return;
+        const before = this.here, here: PlayerID[] = [];
+        for (let player = host.ask("player_at", 0); player; player = host.ask("player_at", here.length)) here.push(player as PlayerID);
+        this.here = here;
+        let entered = false;
+        for (const event of told) {
+            const number = u32(event, SESSION_EVENT_AT.number), text = textAt(event, SESSION_EVENT_AT.text, SESSION_EVENT_ROOM.text);
+            const reason = DISCONNECT_REASONS[number] ?? "failed";
+            switch (u32(event, SESSION_EVENT_AT.kind)) {
+            case SessionKind.Connected:
+                entered = true;
+                if (!this.goesOn) tell(sessionHearers.onConnected, undefined);
+                else { // The same match, in the next build: who came and went meanwhile
+                    this.goesOn = false;
+                    for (const player of before) if (!here.includes(player)) tell(sessionHearers.onPlayerLeft, player);
+                    for (const player of here) if (!before.includes(player)) tell(sessionHearers.onPlayerJoined, player);
+                }
+                break;
+            case SessionKind.Disconnected:
+                this.goesOn = false;
+                tell(sessionHearers.onDisconnected, { reason, message: text });
+                for (const done of this.invited.splice(0)) done(failed(text, reason));
+                break;
+            case SessionKind.Room:
+                if (text === this.toldRoom) break; // The next build's, of the match the last was in
+                this.toldRoom = text;
+                tell(sessionHearers.onRoomChanged, text);
+                break;
+            case SessionKind.Joined:
+                tell(sessionHearers.onPlayerJoined, number as PlayerID);
+                break;
+            case SessionKind.Left:
+                tell(sessionHearers.onPlayerLeft, number as PlayerID);
+                break;
+            case SessionKind.Host:
+                tell(sessionHearers.onHostChanged, number !== 0);
+                break;
+            case SessionKind.Asked: {
+                const request = u32(event, SESSION_EVENT_AT.request), done = this.awaited.get(request);
+                this.awaited.delete(request);
+                const ok = event[SESSION_EVENT_AT.ok] !== 0;
+                done?.({ ok, reason, message: text, room: ok ? textAt(event, SESSION_EVENT_AT.room, SESSION_EVENT_ROOM.room) : "" });
+                break;
+            }
+            }
         }
-        for (const gone of all) for (const hearer of [...disconnectedHearers]) hearer(gone);
+        if (entered) for (const done of this.invited.splice(0)) done({ ok: true, reason: "left", message: "", room: this.toldRoom });
+    }
+
+    /** @internal Session's: who is in the match, as its events told. */
+    get players(): readonly PlayerID[] {
+        return this.here;
+    }
+
+    /** @internal Session's `join` and `open`: a request, and how it went once that's known. It never rejects. */
+    ask(kind: number, member: string, text: string | null = null): Promise<SessionResult> {
+        this.check();
+        return new Promise(done => {
+            try {
+                const request = this.request(kind, member, text);
+                if (request) this.awaited.set(request, done);
+                else this.invited.push(done);
+                this.drive();
+            } catch (error) {
+                if (!(error instanceof PurrError) || error.code !== "PWB0014") throw error;
+                console.warn(`Purr: ${error.message}`); // For a page that doesn't look at the result
+                done(failed(error.message));
+            }
+        });
+    }
+
+    /** Frames while a call of Session's is waited for and the page runs none: `await Session.join(code)` before its loop starts. */
+    private drive(): void {
+        this.framedAt = performance.now();
+        this.driver ??= setInterval(() => {
+            if (this.closed || this.failure) this.endAsked("This machine's game ended first.");
+            if (this.awaited.size === 0 && this.invited.length === 0) {
+                clearInterval(this.driver);
+                this.driver = undefined;
+            } else if (performance.now() - this.framedAt > 100) {
+                try { this.frame(); } catch { /* Its failure is said where it happened, and ends the wait */ }
+            }
+        }, 16);
+    }
+
+    private endAsked(why: string): void {
+        const waiting = [...this.awaited.values(), ...this.invited];
+        this.awaited.clear();
+        this.invited = [];
+        for (const done of waiting) done(failed(why));
     }
 
     private takeInHand(): void {
@@ -1739,6 +1873,8 @@ export class Simulation implements SimulatedHost {
         if (this.closed) return;
         this.closed = true;
         this.workQueue.dropWork(asking => new PurrError("PWB0019", `${asking} has no result: the simulation was closed while it ran.`));
+        this.endAsked("This machine's game ended first.");
+        clearInterval(this.driver);
         this.page.dispose?.();
         this.detachConsole?.();
         this.devices.close();
@@ -1947,8 +2083,11 @@ export class Simulation implements SimulatedHost {
     /** @internal SimulatedHost's. */
     isOwner(entity: object): boolean { return (entity as PacketEntity).isOwner; }
 
-    /** @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match. */
-    request(kind: number, member: string, text: string | null = null, number = 0): void {
+    /**
+     * @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match.
+     * The request's number, or 0 for a join of the match this page's address joins already.
+     */
+    request(kind: number, member: string, text: string | null = null, number = 0): number {
         this.check();
         const host = this.page.host;
         if (!host.has("request")) {
@@ -1958,14 +2097,16 @@ export class Simulation implements SimulatedHost {
         const invite = this.page.initialJoin;
         if (invite) {
             this.page.initialJoin = "";
-            if (kind === SessionRequest.Join && this.packet.frame === 0 && text === invite) return;
+            if (kind === SessionRequest.Join && this.packet.frame === 0 && text === invite) return 0;
         }
         this.statusFrame = -1;
-        if (!host.ask("request", kind, text ?? 0, number >>> 0)) {
+        const request = host.ask("request", kind, text ?? 0, number >>> 0);
+        if (!request) {
             const why = utf8(host.refused());
             this.check(); // It may be the request that stopped the game
             throw new PurrError("PWB0014", why);
         }
+        return request;
     }
 
     /** @internal SimulatedHost's. */
@@ -2289,10 +2430,22 @@ function checkPlayer(member: string, player: PlayerID): number {
 
 /** Opens, joins, leaves and manages the page's match. Call `await Simulation.load(game)` first. */
 export const Session: {
-    /** Lets others join this machine's match. The code appears in `Session.room`. */
-    open(): void;
-    /** Joins a match by `code`: its `Session.room`, or the pass your own server made for this player. */
-    join(code: string): void;
+    /**
+     * Lets others join this machine's match. The code appears in `Session.room`. To know how it went, await it: the result
+     * comes once others can join, with the code in `room`, or `ok` false and why in `message`.
+     *
+     *     const result = await Session.open();
+     *     label.textContent = result.ok ? result.room : result.message;
+     */
+    open(): Promise<SessionResult>;
+    /**
+     * Joins a match by `code`: its `Session.room`, or the pass your own server made for this player. To know how it went,
+     * await it. A join that fails gives a result with `ok` false and why in `message`, and `onDisconnected` hears it too.
+     *
+     *     const result = await Session.join(code);
+     *     if (!result.ok) label.textContent = result.message;
+     */
+    join(code: string): Promise<SessionResult>;
     /** Leaves the current match. */
     leave(): void;
     /** Kicks `player`. Only works on the machine that runs the match. */
@@ -2311,6 +2464,32 @@ export const Session: {
     start(): void;
     /** The code others join this match with, or "" when it isn't open. */
     readonly room: string;
+    /** Every player in the match, this machine's included. Empty when this machine is in no match. */
+    readonly players: readonly PlayerID[];
+    /**
+     * Calls `listener` once this machine is in a match, the one it starts by itself included. `Session.players` already has
+     * everyone in it. You can call this before the game loads. Returns a function that removes the listener.
+     */
+    onConnected(listener: () => void): () => void;
+    /**
+     * Calls `listener` when `Session.room` changes: with the code once others can join, and with "" once they can't.
+     * Returns a function that removes the listener.
+     *
+     *     Session.onRoomChanged(room => { label.textContent = room; });
+     */
+    onRoomChanged(listener: (room: string) => void): () => void;
+    /**
+     * Calls `listener` when another player joins the match this machine is in. Those who were there before this machine are
+     * in `Session.players` once `onConnected` is heard. Returns a function that removes the listener.
+     */
+    onPlayerJoined(listener: (player: PlayerID) => void): () => void;
+    /** Calls `listener` when another player leaves the match this machine is in. Returns a function that removes the listener. */
+    onPlayerLeft(listener: (player: PlayerID) => void): () => void;
+    /**
+     * Calls `listener` when another machine takes over the match, as its host left: with true if it's this one. A Consensus
+     * room has no host, so it's never heard in one. Returns a function that removes the listener.
+     */
+    onHostChanged(listener: (here: boolean) => void): () => void;
     /**
      * Calls `listener` when this machine leaves a match, is removed from it, or can't join it. You can call this
      * before the game loads. Returns a function that removes the listener.
@@ -2319,15 +2498,20 @@ export const Session: {
      */
     onDisconnected(listener: (gone: Disconnected) => void): () => void;
 } = Object.freeze({
-    open(): void {
-        activeSimulation("Session.open()").request(SessionRequest.Open, "Session.open()");
+    open(): Promise<SessionResult> {
+        return activeSimulation("Session.open()").ask(SessionRequest.Open, "Session.open()");
     },
-    join(code: string): void {
+    join(code: string): Promise<SessionResult> {
         const sim = activeSimulation("Session.join(...)");
-        if (typeof code !== "string" || !/^[\w-]+(\/[0-9]+)?$/.test(code.trim())) { // A pass has - and _ too
+        if (typeof code !== "string") {
             throw new PurrError("PWB0010", `Session.join needs a room code from the host's Session.room, like "K7QF2M", not ${described(code)}`);
         }
-        sim.request(SessionRequest.Join, "Session.join(...)", code.trim());
+        const typed = code.trim();
+        if (!typed) return Promise.resolve(failed("Enter the match's code."));
+        if (!/^[\w-]+(\/[0-9]+)?$/.test(typed)) { // A pass has - and _ too
+            return Promise.resolve(failed(`"${typed}" isn't a match's code. A code is letters and numbers, like K7QF2M.`));
+        }
+        return sim.ask(SessionRequest.Join, "Session.join(...)", typed);
     },
     leave(): void {
         activeSimulation("Session.leave()").request(SessionRequest.Leave, "Session.leave()");
@@ -2356,17 +2540,18 @@ export const Session: {
     start(): void {
         activeSimulation("Session.start()").request(SessionRequest.Start, "Session.start()");
     },
-    onDisconnected(listener: (gone: Disconnected) => void): () => void {
-        if (typeof listener !== "function") {
-            throw new PurrError("PWB0010", `Session.onDisconnected needs a function that takes ({ reason, message }), not ${described(listener)}`);
-        }
-        const hearer = (gone: Disconnected) => listener(gone); // One listener given twice hears twice, and each stops by itself
-        disconnectedHearers.add(hearer);
-        return () => { disconnectedHearers.delete(hearer); };
-    },
+    onConnected: (listener: () => void) => listen("onConnected", "", listener),
+    onDisconnected: (listener: (gone: Disconnected) => void) => listen("onDisconnected", "({ reason, message })", listener),
+    onRoomChanged: (listener: (room: string) => void) => listen("onRoomChanged", "the room's code", listener),
+    onPlayerJoined: (listener: (player: PlayerID) => void) => listen("onPlayerJoined", "a player", listener),
+    onPlayerLeft: (listener: (player: PlayerID) => void) => listen("onPlayerLeft", "a player", listener),
+    onHostChanged: (listener: (here: boolean) => void) => listen("onHostChanged", "whether this machine runs the match", listener),
     get room(): string {
         if (!current || current === "loading") return "";
         return current.status.room;
+    },
+    get players(): readonly PlayerID[] {
+        return current && current !== "loading" ? current.players : [];
     },
 });
 
@@ -2500,7 +2685,7 @@ async function boot(game: Game, options: LoadOptions,
     // purr.js still handles ?host, latency and the other page arguments, and skips its own join for --join.
     const initialJoin = resumes || typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("join") ?? "").replace(/[^0-9a-z/]/gi, "");
     const words = initialJoin ? ["--join", initialJoin] : [];
-    if (options.hosting !== "player-hosted") words.push("--hosting", "consensus");
+    words.push("--hosting", options.hosting === "player-hosted" ? "player" : "consensus"); // Either is said: the embed's own default is Consensus
     if (options.region) words.push("--region", options.region);
     let refuse: (error: PurrError) => void = () => {};
     const failed = new Promise<never>((_, no) => { refuse = no; });

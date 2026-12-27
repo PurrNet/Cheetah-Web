@@ -611,22 +611,27 @@ export class Code {
         throw this.refuse("PTS0002", node, what);
     }
 
-    /** A switch of an i32, its cases constants, none falling into the next. */
+    /** A switch of an i32 or an enum, its cases constants, none falling into the next. */
     private switchStatement(node: ts.SwitchStatement, indent: number): void {
         const selector = this.expression(node.expression, INT);
-        if (selector.type.k !== "int") {
-            throw this.refuse("PTS0002", node.expression, `switch only works on i32 here, and this is ${spoken(selector.type)}. Use if and else if.`);
+        const of = selector.type;
+        if (of.k !== "int" && of.k !== "enum" || selector.optional) {
+            throw this.refuse("PTS0002", node.expression, `switch only works on an i32 or an enum here, and this is ${spoken(selector.type)}. Use if and else if.`);
         }
         this.out.line(indent, `switch (${selector.code})`, node);
         this.out.line(indent, "{", null);
         const clauses = node.caseBlock.clauses;
         this.scoped(() => clauses.forEach((clause, i) => {
             if (ts.isCaseClause(clause)) {
-                const value = this.expression(clause.expression, INT);
-                if (value.type.k !== "int" || (value.whole === undefined && !/^-?\d+$/.test(value.code))) {
+                const value = this.expression(clause.expression, of);
+                if (of.k === "enum") {
+                    if (!sameType(value.type, of) || !/^\w+\.\w+$/.test(value.code)) {
+                        throw this.refuse("PTS0002", clause.expression, `A case must be one of ${of.of.name.text}'s names, like case ${of.of.name.text}.${of.of.members[0]?.name.getText() ?? "Idle"}:`);
+                    }
+                    this.out.line(indent + 1, `case ${value.code}:`, clause);
+                } else if (value.type.k !== "int" || (value.whole === undefined && !/^-?\d+$/.test(value.code))) {
                     throw this.refuse("PTS0002", clause.expression, "A case must be a literal whole number, like case 2:");
-                }
-                this.out.line(indent + 1, `case ${value.whole === undefined ? value.code : intText(value.whole)}:`, clause);
+                } else this.out.line(indent + 1, `case ${value.whole === undefined ? value.code : intText(value.whole)}:`, clause);
             } else {
                 this.out.line(indent + 1, "default:", clause);
             }
@@ -948,7 +953,7 @@ export class Code {
             if (list.type.k !== "list") throw this.refuse("PTS0002", iterated, "for ... of only works on a list, Map, Set or Runner.findAll()");
             const of = list.type.of;
             this.scoped(() => {
-                const purr = this.declare(name.text, of, name, false, true);
+                const purr = this.declare(name.text, of, name, list.rounded, true);
                 this.out.line(indent, `foreach (var ${purr} in ${list.code})`, node);
                 this.out.line(indent, "{", null);
                 if (ts.isBlock(node.statement)) {
@@ -2280,8 +2285,37 @@ export class Code {
 
     // ---------------------------------------------------------------------------------------------------- expressions
 
+    /**
+     * What an `if`, a loop, a `?:` or a `!` asks of a value, as TypeScript does: a reference is true where it names an
+     * object, a whole number where it isn't 0, text where it has some. `a && b` of those is asked here alone: as a value
+     * it is one of the two, not whether they are true.
+     */
     private condition(node: ts.Expression): string {
+        const at = skipOuter(node);
+        if (ts.isBinaryExpression(at) && (at.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || at.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+            const code = `${this.condition(at.left)} ${at.operatorToken.getText()} ${this.condition(at.right)}`;
+            return at === node ? code : `(${code})`;
+        }
         const value = this.expression(node, BOOL);
+        return this.truth(node, value, true) ?? this.isTrue(node, value);
+    }
+
+    /** Whether a value that isn't a bool is true (`names`) or not, null where that is for `isTrue` to say. */
+    private truth(node: ts.Expression, value: Value, names: boolean): string | null {
+        if (value.optional) return null;
+        const is = names ? "!=" : "==";
+        const code = /^[\w.]+$/.test(value.code) ? value.code : `(${value.code})`;
+        switch (value.type.k) {
+        case "entity": return this.namesOne(node, value, names);
+        case "int": return `${code} ${is} 0`;
+        case "enum": return `int(${value.code}) ${is} 0`;
+        case "text": return `${code} ${is} ""`;
+        default: return null;
+        }
+    }
+
+    /** A bool, or whether a value that may be missing is there. */
+    private isTrue(node: ts.Expression, value: Value): string {
         // A value or nothing (`if (p)`): whether it has one, where TypeScript's truth is that too
         if (value.optional && value.type.k !== "bool" && value.type.k !== "text" && !isNumber(value.type)) {
             return `${value.code} != null`;
@@ -2459,16 +2493,53 @@ export class Code {
             }
             return { code: copied.code, type: copied.type }; // The match copies a list wherever it's put
         }
+        for (const e of node.elements) {
+            if (ts.isSpreadElement(e)) throw this.refuse("PTS0002", e, "[...items] can only copy a whole list. Add other items with push.");
+            if (ts.isOmittedExpression(e)) throw this.refuse("PTS0002", e, "A list can't have empty places. Give each one a value.");
+        }
+        const by = this.readBy(node);
+        if (by) return this.listRead(node, by, want?.k === "list" ? want.of : undefined);
         const type = want?.k === "list" ? want : null;
         if (!type) {
             throw this.refuse("PTS0001", node, "Give this list a type, like const scores: i32[] = [1, 2]");
         }
-        const items = node.elements.map(e => {
-            if (ts.isSpreadElement(e)) throw this.refuse("PTS0002", e, "[...items] can only copy a whole list. Add other items with push.");
-            if (ts.isOmittedExpression(e)) throw this.refuse("PTS0002", e, "A list can't have empty places. Give each one a value.");
-            return this.stored(e, type.of);
-        });
-        return { code: `[${items.join(", ")}]`, type };
+        return { code: `[${node.elements.map(e => this.stored(e, type.of)).join(", ")}]`, type };
+    }
+
+    /** What reads a list where it's written: `[1, 2].includes(x)`, `[a, b][i]`, `for (const x of [a, b])`. Null for one put in a place. */
+    private readBy(node: ts.ArrayLiteralExpression): ts.Node | null {
+        let at: ts.Node = node;
+        while (ts.isParenthesizedExpression(at.parent) || ts.isNonNullExpression(at.parent)
+            || ts.isAsExpression(at.parent) || ts.isSatisfiesExpression(at.parent)) at = at.parent;
+        const by = at.parent;
+        return node.elements.length && (ts.isPropertyAccessExpression(by) || ts.isElementAccessExpression(by) || ts.isForOfStatement(by))
+            && by.expression === at ? by : null;
+    }
+
+    /**
+     * A list read where it's written, by `by`. No place says its type, so its items do, unless `[1, 2] as i32[]` said it
+     * (`of`). Whole numbers beside no fraction are i32s where one is looked for, and take any i32's place as they are.
+     */
+    private listRead(node: ts.ArrayLiteralExpression, by: ts.Node, of?: PType): Value {
+        const items = node.elements.map(e => this.expression(e, of)), whole = items.every(isWhole);
+        if (!of) {
+            const all = items.reduce((a, b, i) => ({
+                code: a.code === "default" ? b.code : a.code, type: this.common(a, b, node.elements[i]!),
+                ...(a.whole !== undefined && b.whole !== undefined ? { whole: a.whole } : {}),
+            }));
+            of = all.type;
+            // `["dynamic", "static"].includes(body.type)`: the words are what's looked for has
+            const search = ts.isPropertyAccessExpression(by) && ["includes", "indexOf"].includes(by.name.text)
+                && ts.isCallExpression(by.parent) && by.parent.arguments.length === 1 ? by.parent.arguments[0]! : null;
+            if (search && (whole || of.k === "text")) {
+                const sought = this.expression(search).type;
+                if (whole ? sought.k === "int" : isWordType(sought)) of = sought;
+            }
+        }
+        const type = of, codes = items.map((item, i) => this.coerce(item, type, node.elements[i]!));
+        // An f32 list of i32s alone: Purr has what its items are
+        if (type.k === "float" && items.every(item => item.type.k === "int")) codes[0] = `float(${codes[0]})`;
+        return { code: `[${codes.join(", ")}]`, type: { k: "list", of: type }, ...(type.k === "float" && whole ? { rounded: true } : {}) };
     }
 
     /** `items[i]`: a list's element, the element type's zero past its end. */
@@ -2480,7 +2551,7 @@ export class Code {
         if (list.type.k !== "list") {
             throw this.refuse("PTS0002", node, `${spoken(list.type)} can't be indexed. [i] only works on lists.`);
         }
-        return { code: `${list.code}[${this.index(node.argumentExpression)}]`, type: list.type.of };
+        return { code: `${list.code}[${this.index(node.argumentExpression)}]`, type: list.type.of, ...(list.rounded ? { rounded: true } : {}) };
     }
 
     /** A place in a list or text: an i32 (a number may be a fraction, which names no place). */
@@ -4929,12 +5000,11 @@ export class Code {
         return map;
     }
 
+    /** Of every category unless it says: QueryFilter's own default is layer 1's, which misses a body whose mask leaves that out. */
     private queryFilterCode(opts: Map<string, ts.Expression>): string {
         const cat = opts.get("category");
         const mask = opts.get("mask");
-        if (!cat && !mask) return "default";
-        const parts: string[] = [];
-        if (cat) parts.push(`category = ${this.renderPhysicsOption(cat, INT, true)}`);
+        const parts = [`category = ${cat ? this.renderPhysicsOption(cat, INT, true) : "-1"}`];
         if (mask) parts.push(`mask = ${this.renderPhysicsOption(mask, INT, true)}`);
         return `QueryFilter { ${parts.join(", ")} }`;
     }
@@ -5023,8 +5093,7 @@ export class Code {
                 this.support.add(`purrBodyTurned${suffix}`);
                 body = `purrBodyTurned${suffix}(${body}, ${this.typed(turn, dim === 3 ? QUAT : FLOAT)})`;
             }
-            const filter = this.queryFilterCode(opts);
-            const by = filter === "default" ? "" : `, ${filter}`; // Its shapes' own layers, where none is said
+            const by = opts.has("category") || opts.has("mask") ? `, ${this.queryFilterCode(opts)}` : ""; // Its shapes' own layers, where none is said
             const flag = (option: string): string => opts.has(option) ? this.typed(opts.get(option)!, BOOL) : "false";
             const fn = `purr${name === "sweep" ? "Sweep" : "SweepAll"}${by ? "By" : ""}${suffix}`;
             this.support.add(fn);
@@ -5852,7 +5921,8 @@ export class Code {
         const text = node.operatorToken.getText();
         if (isAssignment(op)) throw this.refuse("PTS0002", node, "Put this assignment on its own line in simulated code");
         if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
-            return { code: `${this.condition(node.left)} ${text} ${this.condition(node.right)}`, type: BOOL };
+            const side = (e: ts.Expression) => this.isTrue(e, this.expression(e, BOOL));
+            return { code: `${side(node.left)} ${text} ${side(node.right)}`, type: BOOL };
         }
         if (op === ts.SyntaxKind.InstanceOfKeyword) return this.instanceOf(node);
         if (op === ts.SyntaxKind.QuestionQuestionToken) {
@@ -6003,7 +6073,13 @@ export class Code {
 
     private prefix(node: ts.PrefixUnaryExpression, want?: PType): Value {
         if (node.operator === ts.SyntaxKind.ExclamationToken) {
+            const under = skipOuter(node.operand);
+            if (ts.isBinaryExpression(under) && (under.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || under.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+                return { code: `!${this.condition(node.operand)}`, type: BOOL };
+            }
             const inner = this.expression(node.operand, BOOL);
+            const untrue = this.truth(node.operand, inner, false);
+            if (untrue) return { code: untrue, type: BOOL };
             if (inner.type.k === "rayHit") return { code: `${inner.code}.entity == default`, type: BOOL };
             if (inner.type.k === "wheel") return { code: `${inner.code} == default`, type: BOOL };
             // `if (!p) return;`: whether a value that may be missing is (see condition)

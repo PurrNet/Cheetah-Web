@@ -153,7 +153,8 @@ function button(text: string, pressed: () => void): HTMLButtonElement {
 }
 ```
 
-It isn't simulated code, so it isn't part of the match: it runs on this machine alone.
+It isn't simulated code, so it isn't part of the match: it runs on this machine alone. To know how a join went, you can also
+await it: [Know how a join went](network.md#know-how-a-join-went).
 
 1. Open the page in a second browser window. Each plays its own match.
 2. In one, press **Host**. After a moment it shows a room code.

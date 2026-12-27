@@ -77,6 +77,21 @@ export declare const STATUS_ROOM: {
     readonly room: 64;
     readonly message: 256;
 };
+/** Where the fields of purr_embed_session_event are, in bytes. */
+export declare const SESSION_EVENT_AT: {
+    readonly kind: 0;
+    readonly number: 4;
+    readonly request: 8;
+    readonly ok: 12;
+    readonly room: 16;
+    readonly text: 80;
+};
+export declare const SESSION_EVENT_SIZE = 336;
+/** How many each of its arrays holds. */
+export declare const SESSION_EVENT_ROOM: {
+    readonly room: 64;
+    readonly text: 256;
+};
 /** Where the fields of purr_embed_travel are, in bytes. */
 export declare const TRAVEL_AT: {
     readonly state: 0;
@@ -197,6 +212,17 @@ export declare const WorkState: {
     readonly Refused: 3;
 };
 export type WorkState = (typeof WorkState)[keyof typeof WorkState];
+/** purr_embed_session_kind. */
+export declare const SessionKind: {
+    readonly Connected: 1;
+    readonly Disconnected: 2;
+    readonly Room: 3;
+    readonly Joined: 4;
+    readonly Left: 5;
+    readonly Host: 6;
+    readonly Asked: 7;
+};
+export type SessionKind = (typeof SessionKind)[keyof typeof SessionKind];
 /** purr_embed_words_kind. */
 export declare const Words: {
     readonly Session: 0;

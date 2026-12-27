@@ -130,6 +130,17 @@ export interface Disconnected {
     readonly reason: DisconnectReason;
     readonly message: string;
 }
+/** How a call of `Session.join` or `Session.open` went. */
+export interface SessionResult {
+    /** Whether this machine is in the match, or others can join the one it opened. */
+    readonly ok: boolean;
+    /** Why it failed. "left" if another `Session` call took its place. */
+    readonly reason: DisconnectReason;
+    /** Why it failed, in words to show the player. "" if there is nothing to add. */
+    readonly message: string;
+    /** The code others join the match with. "" for a match without one. */
+    readonly room: string;
+}
 /** @internal purr.js, as the page reaches it (platform/web/purr.js). */
 export interface PurrPage {
     /** Invite passed to main, until the first explicit session request. */
@@ -293,7 +304,14 @@ export declare class Simulation implements SimulatedHost {
     /** The build the dev server was asked to register, "" for none. */
     private registering;
     private authentication;
-    private disconnects;
+    private toldRoom;
+    private here;
+    /** The next build goes on with the last one's match: what it tells of that was told before. */
+    private goesOn;
+    private readonly awaited;
+    private invited;
+    private framedAt;
+    private driver;
     /** @internal Made by load(), through create(). */
     protected constructor(game: Game, page: PurrPage, schema: Schema, options: LoadOptions);
     private authenticate;
@@ -432,8 +450,15 @@ export declare class Simulation implements SimulatedHost {
     /** @internal Called by purr.js after a background heartbeat frame rewrites the view packet in WASM memory. */
     backgroundFrame(): void;
     private syncPacket;
-    /** Each match gone from since the last frame, with its own reason. */
-    private hearDisconnects;
+    /** What became of the page's session since the last frame, each thing once and in order. */
+    private hearSession;
+    /** @internal Session's: who is in the match, as its events told. */
+    get players(): readonly PlayerID[];
+    /** @internal Session's `join` and `open`: a request, and how it went once that's known. It never rejects. */
+    ask(kind: number, member: string, text?: string | null): Promise<SessionResult>;
+    /** Frames while a call of Session's is waited for and the page runs none: `await Session.join(code)` before its loop starts. */
+    private drive;
+    private endAsked;
     private takeInHand;
     /**
      * @internal What the page is about to read is there. The program writes the packet in its frames alone, and purr.js calls
@@ -559,8 +584,11 @@ export declare class Simulation implements SimulatedHost {
     ownerOf(entity: object): number;
     /** @internal SimulatedHost's. */
     isOwner(entity: object): boolean;
-    /** @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match. */
-    request(kind: number, member: string, text?: string | null, number?: number): void;
+    /**
+     * @internal Session's: asks the running program to open, join, leave, kick, ban, unban, close, end or start a match.
+     * The request's number, or 0 for a join of the match this page's address joins already.
+     */
+    request(kind: number, member: string, text?: string | null, number?: number): number;
     /** @internal SimulatedHost's. */
     isAlive(entity: object): boolean;
     /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects. */
@@ -609,10 +637,22 @@ type NamedCamera = {
 };
 /** Opens, joins, leaves and manages the page's match. Call `await Simulation.load(game)` first. */
 export declare const Session: {
-    /** Lets others join this machine's match. The code appears in `Session.room`. */
-    open(): void;
-    /** Joins a match by `code`: its `Session.room`, or the pass your own server made for this player. */
-    join(code: string): void;
+    /**
+     * Lets others join this machine's match. The code appears in `Session.room`. To know how it went, await it: the result
+     * comes once others can join, with the code in `room`, or `ok` false and why in `message`.
+     *
+     *     const result = await Session.open();
+     *     label.textContent = result.ok ? result.room : result.message;
+     */
+    open(): Promise<SessionResult>;
+    /**
+     * Joins a match by `code`: its `Session.room`, or the pass your own server made for this player. To know how it went,
+     * await it. A join that fails gives a result with `ok` false and why in `message`, and `onDisconnected` hears it too.
+     *
+     *     const result = await Session.join(code);
+     *     if (!result.ok) label.textContent = result.message;
+     */
+    join(code: string): Promise<SessionResult>;
     /** Leaves the current match. */
     leave(): void;
     /** Kicks `player`. Only works on the machine that runs the match. */
@@ -631,6 +671,32 @@ export declare const Session: {
     start(): void;
     /** The code others join this match with, or "" when it isn't open. */
     readonly room: string;
+    /** Every player in the match, this machine's included. Empty when this machine is in no match. */
+    readonly players: readonly PlayerID[];
+    /**
+     * Calls `listener` once this machine is in a match, the one it starts by itself included. `Session.players` already has
+     * everyone in it. You can call this before the game loads. Returns a function that removes the listener.
+     */
+    onConnected(listener: () => void): () => void;
+    /**
+     * Calls `listener` when `Session.room` changes: with the code once others can join, and with "" once they can't.
+     * Returns a function that removes the listener.
+     *
+     *     Session.onRoomChanged(room => { label.textContent = room; });
+     */
+    onRoomChanged(listener: (room: string) => void): () => void;
+    /**
+     * Calls `listener` when another player joins the match this machine is in. Those who were there before this machine are
+     * in `Session.players` once `onConnected` is heard. Returns a function that removes the listener.
+     */
+    onPlayerJoined(listener: (player: PlayerID) => void): () => void;
+    /** Calls `listener` when another player leaves the match this machine is in. Returns a function that removes the listener. */
+    onPlayerLeft(listener: (player: PlayerID) => void): () => void;
+    /**
+     * Calls `listener` when another machine takes over the match, as its host left: with true if it's this one. A Consensus
+     * room has no host, so it's never heard in one. Returns a function that removes the listener.
+     */
+    onHostChanged(listener: (here: boolean) => void): () => void;
     /**
      * Calls `listener` when this machine leaves a match, is removed from it, or can't join it. You can call this
      * before the game loads. Returns a function that removes the listener.

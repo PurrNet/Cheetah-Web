@@ -153,7 +153,7 @@ export declare class Code {
     /** `Workers.start(Terrain.build, { ... }, ...)` in simulated code or in a worker: refused as the worker's plain call is there. */
     private workersCall;
     private statementOf;
-    /** A switch of an i32, its cases constants, none falling into the next. */
+    /** A switch of an i32 or an enum, its cases constants, none falling into the next. */
     private switchStatement;
     private branch;
     private scoped;
@@ -252,7 +252,16 @@ export declare class Code {
     private wheelValue;
     /** A field of an entity of `cls`, and the class that declares it: its component holds it. */
     private instanceField;
+    /**
+     * What an `if`, a loop, a `?:` or a `!` asks of a value, as TypeScript does: a reference is true where it names an
+     * object, a whole number where it isn't 0, text where it has some. `a && b` of those is asked here alone: as a value
+     * it is one of the two, not whether they are true.
+     */
     private condition;
+    /** Whether a value that isn't a bool is true (`names`) or not, null where that is for `isTrue` to say. */
+    private truth;
+    /** A bool, or whether a value that may be missing is there. */
+    private isTrue;
     private expression;
     private expressionOf;
     /** Whether TypeScript says `node` is an array: a list, where the match has one. */
@@ -266,6 +275,13 @@ export declare class Code {
     private asText;
     /** `[1, 2]`, `[]` where the list's type is known, and `[...items]`: a copy of a list. */
     private listLiteral;
+    /** What reads a list where it's written: `[1, 2].includes(x)`, `[a, b][i]`, `for (const x of [a, b])`. Null for one put in a place. */
+    private readBy;
+    /**
+     * A list read where it's written, by `by`. No place says its type, so its items do, unless `[1, 2] as i32[]` said it
+     * (`of`). Whole numbers beside no fraction are i32s where one is looked for, and take any i32's place as they are.
+     */
+    private listRead;
     /** `items[i]`: a list's element, the element type's zero past its end. */
     private element;
     /** A place in a list or text: an i32 (a number may be a fraction, which names no place). */
@@ -396,6 +412,7 @@ export declare class Code {
     /** Parses a shape expression (`new Physics3D.SphereCollider({ radius: 2 })` or a collider component parameter). */
     private physicsShapeArg;
     private parseOptionsMap;
+    /** Of every category unless it says: QueryFilter's own default is layer 1's, which misses a body whose mask leaves that out. */
     private queryFilterCode;
     private queryRewind;
     /** `Physics3D.raycast / raycastAll / cast / castAll / sweep / sweepAll / overlap / inside` & `Physics2D.*` equivalents. */

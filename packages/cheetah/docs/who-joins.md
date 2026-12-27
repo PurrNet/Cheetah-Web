@@ -166,7 +166,8 @@ The program is Node (about 90 MB) and your module as one file. `npx purr-server 
 
 ## Show why a join failed
 
-When a machine leaves a match, is removed from one or can't join one, you can show why:
+When a machine leaves a match, is removed from one or can't join one, you can show why. This hears all of them, whenever they
+happen. For the join you are making, you can also await it: [Know how a join went](network.md#know-how-a-join-went).
 
 ```ts
 import { Session } from "@purrnet/cheetah";

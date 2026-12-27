@@ -21,11 +21,14 @@ export class Zombie extends Simulated {
 
     @simulate
     think(): void {
-        if (this.mood === Mood.Wander) {
-            if (this.seesPlayer) this.changeMood(Mood.Chase);
-        } else if (this.mood === Mood.Chase) {
-            this.speed += 0.1;
-            if (!this.seesPlayer) this.changeMood(Mood.Wander);
+        switch (this.mood) {
+            case Mood.Wander:
+                if (this.seesPlayer) this.changeMood(Mood.Chase);
+                break;
+            case Mood.Chase:
+                this.speed += 0.1;
+                if (!this.seesPlayer) this.changeMood(Mood.Wander);
+                break;
         }
     }
 
