@@ -7,6 +7,7 @@ import { Replay } from "./replay.js";
 import { readResult } from "./result.js";
 
 export { Replay, type Replayed, type ReplayMatch } from "./replay.js";
+export { PlayableBuild, PlayedMatch, type Control, type Controls, type Fields, type NewPlay, type PlayedRecording, type PlayOptions, type Recorded, type Value } from "./play.js";
 export { readResult } from "./result.js";
 export { readWebhook } from "./webhook.js";
 

@@ -1,4 +1,5 @@
 import type { FramePacket, PacketEntity, Section } from "./packet.js";
+import type { Game } from "./types.js";
 /**
  * @internal What a value is, whatever holds it: a field, a list's item, a map's key. The game's compiler says it
  * (purr_embed_shape, purr/embed_game.h, which says how each kind's bytes are), so nothing here reads a type's name.
@@ -75,6 +76,8 @@ export interface ValuesOptions {
     readonly cloneMaps?: boolean;
     /** Converts a decoded match `PacketEntity` into its page object (e.g. a `Simulated` instance). */
     readonly resolveEntity?: (entity: PacketEntity) => unknown;
+    /** The build whose classes the match's values are of (bindFamilies). */
+    readonly game?: Game;
 }
 type FieldReader = (packet: FramePacket, view: DataView, at: number) => unknown;
 /** How a field that is one number or bool is read, with nothing made or called for it. */
@@ -108,6 +111,25 @@ export declare class FieldAt {
     /** The field of value `i` of `section`, the packet's section of its type. */
     of(packet: FramePacket, section: Section, i: number): unknown;
 }
+/**
+ * @internal A base class's classes, which the match keeps as one struct (`class Hunt extends WolfState`): the field that
+ * says which one a value is of, from 1 in this order and 0 for null, and each one's name and the fields it has.
+ */
+export interface Family {
+    readonly tag: string;
+    readonly kinds: readonly (readonly [name: string, fields: readonly string[]])[];
+}
+type Families = Readonly<Record<string, Family>>;
+/** @internal What a game's module says of its families (@purrnet/vite). */
+export declare function bindFamilies(game: Game, families: Families): void;
+/** @internal A build put in a running one's place with none of its own, the host's edit built here, has that one's (keepAuthenticator). */
+export declare function keepFamilies(from: Game, to: Game): void;
+/** @internal What @purrnet/vite's build adds after a class whose objects the match keeps (`brain = new Machine()`): the page's have its methods. `family`: the struct of the one it is of. */
+export declare function bindPlain(type: {
+    readonly prototype: object;
+}, name: string, family?: string): void;
+/** @internal Whether this page has every class of `game`'s families, for one put in a running one's place: a class written since isn't loaded. */
+export declare function hasClasses(game: Game): boolean;
 /** @internal The game's values, read and written by the schema. */
 export declare class Values {
     private readonly types;
@@ -123,6 +145,7 @@ export declare class Values {
     private readonly compilingStructs;
     /** What a record of a type with fields the page isn't given is made from: reading one of those says so. */
     private readonly holders;
+    private readonly families;
     constructor(types: readonly SchemaType[], shapes: readonly SchemaShape[], enums: readonly SchemaEnum[], flags: readonly string[], options?: boolean | ValuesOptions);
     /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
     private typescriptEnum;
@@ -138,8 +161,11 @@ export declare class Values {
     given(type: number, name: string): void;
     /** Reads type `type`'s field `name` of the value at `at`, or null for one it hasn't or that the page isn't given. */
     reader(type: number, name: string): FieldReader | null;
-    /** What a record of `type` is made from, where it has fields the page isn't given; else null. */
+    /** What a record of `type` is made from, where it has fields the page isn't given or is a class's object; else null. */
     private holderOf;
+    /** What an object of the family's class `kind` is made from: its prototype, and what says so of a field the page isn't given. */
+    private kindHolder;
+    private family;
     private structReader;
     private compileRecord;
     /** A record of any fields, a Map or a Set of its own copied at each read. */

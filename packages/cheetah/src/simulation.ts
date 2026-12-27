@@ -45,7 +45,7 @@ import { FramePacket, PacketEntity, type HeardEvent } from "./packet.js";
 import { textAt, u32, utf8, type PageCalls, type PageHost, type PageWork } from "./page.js";
 import { ComponentRows } from "./rows.js";
 import type { Command, Component, Entity, Game, Singleton } from "./types.js";
-import { Values, type FieldAt, type SchemaEnum, type SchemaShape, type SchemaType } from "./values.js";
+import { hasClasses, keepFamilies, Values, type FieldAt, type SchemaEnum, type SchemaShape, type SchemaType } from "./values.js";
 
 declare const __PURR_CONSOLE__: boolean;
 
@@ -782,6 +782,7 @@ export class Simulation implements SimulatedHost {
             this.endAsked("The game was built again before this was done. Try again.");
         }
         keepAuthenticator(this._game, nextGame);
+        keepFamilies(this._game, nextGame);
         this._game = nextGame;
         this.page = page;
         this.packet.hold(schema.typesHash === this.schema.typesHash);
@@ -890,9 +891,9 @@ export class Simulation implements SimulatedHost {
         }
     }
 
-    /** Swaps a new build into the page's running simulation, keeping its state. Returns false if none is running. */
+    /** Swaps a new build into the page's running simulation, keeping its state. Returns false if none is running, or if the build needs the page loaded again. */
     static async hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean> {
-        if (!current || current === "loading") return false;
+        if (!current || current === "loading" || !hasClasses(nextGame)) return false;
         // A false result makes Vite navigate. Don't let an overlapping save
         // cancel a healthy update and discard the match in that fallback.
         const sim = current;
@@ -2253,17 +2254,18 @@ export class Simulation implements SimulatedHost {
             if (!this.typeOf.has(type.name)) this.typeOf.set(type.name, i);
         });
         this.values = new Values(next.types, next.shapes, next.enums ?? [], this._game.flags ?? []);
-        this.boundValues = next.enums?.length
-            ? new Values(next.types, next.shapes, next.enums, this._game.flags ?? [], true) : this.values;
+        this.boundValues = new Values(next.types, next.shapes, next.enums ?? [], this._game.flags ?? [], { simulated: true, game: this._game });
         this.workQueue.bind(this.page.host.work, next, this.boundValues);
         this.pageValues = new Values(next.types, next.shapes, next.enums ?? [], this._game.flags ?? [], {
             simulated: true,
+            game: this._game,
             freeze: true,
             cloneMaps: true,
             resolveEntity: entity => this.entityObject(entity),
         });
         this.classValues = new Values(next.types, next.shapes, next.enums ?? [], this._game.flags ?? [], {
             simulated: true,
+            game: this._game,
             resolveEntity: entity => this.entityObject(entity),
         });
         this.schemaGen++;
@@ -2610,7 +2612,7 @@ export function workerHost(game: Game): WorkerHost {
             throw new PurrError("PWB0018", "Can't start compiled workers. Rebuild the game and serve it with cross-origin isolation and WebAssembly threads enabled.");
         }
         const schema = programSchema(game, workers);
-        queue.bind(workers, schema, new Values(schema.types, schema.shapes, schema.enums ?? [], game.flags ?? [], true));
+        queue.bind(workers, schema, new Values(schema.types, schema.shapes, schema.enums ?? [], game.flags ?? [], { simulated: true, game }));
         program = workers;
     }
     const host: WorkerHost = {

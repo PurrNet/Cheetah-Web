@@ -222,6 +222,31 @@ function plainOf(read) {
     return read === READ_F32 ? Plain.F32 : read === READ_I32 ? Plain.I32 : read === READ_U32 ? Plain.U32
         : read === READ_BOOL ? Plain.Bool : read === READ_F64 ? Plain.F64 : Plain.None;
 }
+/** The plain classes the match keeps objects of, by their names in the game: what one read on the page is made from. */
+const plainClasses = new Map();
+/** Each build's families by their structs' names: another build may number them otherwise. */
+const familiesOf = new WeakMap();
+/** @internal What a game's module says of its families (@purrnet/vite). */
+export function bindFamilies(game, families) {
+    familiesOf.set(game, families);
+}
+/** @internal A build put in a running one's place with none of its own, the host's edit built here, has that one's (keepAuthenticator). */
+export function keepFamilies(from, to) {
+    const own = familiesOf.get(from);
+    if (own && !familiesOf.has(to))
+        familiesOf.set(to, own);
+}
+/** @internal What @purrnet/vite's build adds after a class whose objects the match keeps (`brain = new Machine()`): the page's have its methods. `family`: the struct of the one it is of. */
+export function bindPlain(type, name, family) {
+    plainClasses.set(family === undefined ? name : `${family}.${name}`, type.prototype);
+}
+/** @internal Whether this page has every class of `game`'s families, for one put in a running one's place: a class written since isn't loaded. */
+export function hasClasses(game) {
+    return Object.entries(familiesOf.get(game) ?? {}).every(([struct, { kinds }]) => {
+        const loaded = kinds.filter(([name]) => plainClasses.has(`${struct}.${name}`)).length;
+        return loaded === 0 || loaded === kinds.length; // (None of them: the page reads none)
+    });
+}
 /** @internal The game's values, read and written by the schema. */
 export class Values {
     types;
@@ -237,6 +262,7 @@ export class Values {
     compilingStructs = new Set();
     /** What a record of a type with fields the page isn't given is made from: reading one of those says so. */
     holders = new Map();
+    families;
     constructor(types, shapes, enums, flags, options = false) {
         this.types = types;
         this.shapes = shapes;
@@ -254,6 +280,7 @@ export class Values {
             this.cloneMaps = options.cloneMaps ?? false;
             this.resolveEntity = options.resolveEntity;
         }
+        this.families = typeof options === "object" && options.simulated && options.game && familiesOf.get(options.game) || {};
         this.recordReaders = new Array(types.length);
         this.structReaders = new Array(types.length);
     }
@@ -303,20 +330,37 @@ export class Values {
         const read = this.compileShape(field.shape), offset = field.offset;
         return offset ? (packet, view, at) => read(packet, view, at + offset) : read;
     }
-    /** What a record of `type` is made from, where it has fields the page isn't given; else null. */
+    /** What a record of `type` is made from, where it has fields the page isn't given or is a class's object; else null. */
     holderOf(type) {
         const { name, fields } = this.types[type];
         const unshown = fields.filter(f => !this.shown(f.shape));
+        const plain = this.simulated ? plainClasses.get(name) : undefined;
         if (!unshown.length)
-            return null;
+            return plain ?? null;
         let holder = this.holders.get(type);
         if (!holder) {
-            this.holders.set(type, holder = Object.create(Object.prototype));
+            this.holders.set(type, holder = Object.create(plain ?? Object.prototype));
             for (const f of unshown) {
                 Object.defineProperty(holder, f.name, { get() { throw notGiven(name, f); } });
             }
         }
         return holder;
+    }
+    /** What an object of the family's class `kind` is made from: its prototype, and what says so of a field the page isn't given. */
+    kindHolder(type, [kind, has]) {
+        const { name, fields } = this.types[type], prototype = plainClasses.get(`${name}.${kind}`);
+        if (!prototype)
+            throw new PurrError("PWB0013", `This page hasn't loaded the class \`${kind}\`, which a \`${name}\` of the match is. Reload the page.`);
+        const unshown = fields.filter(f => has.includes(f.name) && !this.shown(f.shape));
+        if (!unshown.length)
+            return prototype;
+        const holder = Object.create(prototype);
+        for (const f of unshown)
+            Object.defineProperty(holder, f.name, { get() { throw notGiven(name, f); } });
+        return holder;
+    }
+    family(name) {
+        return Object.hasOwn(this.families, name) ? this.families[name] : undefined;
     }
     structReader(type) {
         let reader = this.structReaders[type];
@@ -355,6 +399,21 @@ export class Values {
             const kind = this.shapes[field.shape].kind;
             mapKinds.push(!cloneMaps ? 0 : kind === "set" ? 2 : kind === "map" ? 1 : 0);
             hasClonedMap ||= mapKinds[mapKinds.length - 1] !== 0;
+        }
+        const family = this.family(this.types[type].name);
+        const tag = family && rawFields.find(f => f.name === family.tag);
+        if (tag) { // Null, or an object of the class it is of, with the fields that class has
+            const kinds = [];
+            const of = (n) => {
+                const kind = family.kinds[n - 1], holder = this.kindHolder(type, kind);
+                const has = names.map((_, i) => i).filter(i => kind[1].includes(names[i]));
+                const pick = (all) => has.map(i => all[i]);
+                return kinds[n] = this.recordOf(pick(names), pick(offsets), pick(readers), pick(mapKinds), freeze, () => Object.create(holder));
+            };
+            return ((p, v, at) => {
+                const n = v.getInt32(at + tag.offset, true);
+                return n > 0 && n <= family.kinds.length ? (kinds[n] ?? of(n))(p, v, at) : null; // (A command may be sent with a number that is no class's)
+            });
         }
         const n = names.length, holder = this.holderOf(type);
         if (holder) {
@@ -877,9 +936,24 @@ export class Values {
         const shape = this.shapes[which], { path, tail } = to;
         switch (shape.kind) {
             case "struct": {
+                const { name, fields } = this.types[shape.ref], family = this.family(name);
+                const kind = family && given && typeof given === "object" ? family.kinds.findIndex(([k]) => plainClasses.get(`${name}.${k}`) === Object.getPrototypeOf(given)) : -1;
+                if (family) {
+                    new Uint8Array(view.buffer, view.byteOffset + at, shape.size).fill(0); // Over its default: a field its class has none of is zero
+                    if (given === null)
+                        return;
+                    if (kind < 0)
+                        throw this.unlike(shape, given, to);
+                }
                 if (!given || typeof given !== "object")
                     throw this.unlike(shape, given, to);
-                for (const f of this.types[shape.ref].fields) {
+                for (const f of fields) {
+                    if (family) {
+                        if (f.name === family.tag)
+                            view.setInt32(at + f.offset, kind + 1, true);
+                        if (!family.kinds[kind][1].includes(f.name))
+                            continue;
+                    }
                     const value = given[f.name];
                     path.push(`.${f.name}`);
                     if (value === undefined) {

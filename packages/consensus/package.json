@@ -1,6 +1,6 @@
 {
   "name": "@purrnet/consensus",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "description": "Ranked matches of PurrNet Cheetah's Consensus from your own servers: makes a match for the players you name, and says who won from a run that no player's machine took part in.",
   "license": "MIT",
   "homepage": "https://purrnet.dev/docs/cheetah/ranked-matches",
@@ -16,6 +16,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./play": {
+      "types": "./dist/play.d.ts",
+      "default": "./dist/play.js"
     }
   },
   "files": [

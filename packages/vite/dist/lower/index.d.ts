@@ -29,7 +29,8 @@ export type Asked = string | {
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
-    readonly kind: "simulated" | "input" | "event" | "entity" | "console";
+    /** `plain`: a class of the page's too, whose objects the match keeps (Machine): what the page reads of one has its methods. */
+    readonly kind: "simulated" | "input" | "event" | "entity" | "console" | "plain";
     readonly locals?: {
         start: number;
         end: number;
@@ -137,6 +138,10 @@ export interface Binding {
         readonly simulated: string;
         readonly names: readonly string[];
     }[];
+    /** The files of the plain classes with methods that the page may read objects of here: loaded with it, as nothing else on the page may name them. */
+    readonly plain?: readonly string[];
+    /** For `kind === "plain"`, a class of a family: the struct the match keeps one as. */
+    readonly family?: string;
 }
 export interface Lowered {
     /** The game, as Purr. */
@@ -151,6 +156,11 @@ export interface Lowered {
     readonly files: ReadonlyMap<string, readonly Binding[]>;
     /** The text of each file of `files`, as it was lowered: positions in `files` are of it. */
     readonly texts: ReadonlyMap<string, string>;
+    /** The families of plain classes by their structs' names: the field that says which class one is of, and each class, from 1, with the fields it has. */
+    readonly families: Readonly<Record<string, {
+        readonly tag: string;
+        readonly kinds: readonly (readonly [name: string, fields: readonly string[]])[];
+    }>>;
     /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
     /** The page's `Simulation.load` calls. */

@@ -375,7 +375,7 @@ export declare class Simulation implements SimulatedHost {
     /** The build a room waits for, asked of the dev server once. */
     private askToRegister;
     private takeEditsSaid;
-    /** Swaps a new build into the page's running simulation, keeping its state. Returns false if none is running. */
+    /** Swaps a new build into the page's running simulation, keeping its state. Returns false if none is running, or if the build needs the page loaded again. */
     static hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
     /** State of time travel and replay. */
     get travel(): TravelInfo;

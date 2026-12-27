@@ -4,7 +4,7 @@
 // method is compiled once for each such set, and a call through a reference tests the entity's class deepest first.
 
 import ts from "@typescript/typescript6";
-import type { SimClass, SimField, SimMethod } from "./model.js";
+import type { SimClass, SimField, SimMethod, SimStruct } from "./model.js";
 
 /**
  * A method's body compiled for a set of classes, named by the highest of them (`view`): the method's own name for its
@@ -37,6 +37,19 @@ export interface Dispatch {
     readonly purr: string;
     /** Each class tested, deepest first, and the body that runs for it; the last isn't tested. */
     readonly cases: readonly { readonly cls: SimClass; readonly variant: Variant }[];
+}
+
+/**
+ * A call of a plain class's method that classes of its family have each their own of: `WolfState_tick_any`, which runs the
+ * body of the class the value is of. A value that is null, or of a class with none, runs none.
+ */
+export interface Picked {
+    readonly struct: SimStruct;
+    /** What the call is of: its parameters and what it gives. */
+    readonly method: SimMethod;
+    /** Any of them changes the value. */
+    readonly changes: boolean;
+    readonly cases: readonly { readonly kinds: readonly number[]; readonly variant: Variant }[];
 }
 
 export class Tree {

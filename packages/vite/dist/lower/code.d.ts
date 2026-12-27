@@ -1,9 +1,9 @@
 import ts from "@typescript/typescript6";
 import { type Classes } from "./classes.js";
-import { type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimMethod } from "./model.js";
+import { type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimMethod, type SimPlain, type SimStruct } from "./model.js";
 import { Out } from "./out.js";
 import { type Helpers } from "./helpers.js";
-import type { Dispatch, Tree, Variant } from "./tree.js";
+import type { Dispatch, Picked, Tree, Variant } from "./tree.js";
 /** None, read, written. */
 export type Access = 0 | 1 | 2;
 /**
@@ -65,6 +65,17 @@ export interface Context {
     readonly customSupport: Map<string, readonly string[]>;
     /** A function the code calls: the writer writes it once. */
     use(variant: Variant): void;
+    /** An object of a plain class as its fields start, before its constructor: a literal. */
+    started(plain: SimPlain): string;
+    /** The starts of a plain class's own fields, each as a line that sets it: what it does once `super(...)` has run. */
+    starts(plain: SimPlain): readonly {
+        readonly code: string;
+        readonly at: ts.Node;
+    }[];
+    /** The function that makes one of a class of a family, whose constructor or one above it runs. */
+    make(plain: SimPlain): string;
+    /** The function that runs the body of the class a family's value is of. */
+    usePicked(picked: Picked): string;
     /** A call through a reference that tests the entity's class: the writer writes its function once. */
     useAny(dispatch: Dispatch): void;
 }
@@ -133,6 +144,14 @@ export declare class Code {
     private readonly ownStructs;
     /** The `@worker` this code is, or is called by: it has only what it is passed, and nothing of the match. */
     private readonly worker;
+    /** The plain class whose method this is: `this` is the value it's called on, `purrMe`. */
+    private readonly plain;
+    /** The statement being lowered and its indent: what an expression needs done before it goes there. */
+    private line;
+    /** The parameters it gives away (Helpers.keeps) and changes before, whose own copy it has: each one's name in Purr. */
+    private readonly taken;
+    /** The calls that were done before their statement, and what each gave: an expression may be asked twice. */
+    private readonly done;
     constructor(ctx: Context, method: SimMethod, out: Out, problems: Problem[], as?: Compile);
     /** A parameter's name in Purr (a Purr keyword gets a _). */
     purrName(name: string): string;
@@ -172,6 +191,11 @@ export declare class Code {
     private step;
     /** for (const runner of Runner.findAll()): a query of the class's entities, in the match's order. */
     private forOf;
+    /**
+     * `for (const brain of this.brains) brain.tick();`: the list's own objects of a plain class, each changed where it is
+     * in the list. False where the list isn't of those.
+     */
+    private forOfPlain;
     /** Recognizes `map`, `map.entries()`, `map.keys()`, `map.values()`, `set`, `set.keys()`, `set.values()`. */
     private iteratedContainer;
     /** Lowers `for ... of` over a Map or Set in insertion order. */
@@ -184,6 +208,8 @@ export declare class Code {
      */
     private view;
     private expressionStatement;
+    /** A line that is a call. */
+    private callStatement;
     /** `await Match.wait(s)`, `await Match.nextTick()`, or `await this.asyncHelper(...)` as a statement. */
     private awaitStatement;
     /** Recognizes `this.asyncHelper(...)`, `super.asyncHelper(...)`, or `Class.asyncStatic(...)` under `await`. */
@@ -193,6 +219,8 @@ export declare class Code {
     private target;
     /** `cell.x`, `this.cells[i].x`, `mesh.from.seed` as what an assignment changes: a field of the struct `object` is. */
     private structTarget;
+    /** Refuses a change of a struct's field, or a plain class's method that changes it, where `object` is a copy the match made. */
+    private ownObject;
     /**
      * What purr refuses in a list's element (`items[i]`), which it changes one plain field at a time: its text and
      * containers, set or changed where they are.
@@ -326,6 +354,11 @@ export declare class Code {
     /** A value put in a list (push, splice, a literal's item): a struct is new there, or a copy written as one. */
     private stored;
     /**
+     * The argument `e` for the parameter `at` of what a call may run, `bodies`: where one keeps an object of a plain class
+     * (`changeState(next)`), it is given up here, as it would be the same one in two places.
+     */
+    private handed;
+    /**
      * `{ x: 1, y: 2 }` where a struct is expected: Purr's struct literal, every field given. `{ ...cell }` is a copy
      * of one, as `[...items]` is of a list.
      */
@@ -353,11 +386,37 @@ export declare class Code {
     private readableField;
     /** The class whose statics `node` reaches: `Runner`, or `this` in a static method. */
     private staticsAt;
+    /** The class `node` names. `calls`: the static method called on it, by which a plain class is known for one of the match's. */
     private classAt;
     private entityAt;
     private call;
     /** A function of the project's own: `function clamp(...) {}` or `const clamp = (...) => ...`, here or imported. */
     private isPageFunction;
+    /** Whether the match may run a plain class's `method`: said where it is declared, or called. */
+    private plainReady;
+    /** Whether a value of a family is one of a class (`names`), or null. */
+    private isThere;
+    /** Whether a value of a family is of one of `kinds`. */
+    private isKind;
+    /** Whether `node` may be worked out twice: a variable, a field or an element, with no call in it. */
+    private placed;
+    /**
+     * What the `?.`s of the chain `node` ends ask of a family's values (`this.state?.exit(this)`): that each is one, the
+     * first of them first. A line's (`alone`) whose last is of a function that asks itself (Picked) needs no other for it.
+     */
+    private askedOf;
+    /** The family whose value the chain `node` ends may not find: "WolfState". */
+    private familyIn;
+    /** Refuses a method of a family's whose own differs from what it stands in for, `declared`, in what it takes or gives. */
+    private sameShape;
+    /**
+     * `this.brain.go(next)`: a method of a plain class's object, as a function handed the object, which it changes where
+     * it is. A list's or a Map's own is taken out for the call and put back, as purr changes no whole element in place.
+     * Where the classes under a base class have each their own, it is the function that picks one by the value's (Picked).
+     */
+    private plainCall;
+    /** Whether `node` is worked out first in its statement and always: what it does can be done on lines before that. */
+    private first;
     /**
      * `camera.pointerRay()`, `camera.screenToWorld(point, depth)` and `ray.pointAtHeight(y)`: worked out in Sample from
      * the camera the page wrote this frame (PurrPageCamera) and the player's pointer.
@@ -382,6 +441,14 @@ export declare class Code {
     private quatStatic;
     private typed;
     private vectorMethod;
+    /** `new Machine(3)`: its fields as they start, handed to its constructor where it has one. */
+    private constructPlain;
+    /** What `new Machine(3)` or `super(3)` hands the constructor of `by`, its defaults too. */
+    private makerArgs;
+    /** `super(speed);` in a constructor of a family's class: the one above it, then this class's own starts and the fields its parameters are. */
+    private superConstruct;
+    /** `constructor(private speed: f32)`: the fields its parameters are. */
+    private keepGiven;
     private construct;
     private spawnPose;
     private parentSpawn;
@@ -521,4 +588,8 @@ export declare function zeroOf(type: PType): string;
 /** Functions the lowering's code calls where TypeScript's meaning takes more than one of Purr's: written once. */
 export declare const SUPPORT: Readonly<Record<string, readonly string[]>>;
 export declare function intText(h: number): string;
+/** What a message writes after `new`: a class of a family, as its root may be an interface or abstract. */
+export declare function madeOf(struct: SimStruct): string;
+/** The class whose constructor runs for one of `plain`: its own, or the nearest above it with one. */
+export declare function maker(plain: SimPlain | null): SimPlain | null;
 //# sourceMappingURL=code.d.ts.map

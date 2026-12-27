@@ -10,11 +10,12 @@ import {
     type AnimatorUse,
     type SimAnimatorController,
 } from "./animator.js";
+import { Families, isNull, type Declared, type Runs } from "./families.js";
 import {
     ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CAR_DRIVE, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID,
     articled, CARRIED, docOf, problemAt, purrType, purrWord, sameType, schemaName, spoken,
     holdsText, holdsWheel, WHEEL,
-    type MethodKind, type PType, type Problem, type SimTreeNode, type SimClass, type SimEntity, type SimEntitySlot, type SimStruct,
+    type MethodKind, type PType, type Problem, type SimTreeNode, type SimClass, type SimEntity, type SimEntitySlot, type SimPlain, type SimStruct,
     type SimField, type SimMethod, type SimParam,
 } from "./model.js";
 import {
@@ -32,6 +33,12 @@ const STRUCT_HOLDS: readonly string[] = ["float", "int", "bool", "vec2", "vec3",
 
 /** Where @purrnet/cheetah's own declarations are: what a name of the game's code is checked against. */
 const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
+
+/** Whether `node` is in a file of the game's own. */
+function isGames(node: ts.Node): boolean {
+    const file = node.getSourceFile();
+    return !file.isDeclarationFile && !OWN_FILE.test(file.fileName) && !/[\\/]node_modules[\\/]/.test(file.fileName);
+}
 
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined {
@@ -86,16 +93,21 @@ interface Mark {
 /** What a class extends, among @purrnet/cheetah's: what it is to the match. */
 const BASES = { Simulated: "simulated", Input: "input", MatchEvent: "event" } as const;
 
+/** A plain class as it is read. */
+type Reading = { -readonly [K in keyof SimPlain]: SimPlain[K] } & { readonly has: Set<string>; readonly starts: Map<string, ts.Expression>; readonly kept: Set<string> };
+
 export class Classes {
     readonly all: SimClass[] = [];
     /** Only enums referenced by the match, including imports from files with no simulated class. */
     readonly enums = new Set<ts.EnumDeclaration>();
     /** The structs the match's code names, by their declarations, in the order they were first named. */
-    readonly structs = new Map<ts.TypeAliasDeclaration | ts.InterfaceDeclaration, SimStruct>();
+    readonly structs = new Map<ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration, SimStruct>();
     /** How many structs are being read (one names another), and those asked whether they hold themselves. */
     private structsOpen = 0;
     private readonly structsAsked = new Set<SimStruct>();
     readonly byNode = new Map<ts.ClassDeclaration, SimClass>();
+    /** The plain classes under a base class or an interface, and what a call of their methods runs. */
+    readonly families: Families;
     readonly entities: SimEntity[] = [];
     readonly byEntityNode = new Map<ts.VariableDeclaration, SimEntity>();
     readonly animatorControllers: SimAnimatorController[] = [];
@@ -184,6 +196,7 @@ export class Classes {
     /** `files`: those with simulated code. `sources`: every file of the project's own, which may name a collider. */
     constructor(private readonly checker: ts.TypeChecker, private readonly files: readonly ts.SourceFile[], readonly shared: Shared,
                 private readonly sources: readonly ts.SourceFile[] = files) {
+        this.families = new Families(checker, symbol => this.gamesNode(symbol), () => this.byNode.keys(), sources);
         for (const file of files) this.scanLocalCommands(file);
         // The classes first, so a field or defineEntity may name one declared after it
         for (const file of files) ts.forEachChild(file, node => this.find(file, node));
@@ -249,18 +262,27 @@ export class Classes {
         return { k: "enum", of: node };
     }
 
-    /** The declaration of a type of the game's own that may be a struct: an alias or an interface, not @purrnet/cheetah's. */
-    private structNode(symbol: ts.Symbol | undefined): ts.TypeAliasDeclaration | ts.InterfaceDeclaration | undefined {
+    /** The declaration of a type that may be a struct: an alias, an interface or a plain class of the game's own, or one of @purrnet/cheetah's that is (ownStruct). */
+    private structNode(symbol: ts.Symbol | undefined): ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration | undefined {
+        const decl = this.typeNode(symbol);
+        return decl && (!ts.isClassDeclaration(decl) && this.ownStruct(decl) || isGames(decl)) ? decl : undefined;
+    }
+
+    /** The declaration of an alias, an interface or a class that is no simulated one, the game's or a library's. */
+    private typeNode(symbol: ts.Symbol | undefined): ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration | undefined {
         if (!symbol) return undefined;
         if (symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
         let decl: ts.Node | undefined = symbol.declarations?.[0];
         // The object type an alias names has no name of its own: it is the alias's
         if (decl && ts.isTypeLiteralNode(decl) && ts.isTypeAliasDeclaration(decl.parent)) decl = decl.parent;
-        if (!decl || (!ts.isTypeAliasDeclaration(decl) && !ts.isInterfaceDeclaration(decl))) return undefined;
-        if (this.ownStruct(decl)) return decl;
-        const file = decl.getSourceFile();
-        if (file.isDeclarationFile || OWN_FILE.test(file.fileName) || /[\\/]node_modules[\\/]/.test(file.fileName)) return undefined;
-        return decl;
+        if (!decl || (!ts.isTypeAliasDeclaration(decl) && !ts.isInterfaceDeclaration(decl) && !ts.isClassDeclaration(decl))) return undefined;
+        return ts.isClassDeclaration(decl) && (!decl.name || !ts.isSourceFile(decl.parent) || this.byNode.has(decl)) ? undefined : decl;
+    }
+
+    /** As structNode, for the game's own only: asking about one of @purrnet/cheetah's gives the game no struct of it. */
+    private gamesNode(symbol: ts.Symbol | undefined): ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration | undefined {
+        const decl = this.typeNode(symbol);
+        return decl && isGames(decl) ? decl : undefined;
     }
 
     /** One of @purrnet/cheetah's values that is a struct of the match's (a TrackedTransform, a wheel's curve, spring or pose), by its declaration. */
@@ -288,11 +310,14 @@ export class Classes {
         if (!node) return undefined;
         const known = this.structs.get(node);
         if (known) return { k: "struct", of: known };
+        if (ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node) && this.families.of(node)) return this.plainOf(node, at);
         const name = node.name.text;
         if (ts.isTypeAliasDeclaration(node) && !ts.isTypeLiteralNode(node.type)) {
             let type: ts.TypeNode = node.type;
             while (ts.isParenthesizedTypeNode(type)) type = type.type;
             if (ts.isUnionTypeNode(type)) {
+                const one = this.oneFamily(type.types.filter(t => !isNull(t)), at, name); // type WolfState = Idle | Hunt
+                if (one !== undefined) return one;
                 this.problems.push(problemAt("PTS0001", at, `${name} is a union, and a struct is one set of fields. Declare one type with every ` +
                     `field, and an enum field that says which it is: type ${name} = { kind: ${name}Kind; ... }`));
                 return null;
@@ -340,7 +365,8 @@ export class Classes {
             if (ts.isMethodSignature(member) || (ts.isPropertySignature(member) && member.type
                 && (ts.isFunctionTypeNode(member.type) || ts.isConstructorTypeNode(member.type)))) {
                 refuse("PTS0001", member.name, `A struct holds values only, so ${name} can't have the function ${member.name.getText()}. ` +
-                    `Write it as a static method that takes ${articled(name)}.`);
+                    `Write it as a static method that takes ${articled(name)}` + (ts.isMethodSignature(member) && ts.isInterfaceDeclaration(node)
+                        ? `, or say which classes have it: class Idle implements ${name}.` : "."));
                 continue;
             }
             if (ts.isIndexSignatureDeclaration(member)) {
@@ -363,8 +389,7 @@ export class Classes {
                 continue;
             }
             if (field === "constructor" || field === "__proto__") {
-                // The page has a struct as a plain object, which has these two itself
-                refuse("PTS0006", member.name, `Rename ${name}.${field}: a JavaScript object keeps the name ${field}. Use another, like ${field === "constructor" ? "maker" : "proto"}.`);
+                refuse("PTS0006", member.name, keptByJavaScript(name, field));
                 continue;
             }
             if (!member.type) {
@@ -378,9 +403,9 @@ export class Classes {
                 if (this.problems.length === before) this.problems.push(problemAt("PTS0001", member.name, `${name}.${field}'s type isn't one the match can hold`));
                 continue;
             }
-            if (!STRUCT_HOLDS.includes(type.k) || holdsWheel(type) || (type.k === "shared" && this.shared.components.has(type.name))) {
-                refuse("PTS0001", member.name, `A struct can't hold ${spoken(type)}. ${name}.${field} can be a number, boolean, string, vector, Quat, ` +
-                    "PlayerID, enum, entity reference, list, Map, Set or another struct.");
+            const why = this.structCantHold(name, field, type);
+            if (why) {
+                refuse("PTS0001", member.name, why);
                 continue;
             }
             struct.fields.push({ name: field, type, node: member, doc: docOf(member) });
@@ -390,12 +415,378 @@ export class Classes {
         return { k: "struct", of: struct };
     }
 
+    /** Why the field `field` of the struct `name` can't be of `type`, or null where it can. */
+    private structCantHold(name: string, field: string, type: PType): string | null {
+        return !STRUCT_HOLDS.includes(type.k) || holdsWheel(type) || (type.k === "shared" && this.shared.components.has(type.name))
+            ? `A struct can't hold ${spoken(type)}. ${name}.${field} can be a number, boolean, string, vector, Quat, ` +
+                "PlayerID, enum, entity reference, list, Map, Set or another struct."
+            : null;
+    }
+
+    /**
+     * The struct a plain class declares: `class Machine { state = State.Idle; go(next: State): void { ... } }`, whose
+     * fields the match keeps and whose methods are functions of one. A class of a family (Families) is one struct with
+     * the others: which class it is, and every class's fields. What the match can't have of one is said in it, with
+     * where simulated code named it, since a class of the page's may be the one that is out of place.
+     */
+    private plainOf(node: Declared, at: ts.Node): { k: "struct"; of: SimStruct } {
+        const group = this.families.of(node);
+        const root = group?.root ?? node, name = root.name!.text;
+        const members = new Map<ts.Node, Reading>(), kinds: SimPlain[] = [];
+        const struct: { -readonly [K in keyof SimStruct]: SimStruct[K] } = { name, said: name, node: root, fields: [], broken: false, doc: docOf(root) };
+        for (const n of group?.nodes ?? [node]) {
+            const above = members.get(this.families.above(n) ?? n) ?? null;
+            const cls: SimClass = {
+                name: n.name!.text, kind: "plain", node: n as ts.ClassDeclaration, file: n.getSourceFile(), doc: docOf(n), fields: [], statics: [],
+                behaviorTrees: [], locals: [], methods: [], staticsName: `${n.name!.text}Statics`, base: above?.cls ?? null,
+                isAbstract: !group?.kinds.includes(n as ts.ClassDeclaration) && !!group,
+            };
+            members.set(n, { struct, above, has: new Set(), cls, starts: new Map(), maker: null, kept: new Set() });
+            this.structs.set(n, struct); // Before its fields: one of them may be a list of it
+        }
+        struct.plain = members.get(root)!;
+        if (group) {
+            kinds.push(...group.kinds.map(k => members.get(k)!));
+            struct.family = { tag: group.nodes.some(n => n.members.some(m => m.name && ts.isIdentifier(m.name) && m.name.text === "kind")) ? "purrKind" : "kind", members, kinds };
+        }
+        this.structsOpen++;
+        for (const [n, reading] of members) this.readPlain(struct, n as Declared, reading, at);
+        if (group && !kinds.length && !struct.broken) {
+            struct.broken = true;
+            this.problems.push(problemAt("PTS0001", root.name!, `${name} is abstract, and no class of the game's extends it, so there is nothing for the match to keep. ` +
+                `Write one: class Idle extends ${name} { ... }.`));
+        }
+        if (--this.structsOpen === 0) this.structLoops();
+        return { k: "struct", of: struct };
+    }
+
+    /** Reads one plain class's fields and constructor, or an interface's members, into its struct. */
+    private readPlain(struct: SimStruct, node: Declared, plain: Reading, at: ts.Node): void {
+        const { cls, starts, kept } = plain, { name } = cls, isClass = ts.isClassDeclaration(node), group = this.families.of(node);
+        for (const field of plain.above?.has ?? []) plain.has.add(field); // (The class above is read by now)
+        const file = node.getSourceFile(), from = at.getSourceFile();
+        const used = from === file && at.pos >= node.pos && at.end <= node.end ? ""
+            : ` (${from.fileName.replace(/^.*[\\/]/, "")}:${from.getLineAndCharacterOfPosition(at.getStart(from)).line + 1} has ${articled(struct.name)} in simulated code. ` +
+                "If only the page uses it, mark that @local.)";
+        const refuse = (code: string, where: ts.Node, message: string) => {
+            struct.broken = true;
+            this.problems.push(problemAt(code, where, message + used));
+        };
+        if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(name) || name.startsWith("purr_")) {
+            refuse("PTS0006", node.name!, `Rename ${name} using ASCII letters, digits and underscores, like GameData.`);
+        } else if (name === struct.name && (reservedType(name) || purrWord(name) !== name)) {
+            refuse("PTS0006", node.name!, `Rename ${name}: the game keeps that name for its own. Use another, like ${name}Data.`);
+        }
+        const above = isClass ? node.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword) : undefined;
+        if (above && !plain.above) {
+            refuse("PTS0001", above, `The match keeps ${articled(name)} as its own fields, so ${name} can only extend a class of the game's own with a name. Write what it ` +
+                `needs of ${above.types[0]?.expression.getText() ?? "it"} in ${name}, or hold the other in a field.`);
+        } else if (isClass && !group && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Abstract) {
+            refuse("PTS0001", node.name!, `${name} is abstract, and no class of the game's extends it, so there is nothing for the match to keep. ` +
+                `Write one: class Idle extends ${name} { ... }.`);
+        }
+        if (node.typeParameters?.length) {
+            refuse("PTS0001", node.typeParameters[0]!, `${name} has a type parameter, and the match's fields have one type each. Declare a class ` +
+                `for each, without <${node.typeParameters.map(p => p.name.text).join(", ")}>.`);
+        }
+        const add = (named: ts.Identifier, member: ts.PropertyDeclaration | ts.ParameterDeclaration, read: () => PType | null) => {
+            const field = named.text;
+            if (schemaName(purrWord(field)) !== field) {
+                refuse("PTS0006", named, `Rename ${name}.${field} using ASCII letters, digits and underscores, and no purr_ first, like ${field.replace(/^purr_/, "").replace(/[^A-Za-z0-9_]/g, "") || "value"}.`);
+                return;
+            }
+            if (field === "constructor" || field === "__proto__") {
+                refuse("PTS0006", named, keptByJavaScript(name, field));
+                return;
+            }
+            const before = this.problems.length;
+            const type = read();
+            if (!type || this.problems.length !== before) {
+                struct.broken = true;
+                const said = this.problems.splice(before);
+                this.problems.push(...said.map(p => ({ ...p, message: p.message + used })));
+                if (!said.length) refuse("PTS0001", named, `${name}.${field}'s type isn't one the match can hold.`);
+                return;
+            }
+            const why = this.structCantHold(name, field, type);
+            if (why) {
+                refuse("PTS0001", named, why);
+                return;
+            }
+            // Two classes of a family with a field of one name and type share its place
+            const other = struct.fields.find(f => f.name === field);
+            if (other && !sameType(other.type, type)) {
+                const theirs = (other.node.parent as ts.ClassDeclaration).name?.text ?? (other.node.parent.parent as ts.ClassDeclaration).name!.text;
+                refuse("PTS0001", named, `${name}.${field} is ${spoken(type)} and ${theirs}.${field} is ${spoken(other.type)}, and the match keeps both classes' fields in one ` +
+                    `${struct.name}. Rename one.`);
+                return;
+            }
+            plain.has.add(field);
+            if (!other) struct.fields.push({ name: field, type, node: member, doc: docOf(member) });
+        };
+        const maker = isClass ? node.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body) : undefined;
+        for (const member of node.members as Iterable<ts.ClassElement | ts.TypeElement>) {
+            if (ts.canHaveDecorators(member) && ts.getDecorators(member)?.length) {
+                refuse("PTS0004", ts.getDecorators(member)![0]!, `Only a class that extends Simulated has these. Remove the decorator from ${name}, or mark the method that calls it.`);
+            } else if (ts.isPropertyDeclaration(member) || ts.isPropertySignature(member)) {
+                const flags = ts.getCombinedModifierFlags(member);
+                if (flags & ts.ModifierFlags.Static) continue; // The page's, unless the match's code names it (plainStatic)
+                if (!ts.isIdentifier(member.name)) {
+                    refuse("PTS0001", member.name, ts.isPrivateIdentifier(member.name)
+                        ? `The match keeps ${member.name.text} by its name, so write private ${member.name.text.slice(1)}.`
+                        : `${name} can only have fields with plain names, like x: i32.`);
+                    continue;
+                }
+                const field = member.name.text, start = ts.isPropertyDeclaration(member) ? member.initializer : undefined;
+                if (start && (ts.isArrowFunction(start) || ts.isFunctionExpression(start)) || member.type && ts.isFunctionTypeNode(member.type)) {
+                    refuse("PTS0001", member.name, `The match keeps values, so ${name} can't hold the function ${field}. Write it as a method: ${field}(...)` +
+                        `${isClass && !(flags & ts.ModifierFlags.Abstract) ? " { ... }" : `: ${member.type && ts.isFunctionTypeNode(member.type) ? member.type.type.getText() : "void"}`}.`);
+                    continue;
+                }
+                const loose = member.questionToken || ts.isPropertyDeclaration(member) && member.exclamationToken;
+                if (ts.isPropertySignature(member) || flags & (ts.ModifierFlags.Abstract | ts.ModifierFlags.Ambient)) {
+                    // What each class of it has: a field of its own there, or a getter
+                    if (loose) refuse("PTS0001", member.name, `The match has a value for every field, so ${name}.${field} can't be optional. Remove the ?, and give it one in each class.`);
+                    continue;
+                }
+                if (loose || !start && !maker) {
+                    refuse("PTS0001", member.name, `${name}.${field} needs a starting value, like = 0, = Vec3.zero or = null${loose
+                        ? `. Remove the ${member.questionToken ? "?" : "!"}.` : "."}`);
+                    continue;
+                }
+                if (start) starts.set(field, start);
+                add(member.name, member, () => this.fieldType(member));
+            } else if (ts.isSetAccessor(member)) {
+                refuse("PTS0002", member, "The match's classes can't have setters. Use a method.");
+            } else if (ts.isClassStaticBlockDeclaration(member)) {
+                refuse("PTS0002", member, "The match's classes can't have static blocks.");
+            } else if (ts.isMethodDeclaration(member) || ts.isGetAccessor(member) || ts.isMethodSignature(member)) {
+                if (!ts.isIdentifier(member.name)) {
+                    refuse("PTS0002", member.name, ts.isPrivateIdentifier(member.name) ? `Write private ${member.name.text.slice(1)}: the match has no # names.`
+                        : "The match's methods need plain names.");
+                }
+            } else if (!ts.isConstructorDeclaration(member) && !ts.isSemicolonClassElement(member)) {
+                refuse("PTS0001", member, ts.isIndexSignatureDeclaration(member) || isClass ? `${name}'s fields are named, so it can't have [key]. Give it a Map<K, V> field.`
+                    : `${name} can only have methods and fields with plain names.`);
+            }
+        }
+        const params: SimParam[] = [];
+        for (const p of maker?.parameters ?? []) {
+            if (!ts.isIdentifier(p.name) || p.dotDotDotToken || p.questionToken) {
+                refuse("PTS0002", p, `${name}'s constructor can only take plain parameters, like state: i32 or state: i32 = 0.`);
+                continue;
+            }
+            const named = p.name, isField = !!ts.getModifiers(p)?.length, before = this.problems.length;
+            const read = () => p.type ? this.typeOfNode(p.type, named)
+                : p.initializer ? this.typeOfType(this.checker.getTypeAtLocation(p.initializer), named) : null;
+            const type = read();
+            if (!type || holdsWheel(type) || type.k === "physicsComp") {
+                struct.broken = true;
+                if (this.problems.length === before) refuse("PTS0001", named, `${named.text} needs a type the match can hold, like : f32 or : Vec3.`);
+                continue;
+            }
+            params.push({ name: named.text, node: p, type });
+            if (!isField) continue;
+            kept.add(named.text);
+            add(named, p, () => type);
+        }
+        if (maker) {
+            // (What lowers a method reads its name, its parameters and its body, which a constructor has the last two of)
+            plain.maker = {
+                name: "constructor", node: maker as unknown as ts.MethodDeclaration, owner: cls, kind: "helper", isStatic: false, event: null, eventOf: null,
+                verified: false, withOwnership: false, isAsync: false, params, sender: null, returns: group ? VOID : { k: "struct", of: struct },
+                doc: docOf(maker), purr: `${name}_constructor${group ? "_run" : ""}`, after: [], before: [], isAbstract: false, ...group ? { inits: plain } : { makes: struct },
+            };
+        }
+        if (!group && !struct.fields.length && !struct.broken) refuse("PTS0001", node.name!, `${name} has no fields. What the match keeps needs one, like state = 0.`);
+    }
+
+    private readonly plainRead = new Set<SimClass>();
+
+    /** A plain class with its methods, and those above it with theirs. Read as the code first asks: one that only the page calls may take or give anything. */
+    plainMethods(plain: SimPlain): SimClass {
+        const { cls } = plain;
+        if (this.plainRead.has(cls)) return cls;
+        this.plainRead.add(cls);
+        if (plain.above) this.plainMethods(plain.above);
+        const before = this.signatureFrom;
+        const node = cls.node as Declared, faces = ts.isInterfaceDeclaration(node) ? [...this.families.faces(node)].filter(f => this.families.of(f) !== this.families.of(node)) : [];
+        for (const member of [node, ...faces].flatMap(n => [...n.members as Iterable<ts.ClassElement | ts.TypeElement>])) {
+            // (a getter is a method that takes nothing)
+            if ((ts.isMethodDeclaration(member) || ts.isGetAccessor(member) || ts.isMethodSignature(member)) && ts.isIdentifier(member.name)) this.method(cls, member as ts.MethodDeclaration);
+        }
+        this.signatureFrom = before;
+        return cls;
+    }
+
+    /** What the plain class or the family's interface `node` declares is, once the match's code has it. */
+    plainAtNode(node: ts.Node): SimPlain | undefined {
+        const struct = this.structs.get(node as Declared);
+        return struct?.family ? struct.family.members.get(node) : struct?.plain;
+    }
+
+    /** The class of a family `x instanceof Hunt` names, and the kinds that are of it. */
+    familyOf(name: ts.Node): { readonly plain: SimPlain; readonly kinds: readonly number[] } | undefined {
+        const node = ts.isIdentifier(name) || ts.isPropertyAccessExpression(name) ? this.gamesNode(this.checker.getSymbolAtLocation(name)) : undefined;
+        const group = node && ts.isClassDeclaration(node) ? this.families.of(node) : undefined;
+        if (!group) return undefined;
+        if (!this.structs.has(node as ts.ClassDeclaration)) this.plainOf(node as ts.ClassDeclaration, name);
+        const plain = this.plainAtNode(node!);
+        return plain && { plain, kinds: this.families.kindsUnder(node!, group) };
+    }
+
+    /** The plain class a value's name is, for its static methods: one the match's code has, or that gives one of itself (`Machine.idle()`). */
+    plainAt(symbol: ts.Symbol | undefined, method: string): SimClass | undefined {
+        const node = this.structNode(symbol);
+        if (!node || !ts.isClassDeclaration(node)) return undefined;
+        if (!this.structs.has(node)) {
+            const gives = this.families.chain(node).flatMap(c => [...c.members]).find((m): m is ts.MethodDeclaration => ts.isMethodDeclaration(m) && m.name.getText() === method);
+            const type = gives && this.checker.getSignatureFromDeclaration(gives)?.getReturnType();
+            const given = type && this.structNode(this.checker.getNonNullableType(type).getSymbol());
+            if (!gives || !given || given !== node && (!this.families.of(node) || this.families.of(given) !== this.families.of(node))) return undefined;
+            this.plainOf(node, gives);
+        }
+        const plain = this.plainAtNode(node);
+        return plain && this.plainMethods(plain);
+    }
+
+    /** The plain class `new Machine(...)` makes one of, or undefined for what is no plain class of the game's. */
+    plainMade(node: ts.NewExpression): SimPlain | undefined {
+        const made = this.structNode(this.checker.getSymbolAtLocation(node.expression));
+        if (!made || !ts.isClassDeclaration(made)) return undefined;
+        if (!this.structs.has(made)) this.plainOf(made, node);
+        return this.plainAtNode(made);
+    }
+
+    private readonly plainAsked = new Map<ts.Node, boolean>();
+
+    /** Whether the match can have the class `node` as a plain one: its own already, or one with nothing to refuse. Says nothing. */
+    canBePlain(node: ts.Node): node is Declared {
+        if (!ts.isClassDeclaration(node) && !(ts.isInterfaceDeclaration(node) && this.families.of(node))) return false;
+        if (!this.structNode(node.name && this.checker.getSymbolAtLocation(node.name))) return false;
+        if (this.structs.has(node)) return true;
+        let can = this.plainAsked.get(node);
+        if (can === undefined) {
+            // Read as it would be, and forgotten
+            const structs = new Set(this.structs.keys()), enums = new Set(this.enums), said = this.problems.length;
+            const { physics, physicsOrigin, usesAnimator } = this;
+            can = !this.plainOf(node, node).of.broken;
+            for (const made of [...this.structs.keys()]) if (!structs.has(made)) this.structs.delete(made);
+            for (const made of [...this.enums]) if (!enums.has(made)) this.enums.delete(made);
+            this.problems.length = said;
+            Object.assign(this, { physics, physicsOrigin, usesAnimator });
+            this.plainAsked.set(node, can);
+        }
+        return can;
+    }
+
+    /** Whether `node` is a place that keeps a value: a variable, a field, an element. */
+    isPlace(node: ts.Expression): boolean {
+        while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) node = node.expression;
+        return ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+    }
+
+    /** The method of a plain class's a name after a dot is: of one the match's code has. An abstract one's or an interface's too. */
+    plainMethod(name: ts.Node): SimMethod | undefined {
+        const runs = this.plainRuns(name);
+        return runs && (this.plainMethodOf(runs.declared, runs.within) ?? (runs.cases[0] && this.plainMethodOf(runs.cases[0].body)));
+    }
+
+    /** The method a declaration in a plain class is. */
+    plainMethodOf(node: ts.Node, within = node.parent): SimMethod | undefined {
+        const plain = this.plainAtNode(within);
+        return plain && this.plainMethods(plain).methods.find(m => m.node === node);
+    }
+
+    /** What a name after a dot runs of a plain class's the match's code has. */
+    plainRuns(name: ts.Node): Runs | undefined {
+        const runs = this.families.runs(name);
+        return runs && this.structs.get(runs.within as Declared)?.plain ? runs : undefined;
+    }
+
+    /** Whether a call of the plain class's method `name` changes the object it's called on: any body it may run. */
+    plainCallChanges(name: ts.Node): boolean {
+        return !!this.plainRuns(name)?.cases.some(c => this.plainChanges(c.body));
+    }
+
+    /**
+     * What `n` changes, as TypeScript has it: the place an assignment or `++` writes, the container a method of its own
+     * changes, or the object of a plain class one of its methods does.
+     */
+    changed(n: ts.Node, methods: (name: string) => boolean, plainly = (method: ts.Node) => this.plainChanges(method)): ts.Expression | null {
+        if (ts.isBinaryExpression(n)) {
+            const op = n.operatorToken.kind;
+            return op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment ? n.left : null;
+        }
+        if (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) {
+            return n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken ? n.operand : null;
+        }
+        if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression)) return null;
+        const plain = this.plainRuns(n.expression.name);
+        return (plain ? plain.cases.some(c => plainly(c.body)) : methods(n.expression.name.text)) ? n.expression.expression : null;
+    }
+
+    /** Whether `e`, in a plain class's method, is the object it's called on or something in it. */
+    ownPlace(e: ts.Expression): boolean {
+        for (;;) {
+            if (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression;
+            else if (e.kind === ts.SyntaxKind.ThisKeyword || e.kind === ts.SyntaxKind.SuperKeyword) return true;
+            else if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) {
+                e = e.expression;
+                if (this.isReference(e)) return false; // this.owner.hp = 1 is the owner's
+            } else if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "get") e = e.expression.expression;
+            else return false;
+        }
+    }
+
+    /** Whether an object of the struct `whole` is one of `part`, or has one in it. */
+    holds(whole: SimStruct, part: SimStruct, seen = new Set<SimStruct>()): boolean {
+        if (whole === part) return true;
+        if (seen.has(whole)) return false;
+        seen.add(whole);
+        const within = (type: PType): boolean => type.k === "struct" ? this.holds(type.of, part, seen)
+            : type.k === "list" ? within(type.of) : type.k === "map" && within(type.value);
+        return whole.fields.some(f => within(f.type));
+    }
+
+    private readonly plainChanging = new Map<ts.Node, boolean>();
+
+    /** Whether a plain class's method changes the object it's called on, itself or through those it calls on it. */
+    plainChanges(method: ts.Node): boolean {
+        const known = this.plainChanging.get(method);
+        if (known !== undefined) return known;
+        const seen = new Set<ts.Node>([method]);
+        let changes = false;
+        const visit = (n: ts.Node): void => {
+            if (changes) return;
+            const plain = ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) ? this.plainRuns(n.expression.name) : undefined;
+            if (plain) {
+                // One it calls on itself is looked in too
+                if (this.ownPlace((n as ts.CallExpression & { expression: ts.PropertyAccessExpression }).expression.expression)) {
+                    for (const { body } of plain.cases) {
+                        if (seen.has(body)) continue;
+                        seen.add(body);
+                        visit(body.body!);
+                    }
+                }
+            } else {
+                const place = this.changed(n, name => CONTAINER_CHANGES.has(name));
+                if (place && this.ownPlace(place)) changes = true;
+            }
+            n.forEachChild(visit);
+        };
+        const body = (method as ts.MethodDeclaration).body;
+        if (body) visit(body);
+        this.plainChanging.set(method, changes);
+        return changes;
+    }
+
     /**
      * Refuses each struct that holds itself with no list, Map or Set between (`type Link = { next: Link }`), which
      * would have no end: asked once every struct a type's reading named is whole.
      */
     private structLoops(): void {
-        for (const struct of this.structs.values()) {
+        for (const struct of new Set(this.structs.values())) {
             if (this.structsAsked.has(struct)) continue;
             this.structsAsked.add(struct);
             const reaches = (of: SimStruct, seen: SimStruct[]): boolean => of.fields.some(f => f.type.k === "struct"
@@ -403,7 +794,7 @@ export class Classes {
             const itself = struct.fields.find(f => f.type.k === "struct" && (f.type.of === struct || reaches(f.type.of, [f.type.of])));
             if (!itself || itself.type.k !== "struct") continue;
             struct.broken = true;
-            this.problems.push(problemAt("PTS0001", ts.isPropertySignature(itself.node) ? itself.node.name : itself.node, `${struct.name} can't hold ${articled(struct.name)}` +
+            this.problems.push(problemAt("PTS0001", ts.isPropertySignature(itself.node) || ts.isPropertyDeclaration(itself.node) ? itself.node.name : itself.node, `${struct.name} can't hold ${articled(struct.name)}` +
                 `${itself.type.of !== struct ? ` (through ${itself.type.of.name})` : ""}: it would have no end. ` +
                 `Hold a list of them, ${struct.name}[], or the place of one in a list.`));
         }
@@ -420,8 +811,28 @@ export class Classes {
     /** The struct TypeScript's type `type` is, where the game's code already named it as one. */
     structOfType(type: ts.Type): SimStruct | undefined {
         type = this.checker.getNonNullableType(type);
+        if (type.isUnion()) { // Idle | Hunt, of one family
+            const of = new Set(type.types.map(t => this.structOfType(t)));
+            return of.size === 1 ? [...of][0] : undefined;
+        }
         const node = this.structNode(type.aliasSymbol ?? type.getSymbol());
         return node ? this.structs.get(node) : undefined;
+    }
+
+    /**
+     * The struct of the family the classes named by `types` (a union's) are of: undefined where one is no plain class, null
+     * after saying that they are of no one family, as `name` where the union has a name.
+     */
+    private oneFamily(types: readonly ts.TypeNode[], at: ts.Node, name?: string): PType | null | undefined {
+        const nodes = types.map(t => ts.isTypeReferenceNode(t) ? this.structNode(this.checker.getSymbolAtLocation(t.typeName)) : undefined);
+        if (!nodes.length || !nodes.every((n): n is ts.ClassDeclaration => !!n && ts.isClassDeclaration(n))) return undefined;
+        const group = this.families.of(nodes[0]);
+        if (group && nodes.every(n => this.families.of(n) === group)) return this.structs.has(group.root) ? { k: "struct", of: this.structs.get(group.root)! } : this.plainOf(group.root, at);
+        const [first, second] = nodes.map(n => n.name!.text), base = name ?? "State";
+        this.problems.push(problemAt("PTS0001", at, `The match keeps ${types.map(t => t.getText()).join(", ").replace(/, ([^,]*)$/, " and $1")} as one value once they have a base class. ` +
+            `Declare one with what they share, abstract class ${base} { ... }, and write class ${first} extends ${base}` +
+            `${second ? `, class ${second} extends ${base}` : ""}.`));
+        return null;
     }
 
     /**
@@ -442,6 +853,16 @@ export class Classes {
         const type = this.enumOf(symbol);
         if (type) return { code: `${purrType(type)}.${purrWord(symbol.name)}`, type };
         return undefined;
+    }
+
+    /** The number an enum's member (`Walk.Run`) is. */
+    enumNumber(node: ts.Expression): number | undefined {
+        if (!this.enumMember(node)) return undefined;
+        let symbol = this.checker.getSymbolAtLocation((node as ts.PropertyAccessExpression).name);
+        if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+        const member = symbol?.declarations?.find(ts.isEnumMember);
+        const value = member && this.checker.getConstantValue(member);
+        return typeof value === "number" ? value : undefined;
     }
 
     /** The defined entity of a variable symbol's declaration. */
@@ -1509,13 +1930,18 @@ export class Classes {
         }
         if (ts.isUnionTypeNode(node)) {
             // A reference or RayHit that may be null: Runner | null, Physics3D.RayHit | null
-            const rest = node.types.filter(t => !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword)
-                && t.kind !== ts.SyntaxKind.UndefinedKeyword);
-            if (rest.length === 1) {
-                const one = this.typeOfNode(rest[0]!, at);
+            const rest = node.types.filter(t => !isNull(t) && t.kind !== ts.SyntaxKind.UndefinedKeyword);
+            const family = rest.length > 1 ? this.oneFamily(rest, node) : undefined;
+            if (rest.length === 1 || family !== undefined) {
+                const one = family !== undefined ? family : this.typeOfNode(rest[0]!, at);
                 if (one && (one.k === "entity" || one.k === "rayHit" || one.k === "defined" || one.k === "wheel")) return one;
+                if (one?.k === "struct" && one.of.family) {
+                    if (!node.types.some(t => t.kind === ts.SyntaxKind.UndefinedKeyword)) return one;
+                    this.problems.push(problemAt("PTS0001", node, `The match has null and no undefined. Write ${rest.map(t => t.getText()).join(" | ")} | null.`));
+                    return null;
+                }
                 if (one) {
-                    this.problems.push(problemAt("PTS0001", node, `${spoken(one)} can't be null. Only references to simulated entities can, like Runner | null.`));
+                    this.problems.push(problemAt("PTS0001", node, `${spoken(one)} can't be null. References to simulated entities and classes with methods can, like Runner | null.`));
                 }
                 return null;
             }
@@ -1673,6 +2099,11 @@ export class Classes {
             this.problems.push(problemAt("PTS0001", at, `Add a type to this null reference: ${at.getText()}: Runner | null = null`));
             return null;
         }
+        if (type.isUnion()) { // What a method with no type gives: an Idle or a Hunt, or null
+            const of = new Set(type.types.filter(t => !(t.flags & ts.TypeFlags.Null)).map(t => t.getSymbol()).map(s => this.families.of(this.gamesNode(s))));
+            const group = of.size === 1 ? [...of][0] : undefined;
+            if (group) return this.structOf(this.checker.getSymbolAtLocation(group.root.name!), at) ?? null;
+        }
         const struct = this.structOf(type.aliasSymbol ?? type.getSymbol(), at);
         if (struct !== undefined) return struct;
         if (type.flags & ts.TypeFlags.Object && (type as ts.ObjectType).objectFlags & ts.ObjectFlags.ObjectLiteral) {
@@ -1760,7 +2191,7 @@ export class Classes {
         const flags = ts.getCombinedModifierFlags(node);
         const isStatic = (flags & ts.ModifierFlags.Static) !== 0;
         const isAsync = (flags & ts.ModifierFlags.Async) !== 0;
-        if (cls.kind === "simulated" && !ts.getDecorators(node)?.length && (node.asteriskToken || node.typeParameters?.length)) this.signatureFrom = this.problems.length;
+        if ((cls.kind === "simulated" || cls.kind === "plain") && !ts.getDecorators(node)?.length && (node.asteriskToken || node.typeParameters?.length)) this.signatureFrom = this.problems.length;
         if (node.asteriskToken) {
             this.problems.push(problemAt("PTS0002", node.name, `${name} can't be a generator. Use an async method with await Match.wait(seconds).`));
             return;
@@ -1769,7 +2200,7 @@ export class Classes {
             this.problems.push(problemAt("PTS0002", node.name, `Remove the type parameters from ${name}. Simulated methods can't be generic.`));
             return;
         }
-        const isAbstract = (flags & ts.ModifierFlags.Abstract) !== 0;
+        const isAbstract = (flags & ts.ModifierFlags.Abstract) !== 0 || ts.isMethodSignature(node as ts.Node); // (an interface's)
         if (!node.body && !isAbstract) return; // An overload's signature
         if (this.localCommands.has(node)) return;
         const written = this.decorators(node);
@@ -1986,7 +2417,8 @@ export class Classes {
                 `Rename ${name} using ASCII letters, digits and underscores`));
         // An override is the kind of what it replaces
         let replaced: SimMethod | undefined;
-        for (let at = cls.base; at && !replaced; at = at.base) replaced = at.methods.find(m => m.name === name);
+        // (a plain class's needs nothing of it: which of them runs is by the value's kind, where it's called)
+        for (let at = cls.kind === "plain" ? null : cls.base; at && !replaced; at = at.base) replaced = at.methods.find(m => m.name === name);
         if (replaced) {
             const theirs = `${replaced.owner.name}.${name}`;
             if (isStatic || replaced.isStatic) {
@@ -2537,6 +2969,15 @@ export class Classes {
         return false;
     }
 
+}
+
+/** What changes a list, a Map, a Set, a mesh or an audience in place, by the methods' names. */
+export const CONTAINER_CHANGES = new Set(["push", "pop", "shift", "splice", "sort", "set", "add", "delete", "clear", "remove", "build",
+    "addBox", "addGrid", "addSphere", "addCylinder", "append", "weld", "recalculateNormals", "recalculateTangents", "transform", "flipWinding"]);
+
+/** The page has a struct as an object, which has these two names itself. */
+function keptByJavaScript(name: string, field: string): string {
+    return `Rename ${name}.${field}: a JavaScript object keeps the name ${field}. Use another, like ${field === "constructor" ? "maker" : "proto"}.`;
 }
 
 /** What a reference to a game's class is: an entity of a simulated class, an input, an event. */

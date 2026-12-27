@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Replay } from "./replay.js";
 import { readResult } from "./result.js";
 export { Replay } from "./replay.js";
+export { PlayableBuild, PlayedMatch } from "./play.js";
 export { readResult } from "./result.js";
 export { readWebhook } from "./webhook.js";
 /** purrnet.dev refused or couldn't be reached. `again` says whether the same request may work later. */

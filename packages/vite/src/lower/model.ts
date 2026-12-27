@@ -231,12 +231,47 @@ export interface SimStruct {
     readonly said: string;
     /** One of @purrnet/cheetah's own (Physics3D.WheelFrictionCurve), and whether the game declares it or a package has it. */
     readonly own?: "game" | "package";
-    readonly node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration;
+    readonly node: ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration;
+    /** A plain class of the game's (`class Machine { state = 0; go(next: i32): void { ... } }`): how one is made, and its methods. */
+    readonly plain?: SimPlain;
+    /** Where the class is one of several under a base class or an interface (`abstract class WolfState`), or may be null: one struct for them all. */
+    readonly family?: SimFamily;
     /** In the order they're written. Filled as it is read, so a struct may hold a list of itself. */
     readonly fields: SimStructField[];
     /** Something of it was refused, where it is declared: what uses it says nothing more. */
     broken: boolean;
     readonly doc: string;
+}
+
+/**
+ * A base class or an interface and the classes under it, kept as one struct named for it: which class the value is of,
+ * and every class's fields side by side. One no class of the value's has stays zero, so equal values are equal bytes.
+ */
+export interface SimFamily {
+    /** The field that says which: 0 is null, and `kinds[n - 1]` is n. */
+    readonly tag: string;
+    /** Every class and interface of it, by its declaration. */
+    readonly members: ReadonlyMap<ts.Node, SimPlain>;
+    /** The classes one can be made of, in the files' order. */
+    readonly kinds: readonly SimPlain[];
+}
+
+/** What a plain class has beside its fields. Its methods take the value first, `mut` where they change it. */
+export interface SimPlain {
+    /** The struct the match keeps one as: the family's where it is of one. */
+    readonly struct: SimStruct;
+    /** The class it extends. */
+    readonly above: SimPlain | null;
+    /** The names of the fields one has, those above it too. */
+    readonly has: ReadonlySet<string>;
+    /** Its methods, read once the code calls one (Classes.plainMethods). It is no entity's: it has no fields of its own. */
+    readonly cls: SimClass;
+    /** Each field's starting value, a constant, by the field's name. */
+    readonly starts: ReadonlyMap<string, ts.Expression>;
+    /** What `new Machine(...)` runs after those: null where the class has no constructor of its own. */
+    readonly maker: SimMethod | null;
+    /** The constructor's parameters that are fields too (`constructor(private state: i32)`). */
+    readonly kept: ReadonlySet<string>;
 }
 
 export interface SimStructField {
@@ -388,6 +423,10 @@ export interface SimMethod {
     tick?: "First" | "Last";
     /** `abstract armor(): i32;`: no body, a class under gives it one. */
     readonly isAbstract: boolean;
+    /** A plain class's constructor: a function that gives the struct it made. */
+    readonly makes?: SimStruct;
+    /** ...or where the class is of a family, one handed the value, which `new` and a class under it (`super(speed)`) run. */
+    readonly inits?: SimPlain;
     /** What a method with no mark takes or returns that the match can't have, said once simulated code calls it: the page's may take anything. */
     readonly signature?: readonly Problem[];
 }
@@ -466,7 +505,8 @@ export interface SimBehaviorTree {
 export interface SimClass {
     readonly nativeOnly?: boolean;
     readonly name: string;
-    readonly kind: "simulated" | "input" | "event";
+    /** `plain`: a class that extends nothing of the framework's, whose objects are values the match keeps (SimStruct.plain). */
+    readonly kind: "simulated" | "input" | "event" | "plain";
     readonly node: ts.ClassDeclaration;
     readonly file: ts.SourceFile;
     readonly doc: string;

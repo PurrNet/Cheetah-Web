@@ -1,7 +1,8 @@
 import type { Shared } from "../shared.js";
 import ts from "@typescript/typescript6";
 import { type AnimatorUse, type SimAnimatorController } from "./animator.js";
-import { type PType, type Problem, type SimClass, type SimEntity, type SimStruct, type SimField } from "./model.js";
+import { Families, type Declared, type Runs } from "./families.js";
+import { type PType, type Problem, type SimClass, type SimEntity, type SimPlain, type SimStruct, type SimField, type SimMethod } from "./model.js";
 import { type PhysicsDim } from "./physics.js";
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined;
@@ -22,11 +23,13 @@ export declare class Classes {
     /** Only enums referenced by the match, including imports from files with no simulated class. */
     readonly enums: Set<ts.EnumDeclaration>;
     /** The structs the match's code names, by their declarations, in the order they were first named. */
-    readonly structs: Map<ts.TypeAliasDeclaration | ts.InterfaceDeclaration, SimStruct>;
+    readonly structs: Map<ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration, SimStruct>;
     /** How many structs are being read (one names another), and those asked whether they hold themselves. */
     private structsOpen;
     private readonly structsAsked;
     readonly byNode: Map<ts.ClassDeclaration, SimClass>;
+    /** The plain classes under a base class or an interface, and what a call of their methods runs. */
+    readonly families: Families;
     readonly entities: SimEntity[];
     readonly byEntityNode: Map<ts.VariableDeclaration, SimEntity>;
     readonly animatorControllers: SimAnimatorController[];
@@ -74,8 +77,12 @@ export declare class Classes {
     /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */
     usePhysics(dim: PhysicsDim, at: ts.Node): void;
     private enumOf;
-    /** The declaration of a type of the game's own that may be a struct: an alias or an interface, not @purrnet/cheetah's. */
+    /** The declaration of a type that may be a struct: an alias, an interface or a plain class of the game's own, or one of @purrnet/cheetah's that is (ownStruct). */
     private structNode;
+    /** The declaration of an alias, an interface or a class that is no simulated one, the game's or a library's. */
+    private typeNode;
+    /** As structNode, for the game's own only: asking about one of @purrnet/cheetah's gives the game no struct of it. */
+    private gamesNode;
     /** One of @purrnet/cheetah's values that is a struct of the match's (a TrackedTransform, a wheel's curve, spring or pose), by its declaration. */
     private ownStruct;
     /**
@@ -84,6 +91,56 @@ export declare class Classes {
      * that isn't an object's can't be one.
      */
     private structOf;
+    /** Why the field `field` of the struct `name` can't be of `type`, or null where it can. */
+    private structCantHold;
+    /**
+     * The struct a plain class declares: `class Machine { state = State.Idle; go(next: State): void { ... } }`, whose
+     * fields the match keeps and whose methods are functions of one. A class of a family (Families) is one struct with
+     * the others: which class it is, and every class's fields. What the match can't have of one is said in it, with
+     * where simulated code named it, since a class of the page's may be the one that is out of place.
+     */
+    private plainOf;
+    /** Reads one plain class's fields and constructor, or an interface's members, into its struct. */
+    private readPlain;
+    private readonly plainRead;
+    /** A plain class with its methods, and those above it with theirs. Read as the code first asks: one that only the page calls may take or give anything. */
+    plainMethods(plain: SimPlain): SimClass;
+    /** What the plain class or the family's interface `node` declares is, once the match's code has it. */
+    plainAtNode(node: ts.Node): SimPlain | undefined;
+    /** The class of a family `x instanceof Hunt` names, and the kinds that are of it. */
+    familyOf(name: ts.Node): {
+        readonly plain: SimPlain;
+        readonly kinds: readonly number[];
+    } | undefined;
+    /** The plain class a value's name is, for its static methods: one the match's code has, or that gives one of itself (`Machine.idle()`). */
+    plainAt(symbol: ts.Symbol | undefined, method: string): SimClass | undefined;
+    /** The plain class `new Machine(...)` makes one of, or undefined for what is no plain class of the game's. */
+    plainMade(node: ts.NewExpression): SimPlain | undefined;
+    private readonly plainAsked;
+    /** Whether the match can have the class `node` as a plain one: its own already, or one with nothing to refuse. Says nothing. */
+    canBePlain(node: ts.Node): node is Declared;
+    /** Whether `node` is a place that keeps a value: a variable, a field, an element. */
+    isPlace(node: ts.Expression): boolean;
+    /** The method of a plain class's a name after a dot is: of one the match's code has. An abstract one's or an interface's too. */
+    plainMethod(name: ts.Node): SimMethod | undefined;
+    /** The method a declaration in a plain class is. */
+    plainMethodOf(node: ts.Node, within?: ts.Node): SimMethod | undefined;
+    /** What a name after a dot runs of a plain class's the match's code has. */
+    plainRuns(name: ts.Node): Runs | undefined;
+    /** Whether a call of the plain class's method `name` changes the object it's called on: any body it may run. */
+    plainCallChanges(name: ts.Node): boolean;
+    /**
+     * What `n` changes, as TypeScript has it: the place an assignment or `++` writes, the container a method of its own
+     * changes, or the object of a plain class one of its methods does.
+     */
+    changed(n: ts.Node, methods: (name: string) => boolean, plainly?: (method: ts.Node) => boolean): ts.Expression | null;
+    /** Whether `e`, in a plain class's method, is the object it's called on or something in it. */
+    ownPlace(e: ts.Expression): boolean;
+    /** Whether an object of the struct `whole` is one of `part`, or has one in it. */
+    holds(whole: SimStruct, part: SimStruct, seen?: Set<SimStruct>): boolean;
+    private readonly plainChanging;
+    /** Whether a plain class's method changes the object it's called on, itself or through those it calls on it. */
+    plainChanges(method: ts.Node): boolean;
     /**
      * Refuses each struct that holds itself with no list, Map or Set between (`type Link = { next: Link }`), which
      * would have no end: asked once every struct a type's reading named is whole.
@@ -94,6 +151,11 @@ export declare class Classes {
     /** The struct TypeScript's type `type` is, where the game's code already named it as one. */
     structOfType(type: ts.Type): SimStruct | undefined;
     /**
+     * The struct of the family the classes named by `types` (a union's) are of: undefined where one is no plain class, null
+     * after saying that they are of no one family, as `name` where the union has a name.
+     */
+    private oneFamily;
+    /**
      * The struct an object literal is, by the type TypeScript expects where it is written (a parameter's, a field's,
      * `as Cell`): undefined where that is no struct.
      */
@@ -103,6 +165,8 @@ export declare class Classes {
         code: string;
         type: PType;
     } | undefined;
+    /** The number an enum's member (`Walk.Run`) is. */
+    enumNumber(node: ts.Expression): number | undefined;
     /** The defined entity of a variable symbol's declaration. */
     entityOf(symbol: ts.Symbol | undefined): SimEntity | undefined;
     /** The defined AnimatorController of a variable symbol's declaration. */
@@ -212,4 +276,6 @@ export declare class Classes {
     /** A field of @purrnet/cheetah's `own` type, by its type or its value's. */
     private isOwnTyped;
 }
+/** What changes a list, a Map, a Set, a mesh or an audience in place, by the methods' names. */
+export declare const CONTAINER_CHANGES: Set<string>;
 //# sourceMappingURL=classes.d.ts.map

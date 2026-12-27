@@ -1,11 +1,10 @@
 // Runs one match in a thread of its own, which its owner ends when it takes too long. The replay file has the match's
 // simulation alone: it's given no function of this machine's, so what it can do is count.
 import { parentPort, workerData } from "node:worker_threads";
+import { host } from "./file.js";
 const COMPACT = 0x80000000;
 /** Players write text a result can hold. */
 const RESULT_BYTES = 1 << 20;
-// libc's own names for what it would print or exit with. Reaching one ends the replay
-const host = { wasi_snapshot_preview1: new Proxy({}, { get: () => () => { throw new Error("The replay stopped itself."); } }) };
 function begin(job) {
     const file = new WebAssembly.Instance(job.module, host).exports;
     // A room runs at its own rate. A build from before that has no such export
