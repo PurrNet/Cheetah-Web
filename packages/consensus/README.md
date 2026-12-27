@@ -3,7 +3,7 @@
 Ranked matches of PurrNet Cheetah's Consensus, from your own servers: makes a match for the players you name, and checks
 what it came to before you grant a rank or a reward.
 
-In a [Consensus room](https://purrnet.dev/docs/cheetah/consensus) the relay signs what every player pressed in every
+In a [Consensus room](https://purrnet.dev/docs/cheetah/multiplayer/consensus) the relay signs what every player pressed in every
 tick, and purrnet.dev keeps it. When your server asks who won, purrnet.dev runs the match again from that and says how it
 ended. No player's machine is asked, so none can lie about it.
 
@@ -34,7 +34,7 @@ const { status, result } = await consensus.check(id);        // asks purrnet.dev
 if (status === "finished") await grant(id, result);          // once for each match ID
 ```
 
-`result` is what your game marked as [the match's result](https://purrnet.dev/docs/cheetah/match-result). A player
+`result` is what your game marked as [the match's result](https://purrnet.dev/docs/cheetah/simulated-code/match-result). A player
 in it is the ID you gave, like `"acc_1"`. In a room anyone could join it's the number of their `PlayerID`.
 
 ## Told when a match is over
@@ -116,7 +116,7 @@ from source.
 PURRNET_SECRET_KEY=sk_... npx purr-consensus check <the match's name, room or ID>
 ```
 
-It's all plain HTTPS besides `--here`. [Ranked matches](https://purrnet.dev/docs/cheetah/ranked-matches#from-another-language)
+It's all plain HTTPS besides `--here`. [Check a finished match](https://purrnet.dev/docs/cheetah/multiplayer/check-match#from-another-language)
 has the requests.
 
 ## Limits

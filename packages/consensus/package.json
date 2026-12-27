@@ -1,9 +1,9 @@
 {
   "name": "@purrnet/consensus",
-  "version": "0.54.0",
+  "version": "0.55.0",
   "description": "Ranked matches of PurrNet Cheetah's Consensus from your own servers: makes a match for the players you name, and says who won from a run that no player's machine took part in.",
   "license": "MIT",
-  "homepage": "https://purrnet.dev/docs/cheetah/ranked-matches",
+  "homepage": "https://purrnet.dev/docs/cheetah/multiplayer/check-match",
   "repository": { "type": "git", "url": "git+https://github.com/PurrNet/Cheetah.git", "directory": "web/packages/consensus" },
   "bugs": "https://github.com/PurrNet/Cheetah/issues",
   "keywords": ["multiplayer", "netcode", "deterministic", "game", "networking", "ranked", "replay", "anti-cheat", "purrnet"],

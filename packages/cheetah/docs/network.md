@@ -23,14 +23,10 @@ document.querySelector("#join")!.addEventListener("click", () => Session.join(co
 document.querySelector("#leave")!.addEventListener("click", () => Session.leave());        // leave it
 document.querySelector("#alone")!.addEventListener("click", () => Session.start());        // a match of this page's own again
 
-function show() {
-    room.textContent = Session.room;               // what others join with
-    requestAnimationFrame(show);
-}
-requestAnimationFrame(show);
+Session.onRoomChanged(code => { room.textContent = code; });   // what others join with
 ```
 
-The room is empty until the match is open: show it every frame, not on the line after the call. Or await the call, below.
+The room is empty until the match is open: show it as it changes, not on the line after the call. Or await the call, below.
 
 ### Know how a join went
 
@@ -147,8 +143,8 @@ Call `Session.open()` with the default transport to open a room on PurrNet's rel
 
 A player anywhere can join with the room code. Nobody needs to forward a port.
 
-Until you link your PurrNet project, Player Hosted rooms are on PurrNet's shared test relay, which is not for a released
-game.
+Until you [link your PurrNet project](link-project.md), Player Hosted rooms are on PurrNet's shared test relay, which is
+not for a released game.
 
 Give the project's key as the page loads the game: `Simulation.load(game, { projectKey: "..." })`.
 
