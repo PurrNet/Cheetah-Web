@@ -46,18 +46,26 @@ export interface TravelInfo {
     readonly entitiesDropped: number;
     readonly tasksDropped: number;
 }
-/** Options for `Simulation.load`. Use `Session` to open, join or leave a match. */
+/** Who runs a match: see `LoadOptions.hosting`. */
+export type HostingMode = "single-player" | "consensus" | "player-hosted" | "dedicated-server";
+/** Options for `Simulation.load`. Use `Session` to start, open, join or leave a match. */
 export interface LoadOptions {
+    /**
+     * Starts a match as the game loads, with this page's player alone in it until `Session.open()` lets others in. A page
+     * opened with a room's link (`?join=`) joins that room instead. Default: false. The game then loads in no match, until
+     * the page calls `Session.start()`, `Session.open()` or `Session.join(code)`.
+     */
+    readonly start?: boolean;
     /** Address of another relay to use instead of PurrLay. */
     readonly relay?: string;
     /** The PurrNet project's public key, for rooms on PurrLay. A released page needs one: without it, rooms work only on the dev server and on a temporary purrgames.dev link. */
     readonly projectKey?: string;
     /**
-     * How others join a match opened with `Session.open()`. "consensus": no player hosts, so the match goes on when any of
-     * them leaves. A released page needs a `projectKey` for it. "player-hosted": the player who opens the match runs it
-     * for everyone. Default: "consensus".
+     * Who runs the match. "single-player": this page alone, with no network. "consensus": no player hosts, so the match
+     * goes on when any of them leaves. A released page needs a `projectKey` for it. "player-hosted": the player who opens
+     * the match runs it for everyone. "dedicated-server": a server you deploy, which players join. Default: "consensus".
      */
-    readonly hosting?: "consensus" | "player-hosted";
+    readonly hosting?: HostingMode;
     /** Where a Consensus room opens, like "france". Default: the region that answers first. */
     readonly region?: string;
     /** Where the game's `Debug.Log` goes. Default: `console.log`. */
@@ -379,7 +387,10 @@ export declare class Simulation implements SimulatedHost {
     static hotReload(nextGame: Game, nextPage?: PurrPage): Promise<boolean>;
     /** State of time travel and replay. */
     get travel(): TravelInfo;
-    /** Loads and starts the game with a match on this page. Resolves when it's ready for the first `frame()`. */
+    /**
+     * Loads the game. Resolves when it's ready for the first `frame()`. It's in no match until the page starts, opens or
+     * joins one with `Session`, unless the `start` option starts one.
+     */
     static load<T extends Simulation = Simulation, O extends LoadOptions = LoadOptions>(this: SimulationKind<T, O>, game: Game, options?: O): Promise<T>;
     /** @internal The options load takes. */
     static readonly optionNames: readonly string[];
@@ -638,7 +649,7 @@ type NamedCamera = {
 /** Opens, joins, leaves and manages the page's match. Call `await Simulation.load(game)` first. */
 export declare const Session: {
     /**
-     * Lets others join this machine's match. The code appears in `Session.room`. To know how it went, await it: the result
+     * Lets others join this machine's match. In no match, it starts one that others can join. The code appears in `Session.room`. To know how it went, await it: the result
      * comes once others can join, with the code in `room`, or `ok` false and why in `message`.
      *
      *     const result = await Session.open();
@@ -667,14 +678,14 @@ export declare const Session: {
     close(): void;
     /** Ends this machine's match for everyone. */
     end(): void;
-    /** Starts a new match on this machine. */
+    /** Starts a new match on this machine, which it plays alone until `open()`. */
     start(): void;
     /** The code others join this match with, or "" when it isn't open. */
     readonly room: string;
     /** Every player in the match, this machine's included. Empty when this machine is in no match. */
     readonly players: readonly PlayerID[];
     /**
-     * Calls `listener` once this machine is in a match, the one it starts by itself included. `Session.players` already has
+     * Calls `listener` once this machine is in a match, one it starts alone included. `Session.players` already has
      * everyone in it. You can call this before the game loads. Returns a function that removes the listener.
      */
     onConnected(listener: () => void): () => void;

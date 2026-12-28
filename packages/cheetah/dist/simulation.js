@@ -14,6 +14,8 @@ import { FramePacket, PacketEntity } from "./packet.js";
 import { textAt, u32, utf8 } from "./page.js";
 import { ComponentRows } from "./rows.js";
 import { hasClasses, keepFamilies, Values } from "./values.js";
+// ...as the program's --hosting says each
+const HOSTING_WORDS = { "single-player": "single", consensus: "consensus", "player-hosted": "player", "dedicated-server": "dedicated" };
 const failed = (message, reason = "failed") => ({ ok: false, reason, message, room: "" });
 // What Session's events are heard by, whichever simulation runs: a page may listen before its game loads
 const sessionHearers = {
@@ -446,7 +448,7 @@ export class Simulation {
                 throw new PurrError("PWB0001", "Simulation.reload only works in a web page");
             }
             let nextRuntime = null;
-            const started = await boot(nextGame, this.options, () => (nextRuntime && this.page === nextRuntime ? this : null), !!this.page.room);
+            const started = await boot(nextGame, { ...this.options, start: false }, () => (nextRuntime && this.page === nextRuntime ? this : null), !!this.page.room);
             nextRuntime = started.page;
             page = started.page;
             schema = started.schema;
@@ -513,10 +515,12 @@ export class Simulation {
         if (!restored && checkpoint !== null && checkpoint.byteLength > 0)
             restored = this.loadCheckpoint(checkpoint);
         else if (!restored && state === "offline" && page.host.has("request")) {
-            this.request(SessionRequest.Leave, "reload"); // The last build was in no match, and this one began its own as it started
+            this.request(SessionRequest.Leave, "reload"); // The last build was in no match, and this one may join the page's (?join=)
             while (page.host.sessionNext()) { /* ...which nobody hears of */ }
             restored = true;
         }
+        if (!restored && server && page.host.has("request"))
+            this.request(SessionRequest.Start, "reload"); // Its match can't go on in this build: a new one
         if (input)
             page.host.ask("input_again", input);
         if (this.registers)
@@ -541,7 +545,7 @@ export class Simulation {
         this.check();
         checkGame(nextGame);
         let page = null;
-        const started = await boot(nextGame, this.options, () => (page && this.page === page ? this : null), !!this.page.room);
+        const started = await boot(nextGame, { ...this.options, start: false }, () => (page && this.page === page ? this : null), !!this.page.room);
         page = started.page;
         return { game: nextGame, page };
     }
@@ -664,7 +668,10 @@ export class Simulation {
             tasksDropped: u32(bytes, at.tasksDropped),
         };
     }
-    /** Loads and starts the game with a match on this page. Resolves when it's ready for the first `frame()`. */
+    /**
+     * Loads the game. Resolves when it's ready for the first `frame()`. It's in no match until the page starts, opens or
+     * joins one with `Session`, unless the `start` option starts one.
+     */
     static async load(game, options) {
         const given = (options ?? {});
         checkGame(game);
@@ -690,7 +697,7 @@ export class Simulation {
     }
     /** @internal The options load takes. */
     static optionNames = [
-        "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "timeTravel", "checkpoint",
+        "start", "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "timeTravel", "checkpoint",
     ];
     /** @internal A binding's options, checked by its class. */
     static checkOwnOptions(_options) { }
@@ -2196,11 +2203,14 @@ function checkOptions(options, known) {
             throw new PurrError("PWB0010", `Simulation.load's \`${key}\` must be a string, not ${described(options[key])}`);
         }
     }
-    if (options.hosting !== undefined && options.hosting !== "consensus" && options.hosting !== "player-hosted") {
-        throw new PurrError("PWB0010", `Simulation.load's \`hosting\` must be "consensus" or "player-hosted", not ${described(options.hosting)}`);
+    if (options.start !== undefined && typeof options.start !== "boolean") {
+        throw new PurrError("PWB0010", `Simulation.load's \`start\` must be true or false, not ${described(options.start)}`);
     }
-    if (options.region && options.hosting === "player-hosted") {
-        throw new PurrError("PWB0010", "Simulation.load's `region` is where a Consensus room opens. Remove `region`, or `hosting: \"player-hosted\"`.");
+    if (options.hosting !== undefined && !Object.hasOwn(HOSTING_WORDS, options.hosting)) {
+        throw new PurrError("PWB0010", `Simulation.load's \`hosting\` must be ${Object.keys(HOSTING_WORDS).map(mode => `"${mode}"`).join(", ").replace(/, (?=[^,]*$)/, " or ")}, not ${described(options.hosting)}`);
+    }
+    if (options.region && options.hosting !== undefined && options.hosting !== "consensus") {
+        throw new PurrError("PWB0010", `Simulation.load's \`region\` is where a Consensus room opens. Remove \`region\`, or \`hosting: "${options.hosting}"\`.`);
     }
     if (options.checkpoint !== undefined && !(options.checkpoint instanceof Uint8Array)) {
         throw new PurrError("PWB0010", `Simulation.load's \`checkpoint\` must be a Uint8Array from sim.saveCheckpoint(), not ${described(options.checkpoint)}`);
@@ -2407,9 +2417,10 @@ const START_AGAIN = "Call Simulation.load to start again.";
 async function boot(game, options, attach, resumes = false) {
     // Give main the invite explicitly so the first Session.join can recognize the same request.
     // purr.js still handles ?host, latency and the other page arguments, and skips its own join for --join.
+    // A build that takes a running one's place goes on with its match, or starts one (reload): none by itself.
     const initialJoin = resumes || typeof location === "undefined" ? "" : (new URLSearchParams(location.search).get("join") ?? "").replace(/[^0-9a-z/]/gi, "");
-    const words = initialJoin ? ["--join", initialJoin] : [];
-    words.push("--hosting", options.hosting === "player-hosted" ? "player" : "consensus"); // Either is said: the embed's own default is Consensus
+    const words = initialJoin ? ["--join", initialJoin] : options.start ? ["--start"] : [];
+    words.push("--hosting", HOSTING_WORDS[options.hosting ?? "consensus"]);
     if (options.region)
         words.push("--region", options.region);
     let refuse = () => { };
