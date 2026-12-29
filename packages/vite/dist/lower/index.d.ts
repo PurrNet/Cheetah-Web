@@ -16,6 +16,10 @@ export interface Settings {
     readonly timeout?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
+    /** How clients keep up ("rollback" when left out). */
+    readonly prediction?: "rollback" | "delay" | "owned";
+    /** How far from their player's entities clients predict, in world units (everything when left out). */
+    readonly predictionRange?: number;
     /** Hand the match over to another peer when the host leaves. */
     readonly hostMigration?: boolean;
     /** Whether an entity's owner is given to its children too (true when left out). */

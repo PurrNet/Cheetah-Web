@@ -241,8 +241,8 @@ export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
     /** Marked @matchResult: what the match came to. */
     readonly result?: boolean;
-    /** An input's field marked @absolute or @dontExtrapolate: what a late player's guessed input does with it. */
-    readonly guess?: "Absolute" | "DontExtrapolate" | undefined;
+    /** An input's field marked @absolute, @dontExtrapolate or @accumulate: what a late player's guessed input does with it. */
+    readonly guess?: "Absolute" | "DontExtrapolate" | "Accumulate" | undefined;
     /** An input's TrackedTransform marked @precision: how many metres a step of its place is. */
     readonly precision?: number | undefined;
     readonly name: string;
@@ -444,6 +444,19 @@ export declare function docOf(node: ts.Node): string;
 export declare function isBuiltin(name: string): boolean;
 /** A field's or an enum member's name in Purr. */
 export declare function purrWord(name: string): string;
+/**
+ * The names of the functions Purr is given. Purr has them all in one place, where a class's method is Unit_tick: Unit's
+ * tick_all and Unit_tick's all would be one name, and a call of either would run whichever Purr found.
+ */
+export declare class FunctionNames {
+    private readonly classes;
+    private readonly given;
+    constructor(classes: readonly SimClass[]);
+    /** The function's name, the same for the same `of`, which says whose it is: `wanted`, with a _ for each other that has it. */
+    of(wanted: string, of: string): string;
+    /** A class's method's. */
+    method(cls: SimClass, name: string, isStatic: boolean): string;
+}
 /** An enum's name in Purr. */
 export declare function purrTypeName(name: string): string;
 /** A local's or a parameter's name in Purr, which isn't a class's either. */

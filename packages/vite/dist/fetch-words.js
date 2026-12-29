@@ -25,6 +25,7 @@ export const says = {
     address: (url) => `${url} isn't an http or https address`,
     unreachable: (url, why) => `can't reach ${url} (${why})`,
     noTls: (url) => `${url} has no secure connection this system trusts. Check this machine's date and certificates`,
+    noOpenssl: (url) => `${url} needs OpenSSL for its secure connection, and this system has none that loads (libssl.so.4, libssl.so.3 or libssl.so.1.1). Install the system's openssl package`,
     insecure: (url, to) => `${url} redirects to ${to}, which isn't https`,
     nowhere: (url, status) => `${url} redirects (${status}) without an address`,
     round: (url) => `${url} redirects too many times`,

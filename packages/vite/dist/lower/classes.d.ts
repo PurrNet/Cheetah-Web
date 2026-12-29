@@ -2,7 +2,7 @@ import type { Shared } from "../shared.js";
 import ts from "@typescript/typescript6";
 import { type AnimatorUse, type SimAnimatorController } from "./animator.js";
 import { Families, type Declared, type Runs } from "./families.js";
-import { type PType, type Problem, type SimClass, type SimEntity, type SimPlain, type SimStruct, type SimField, type SimMethod } from "./model.js";
+import { FunctionNames, type PType, type Problem, type SimClass, type SimEntity, type SimPlain, type SimStruct, type SimField, type SimMethod } from "./model.js";
 import { type PhysicsDim } from "./physics.js";
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined;
@@ -72,6 +72,8 @@ export declare class Classes {
     private scanLocalCommands;
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above;
+    /** What each method is as a function of Purr's. */
+    readonly functions: FunctionNames;
     /** `files`: those with simulated code. `sources`: every file of the project's own, which may name a collider. */
     constructor(checker: ts.TypeChecker, files: readonly ts.SourceFile[], shared: Shared, sources?: readonly ts.SourceFile[]);
     /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */

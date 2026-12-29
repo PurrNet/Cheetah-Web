@@ -31,6 +31,8 @@ export interface SchemaField {
     readonly size: number;
     /** What its value is: a place among the schema's shapes. */
     readonly shape: number;
+    /** An input's: each set adds to it until a tick takes it (`@accumulate`). */
+    readonly accumulate?: boolean;
 }
 /** @internal A type as the schema says it. */
 export interface SchemaType {
@@ -182,6 +184,8 @@ export declare class Values {
      * `values`, and the rest zero.
      */
     writeInput(type: number, name: string, values: Readonly<Record<string, unknown>>, fields: Readonly<Record<string, string>>, view: DataView): void;
+    /** Sets what was given of an input's `@accumulate` fields to zero in `values`: the game has it now. */
+    clearAccumulated(type: number, values: Record<string, unknown>, fields: Readonly<Record<string, string>>): void;
     /** What the page takes for `shape`, as a sentence says it. */
     private label;
     private unlike;

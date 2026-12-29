@@ -13,7 +13,7 @@ import {
 import { Families, isNull, type Declared, type Runs } from "./families.js";
 import {
     ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CAR_DRIVE, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID,
-    articled, CARRIED, docOf, problemAt, purrType, purrWord, sameType, schemaName, spoken,
+    articled, CARRIED, docOf, FunctionNames, problemAt, purrType, purrWord, sameType, schemaName, spoken,
     holdsText, holdsWheel, WHEEL,
     type MethodKind, type PType, type Problem, type SimTreeNode, type SimClass, type SimEntity, type SimEntitySlot, type SimPlain, type SimStruct,
     type SimField, type SimMethod, type SimParam,
@@ -30,6 +30,16 @@ const reservedType = (name: string) => BUILTIN.has(name) || ENGINE.has(name) || 
 /** What a struct declared in TypeScript holds: values, references, containers and other structs. */
 const STRUCT_HOLDS: readonly string[] = ["float", "int", "bool", "vec2", "vec3", "int3", "quat", "player", "enum", "text", "list", "map", "set",
                                         "entity", "defined", "struct", "shared"];
+
+/** What an input's field can be marked, as Purr writes it, and what a late player's guessed input does with it. */
+const GUESSES: ReadonlyMap<string, { readonly purr: NonNullable<SimField["guess"]>; readonly does: string }> = new Map([
+    ["absolute", { purr: "Absolute", does: "keeps an @absolute field" }],
+    ["dontExtrapolate", { purr: "DontExtrapolate", does: "sets a @dontExtrapolate one back to its default" }],
+    ["accumulate", { purr: "Accumulate", does: "has an @accumulate one at zero" }],
+]);
+
+/** What @accumulate adds up. */
+const ADDS_UP: ReadonlySet<string> = new Set(["float", "int", "bool", "vec2", "vec3", "int3"]);
 
 /** Where @purrnet/cheetah's own declarations are: what a name of the game's code is checked against. */
 const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
@@ -193,9 +203,13 @@ export class Classes {
     /** The class each class under another extends, by its declaration, until every class is found. */
     private readonly above = new Map<SimClass, ts.ClassDeclaration>();
 
+    /** What each method is as a function of Purr's. */
+    readonly functions: FunctionNames;
+
     /** `files`: those with simulated code. `sources`: every file of the project's own, which may name a collider. */
     constructor(private readonly checker: ts.TypeChecker, private readonly files: readonly ts.SourceFile[], readonly shared: Shared,
                 private readonly sources: readonly ts.SourceFile[] = files) {
+        this.functions = new FunctionNames(this.all);
         this.families = new Families(checker, symbol => this.gamesNode(symbol), () => this.byNode.keys(), sources);
         for (const file of files) this.scanLocalCommands(file);
         // The classes first, so a field or defineEntity may name one declared after it
@@ -595,7 +609,7 @@ export class Classes {
             plain.maker = {
                 name: "constructor", node: maker as unknown as ts.MethodDeclaration, owner: cls, kind: "helper", isStatic: false, event: null, eventOf: null,
                 verified: false, withOwnership: false, isAsync: false, params, sender: null, returns: group ? VOID : { k: "struct", of: struct },
-                doc: docOf(maker), purr: `${name}_constructor${group ? "_run" : ""}`, after: [], before: [], isAbstract: false, ...group ? { inits: plain } : { makes: struct },
+                doc: docOf(maker), purr: this.functions.of(`${name}_constructor${group ? "_run" : ""}`, `${name}.constructor`), after: [], before: [], isAbstract: false, ...group ? { inits: plain } : { makes: struct },
             };
         }
         if (!group && !struct.fields.length && !struct.broken) refuse("PTS0001", node.name!, `${name} has no fields. What the match keeps needs one, like state = 0.`);
@@ -1403,6 +1417,15 @@ export class Classes {
                             add(["PhysicsStages.Step"]);
                             continue;
                         }
+                        if (stage === "Animation") {
+                            if (!this.entities.some(ent => ent.slots.some(s => s.kind === "animator"))) {
+                                this.problems.push(problemAt("PTS0004", arg,
+                                    `${written}(Stages.Animation) needs an entity with a PurrAnimator, and this game has none`));
+                                continue;
+                            }
+                            add(["Animator.AnimatorStages.Step"]);
+                            continue;
+                        }
                         // The first or the last of the ticks, which side of a step it's on being purrc's to say
                         const place = mark.name === "after" ? "Last" : "First";
                         if (method.tick && method.tick !== place) {
@@ -1663,7 +1686,7 @@ export class Classes {
             }
             if (!name) {
                 this.problems.push(problemAt("PTS0004", d, "Unknown decorator. A simulated class can use @simulate, @on, @onChanged, @command, @withOwnership, @secret, @view, " +
-                    "@viewCall, @local, @position, @rotation, @matchResult, @verified, @after, @before and @worker; an input's fields @absolute, @dontExtrapolate and @precision."));
+                    "@viewCall, @local, @position, @rotation, @matchResult, @verified, @after, @before and @worker; an input's fields @absolute, @dontExtrapolate, @accumulate and @precision."));
                 continue;
             }
             out.push({ name, node: d, args: call ? call.arguments : [] });
@@ -1690,13 +1713,13 @@ export class Classes {
             return;
         }
         // What a late player's guessed input does with the field
-        const guesses = marks.filter(m => m.name === "absolute" || m.name === "dontExtrapolate");
+        const guesses = marks.filter(m => GUESSES.has(m.name));
         let guess: SimField["guess"];
         if (guesses.length > 0) {
             const first = guesses[0]!;
             if (cls.kind !== "input") {
-                this.problems.push(problemAt("PTS0004", first.node, `@${first.name} goes on an input's fields: it says what a late player's guessed input does with one. ` +
-                    `Remove it from ${name}.`));
+                this.problems.push(problemAt("PTS0004", first.node, `@${first.name} goes on an input's fields: it says ` +
+                    `${first.name === "accumulate" ? "that each sim.setInput adds to one until a tick takes it" : "what a late player's guessed input does with one"}. Remove it from ${name}.`));
                 return;
             }
             if (ts.isCallExpression(first.node.expression)) {
@@ -1706,10 +1729,10 @@ export class Classes {
             if (guesses.length > 1) {
                 this.problems.push(problemAt("PTS0004", guesses[1]!.node, guesses[1]!.name === first.name
                     ? `${name} already has @${first.name}. Remove this one.`
-                    : `${name} can't have both @absolute and @dontExtrapolate: a guess keeps an @absolute field and sets a @dontExtrapolate one back to its default. Keep one.`));
+                    : `${name} can't have both @${first.name} and @${guesses[1]!.name}: a guess ${GUESSES.get(first.name)!.does} and ${GUESSES.get(guesses[1]!.name)!.does}. Keep one.`));
                 return;
             }
-            guess = first.name === "absolute" ? "Absolute" : "DontExtrapolate";
+            guess = GUESSES.get(first.name)!.purr;
         }
         const fine = marks.find(m => m.name === "precision");
         let precision: number | undefined;
@@ -1791,6 +1814,11 @@ export class Classes {
         }
         if (fine && !(type.k === "struct" && type.of.own && type.of.name === "TrackedTransform")) {
             this.problems.push(problemAt("PTS0004", fine.node, `@precision needs a TrackedTransform, and ${name} is ${spoken(type)}. Change its type or remove the decorator.`));
+            return;
+        }
+        if (guess === "Accumulate" && !ADDS_UP.has(type.k)) {
+            this.problems.push(problemAt("PTS0004", guesses[0]!.node, `@accumulate adds up numbers, booleans and vectors, and ${name} is ${spoken(type)}. ` +
+                "Change its type, or remove the decorator: every tick has the last one set."));
             return;
         }
         const correction = pose?.name === "position" ? "Position" : pose ? "Rotation" : undefined;
@@ -2177,7 +2205,7 @@ export class Classes {
         const read = at >= 0 ? cls.methods.splice(at, 1)[0]! : {
             name, node, owner: cls, kind: "helper" as const, isStatic: (flags & ts.ModifierFlags.Static) !== 0, event: null, eventOf: null,
             verified: false, withOwnership: false, isAsync: (flags & ts.ModifierFlags.Async) !== 0, params: [], sender: null, returns: VOID,
-            doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [], isAbstract: (flags & ts.ModifierFlags.Abstract) !== 0,
+            doc: docOf(node), purr: this.functions.method(cls, name, (flags & ts.ModifierFlags.Static) !== 0), after: [], before: [], isAbstract: (flags & ts.ModifierFlags.Abstract) !== 0,
         };
         cls.methods.push({ ...read, signature });
     }
@@ -2490,7 +2518,7 @@ export class Classes {
             }
             cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, withOwnership: false, isAsync,
                                params: [], sender: null,
-                               returns: VOID, doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [],
+                               returns: VOID, doc: docOf(node), purr: this.functions.method(cls, name, isStatic), after: [], before: [],
                                isAbstract: false });
             return;
         }
@@ -2516,7 +2544,7 @@ export class Classes {
                 cls.methods.push({
                     name, node, owner: cls, kind, isStatic, event, eventOf, changedField, verified, withOwnership: false, isAsync,
                     params: [], sender: null,
-                    returns: VOID, doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [],
+                    returns: VOID, doc: docOf(node), purr: this.functions.method(cls, name, isStatic), after: [], before: [],
                     isAbstract: false,
                 });
                 return;
@@ -2535,7 +2563,7 @@ export class Classes {
             }
             cls.methods.push({ name, node, owner: cls, kind, isStatic, event, eventOf, verified, withOwnership: false, isAsync,
                                params: [], sender: null,
-                               returns: VOID, doc: docOf(node), purr: `${cls.name}_${name}`, after: [], before: [],
+                               returns: VOID, doc: docOf(node), purr: this.functions.method(cls, name, isStatic), after: [], before: [],
                                isAbstract: false });
             return;
         }
@@ -2851,7 +2879,7 @@ export class Classes {
             ...(eventChunk ? { eventChunk: true } : {}),
             ...(changedField ? { changedField } : {}),
             verified, withOwnership, dev: !!dev, secret: !!secret, isAsync, params, sender, returns, doc: docOf(node),
-            purr: `${cls.name}_${name}`, after: [], before: [], isAbstract,
+            purr: this.functions.method(cls, name, isStatic), after: [], before: [], isAbstract,
             ...(priority !== "normal" ? { priority } : {}),
         };
         cls.methods.push(method);
@@ -2869,7 +2897,7 @@ export class Classes {
             const leaves: SimMethod[] = [];
             const root = this.treeNode(node.initializer, cls, leaves);
             if (!root) continue;
-            cls.behaviorTrees.push({ owner: cls, name, node, place: `purrTree_${name}`, run: `${cls.name}_${name}_Run`, root, leaves, used: false });
+            cls.behaviorTrees.push({ owner: cls, name, node, place: `purrTree_${name}`, run: this.functions.of(`${cls.name}_${name}_Run`, `${cls.name}.${name}.run`), root, leaves, used: false });
             this.formMethods(cls, name, new Set(leaves));
         }
     }

@@ -255,6 +255,28 @@ export function purrWord(name) {
         return encodedName(name);
     return WORDS.has(name) ? `@${name}` : name;
 }
+/**
+ * The names of the functions Purr is given. Purr has them all in one place, where a class's method is Unit_tick: Unit's
+ * tick_all and Unit_tick's all would be one name, and a call of either would run whichever Purr found.
+ */
+export class FunctionNames {
+    classes;
+    given = new Map();
+    constructor(classes) {
+        this.classes = classes;
+    }
+    /** The function's name, the same for the same `of`, which says whose it is: `wanted`, with a _ for each other that has it. */
+    of(wanted, of) {
+        while ((this.given.get(wanted) ?? of) !== of || this.classes.some(c => c.name === wanted || c.staticsName === wanted))
+            wanted += "_";
+        this.given.set(wanted, of);
+        return wanted;
+    }
+    /** A class's method's. */
+    method(cls, name, isStatic) {
+        return this.of(`${cls.name}_${name}`, `${cls.name}.${isStatic ? "static " : ""}${name}`);
+    }
+}
 function encodedName(name) {
     return "PurrEsc_" + Array.from(name, c => c.codePointAt(0).toString(16)).join("_");
 }

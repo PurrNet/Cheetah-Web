@@ -20,6 +20,17 @@ export interface PurrOptions {
     readonly timeout?: number;
     /** Seconds of collider history for lag compensation. `0` turns it off. */
     readonly maxRewind?: number;
+    /**
+     * How clients keep up. `"rollback"` guesses other players' inputs and runs ticks again when a guess was wrong,
+     * `"delay"` never guesses and delays input until it reaches the host in time, and `"owned"` predicts what this
+     * player owns (and its children) and shows everything else from the host's confirmed ticks. Default: `"rollback"`.
+     */
+    readonly prediction?: "rollback" | "delay" | "owned";
+    /**
+     * With `prediction: "rollback"`, how far from this player's entities a client predicts, in world units. Entities
+     * farther away show their last confirmed state. Default: everything is predicted.
+     */
+    readonly predictionRange?: number;
     /** Move the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state. */
     readonly hostMigration?: boolean;
     /** Give an entity's owner to its children too, and take it from them with it. `false` leaves each child's its own. Default: true. */

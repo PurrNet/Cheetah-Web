@@ -15,6 +15,10 @@ export interface BuildServerOptions {
     readonly timeout?: number;
     /** Seconds of collider history for lag compensation. `0` turns it off. */
     readonly maxRewind?: number;
+    /** How clients keep up: `"rollback"`, `"delay"` or `"owned"`. Default: `"rollback"`. */
+    readonly prediction?: "rollback" | "delay" | "owned";
+    /** With `"rollback"`, how far from their own entities clients predict, in world units. Default: everything. */
+    readonly predictionRange?: number;
     /** Move the match to another player when the host leaves. */
     readonly hostMigration?: boolean;
     /** Give an entity's owner to its children too. Default: true. */

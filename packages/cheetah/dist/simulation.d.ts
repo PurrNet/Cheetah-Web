@@ -437,8 +437,9 @@ export declare class Simulation implements SimulatedHost {
      * Sets this player's input: `input` is an object of the game's `Input` class, which simulated code reads as
      * `controls: Controls`. Each call copies the fields. The next local sample takes the latest values and keeps
      * any boolean set true since the previous sample. For a tap that may end before the next frame, call setInput
-     * on press and release. Changing the object alone sends nothing. In a game with several input classes, set each
-     * on its own: the others stay as they are. Throws if `input` isn't an input of this game.
+     * on press and release. An `@accumulate` field is added to what was set since the previous tick, and is zero (or
+     * false) in `input` afterwards. Changing the object alone sends nothing. In a game with several input classes, set
+     * each on its own: the others stay as they are. Throws if `input` isn't an input of this game.
      */
     setInput(input: Input): void;
     /** The named camera, as its world matrix was last worked out (as Three.js does to draw it). */
@@ -654,8 +655,15 @@ export declare const Session: {
      *
      *     const result = await Session.open();
      *     label.textContent = result.ok ? result.room : result.message;
+     *
+     * `code` is a room code of your own instead of a random one: 6 letters and digits, without I, O, 0 and 1. If another
+     * room has it, `message` says so.
+     *
+     *     const result = await Session.open({ code: "K7QF2M" });
      */
-    open(): Promise<SessionResult>;
+    open(options?: {
+        code?: string;
+    }): Promise<SessionResult>;
     /**
      * Joins a match by `code`: its `Session.room`, or the pass your own server made for this player. To know how it went,
      * await it. A join that fails gives a result with `ok` false and why in `message`, and `onDisconnected` hears it too.

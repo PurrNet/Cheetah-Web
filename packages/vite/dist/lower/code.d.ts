@@ -159,6 +159,20 @@ export declare class Code {
     body(indent: number): boolean;
     private statement;
     /**
+     * `this.hp + await this.damage()`: TypeScript reads this.hp before the wait, and Purr after it. What a wait in `node`
+     * comes after is read on a line before, where other code may change it meanwhile.
+     */
+    private readFirst;
+    private readBefore;
+    private keepFirst;
+    /** Whether `node` is an object of the match's, whose fields are changed where it is. */
+    private namesObject;
+    /**
+     * Whether nothing changes what `node` gives while the method waits: a constant, a variable of its own, a field that is
+     * only set as its object spawns. `whole`: whether it is the same one, whatever is in it.
+     */
+    private steady;
+    /**
      * In a worker, or what one calls: refuses what `node`'s code just reached of the match, so the innermost place that
      * reached it is the one named. Every way to the match is a need (Needs), so nothing gets by unseen.
      */
@@ -192,6 +206,11 @@ export declare class Code {
     /** for (const runner of Runner.findAll()): a query of the class's entities, in the match's order. */
     private forOf;
     /**
+     * What a loop goes over. JavaScript's goes on over the one it began with where the place it's from is given another
+     * (`this.items = this.items.filter(...)`), and Purr's over what the place has, so that loop has a copy of its own.
+     */
+    private iterated;
+    /**
      * `for (const brain of this.brains) brain.tick();`: the list's own objects of a plain class, each changed where it is
      * in the list. False where the list isn't of those.
      */
@@ -208,6 +227,8 @@ export declare class Code {
      */
     private view;
     private expressionStatement;
+    /** Whether a call only works something out, and a line that is one does nothing: Math's, and those of a value's methods that don't change it. */
+    private onlyGives;
     /** A line that is a call. */
     private callStatement;
     /** `await Match.wait(s)`, `await Match.nextTick()`, or `await this.asyncHelper(...)` as a statement. */
@@ -215,6 +236,8 @@ export declare class Code {
     /** Recognizes `this.asyncHelper(...)`, `super.asyncHelper(...)`, or `Class.asyncStatic(...)` under `await`. */
     private tryAwaitHelper;
     private assignment;
+    /** What `left op= right` changes a number by, refused where the place can't have what JavaScript gives: `this.hp *= 1.5` of an i32. */
+    private changeBy;
     /** What an assignment changes: a local, a field of this entity or of the statics, or another entity's. */
     private target;
     /** `cell.x`, `this.cells[i].x`, `mesh.from.seed` as what an assignment changes: a field of the struct `object` is. */
@@ -235,6 +258,11 @@ export declare class Code {
     private checkLocalWrites;
     private rotationChain;
     private otherPose;
+    /**
+     * The function that reads or sets the place of an entity of any class (`owner: Simulated`) in a game with physics:
+     * its Body's where it has one, as a typed reference's is, else its Transform's.
+     */
+    private anyPose;
     /**
      * `this.position` / `this.rotation` of an object with a 2D body, which has no Transform, where its Body alone can say
      * it. `of`: the class of another object it was asked of.
@@ -286,10 +314,17 @@ export declare class Code {
      * it is one of the two, not whether they are true.
      */
     private condition;
-    /** Whether a value that isn't a bool is true (`names`) or not, null where that is for `isTrue` to say. */
+    /** Whether a value is what JavaScript takes for true (`names`), or that it isn't. */
     private truth;
-    /** A bool, or whether a value that may be missing is there. */
-    private isTrue;
+    /**
+     * What `node` before a dot, a bracket or a call is, its code tight enough for one: `(near ? a : b).hp`. The
+     * parentheses TypeScript has there were for its own reading, and are put again where Purr's needs them.
+     */
+    private receiver;
+    /** `target?.armed` where a value is taken: a bool that is false where there is no target, a reference that names none. Of any other, the match has no undefined to keep. */
+    private settled;
+    /** What a chain that may find nothing is refused with, where the match needs what it gives. */
+    private mayBeUndefined;
     private expression;
     private expressionOf;
     /** Whether TypeScript says `node` is an array: a list, where the match has one. */
@@ -299,7 +334,7 @@ export declare class Code {
     /** Whether TypeScript says `node` is a Set (or ReadonlySet). */
     private isSet;
     private textLiteral;
-    /** A value text shows (in a template, joined by +, String(x)): text, a number or a boolean. */
+    /** `node`'s value as text shows it (in a template, joined by +, String(x)): text, a number or a boolean. */
     private asText;
     /** `[1, 2]`, `[]` where the list's type is known, and `[...items]`: a copy of a list. */
     private listLiteral;
@@ -328,6 +363,17 @@ export declare class Code {
      * writes what it returns. `before`: what goes ahead of the names (reduce's start).
      */
     private listBlock;
+    /** The lists and Maps whose own struct `node` gives: `this.cells` of `this.cells.find(...)`, both sides' of a `??`. */
+    private ownersOf;
+    /** The lists whose structs a list has, itself the first: `this.cells` of `this.cells.filter(...)` and of a const of that. */
+    private listsOf;
+    /** What a place is by, whatever it's of: `this.cells`' field, a variable. */
+    private placeName;
+    /**
+     * `const cell = this.cells.find(...)!; this.cells[0]!.hp -= 1; this.sum += cell.hp;`: TypeScript's `cell` may be the one
+     * that changed, and the match's is a copy from before. Refuses a copy read once what it's of may have changed.
+     */
+    private unchangedFrom;
     /** The list whose structs `node`'s list has too, in TypeScript: `[...cells]` and `cells.filter(...)` of `cells`. */
     private sharedFrom;
     /** A statement that changes a list where it is: push, pop, splice, sort, `length = 0`. */
@@ -358,6 +404,12 @@ export declare class Code {
      * (`changeState(next)`), it is given up here, as it would be the same one in two places.
      */
     private handed;
+    /** Refuses `go(this.items)` where what `go` runs changes this.items and then reads what it was given: a copy, which has them as they were. */
+    private unchangedIn;
+    /** The lists and Maps that an object, or the objects of a list, are in: `this.cells` of `this.cells[0]`, and of a const made of what it holds. */
+    private holdersOf;
+    /** What changes the variable `kept` once the call that `e` is an argument of has begun, where that isn't awaited. */
+    private changedAfter;
     /**
      * `{ x: 1, y: 2 }` where a struct is expected: Purr's struct literal, every field given. `{ ...cell }` is a copy
      * of one, as `[...items]` is of a list.
@@ -369,10 +421,21 @@ export declare class Code {
     private identifier;
     private property;
     /**
-     * `if (other?.isDown())`: where `other` names nothing it is TypeScript's undefined, which no condition takes for true.
-     * (Compared, `=== false`, it is a use of a reference like any other, which purrc says found nothing.)
+     * `if (other?.isDown())`: where `other` names nothing it is TypeScript's undefined, which no condition takes for true,
+     * is equal to nothing but another, and has no place in a field. So it goes with what asks whether there is one.
      */
     private chained;
+    /** Whether more of the chain `node` is in follows it: `other?.next` of `other?.next.hp`. */
+    private goesOn;
+    /** What is said beside the chain `node` is in, `other?.hp === best` or `other?.hp ?? best`: `best`. Null for one that isn't beside anything. */
+    private besideChain;
+    /** Whether what `node`, of a chain, is read of is looked at before anything asks whether there is one: it's no mistake then, and purrc is told so (Maybe). */
+    private asksLate;
+    /**
+     * `this.nearest()?.hp ?? 0`, `this.nearest()?.hp === 3`: whether there is one is asked beside what it has, so what has
+     * a call in it is worked out once, on a line before. A condition alone needs none (truth).
+     */
+    private askOnce;
     /** Whether the reference `entity`, of `cls`, names one. */
     private there;
     /**
@@ -398,14 +461,14 @@ export declare class Code {
     private isThere;
     /** Whether a value of a family is of one of `kinds`. */
     private isKind;
-    /** Whether `node` may be worked out twice: a variable, a field or an element, with no call in it. */
+    /** Whether `node` may be worked out twice: a variable, a field or an element, with no call in it but one done on a line before. */
     private placed;
     /**
      * What the `?.`s of the chain `node` ends ask of a family's values (`this.state?.exit(this)`): that each is one, the
      * first of them first. A line's (`alone`) whose last is of a function that asks itself (Picked) needs no other for it.
      */
     private askedOf;
-    /** The family whose value the chain `node` ends may not find: "WolfState". */
+    /** What the chain `node` ends may not find: "WolfState", `this.target`. */
     private familyIn;
     /** Refuses a method of a family's whose own differs from what it stands in for, `declared`, in what it takes or gives. */
     private sameShape;
@@ -546,15 +609,38 @@ export declare class Code {
      */
     private instanceOf;
     private binary;
+    /** Whether `node` names a const of a chain that may have found nothing, `const armed = target?.armed`. */
+    private ofChain;
+    /** `left op right` of two values: arithmetic, a comparison, text joined. */
+    private pair;
+    /** `left op right` of two numbers worked in `as`. */
+    private beside;
+    /** A value that is there, refused where it may not be. */
+    private present;
+    /** Whether TypeScript has `node` be undefined here, which the match keeps no value for. */
+    private maybeUndefined;
+    /** What to write where a value has to be asked first and working it out twice would do it twice. */
+    private inConstFirst;
+    /**
+     * `target?.hp === 3`: undefined where there is no target, which is equal to nothing but another such. What's beside it
+     * with a call in it runs whether there is a target or not, so the asking comes after it.
+     */
+    private chainsEqual;
+    /** `target?.next === undefined`, `target?.next == null` (`either`): of a chain, with nothing on its other side. */
+    private chainIsNone;
     private prefix;
     /** The type two numbers are worked in: i32 when both are (or an i32 with an integer literal), f32 otherwise. */
     private arith;
     private common;
+    /** What one of two references is, `near ? near : this`: the class above the other's, or any entity where one is untyped. */
+    private eitherEntity;
+    /** One of two references as `type`. A system's own `this` is any entity in Purr, so its class is said: `Entity<Hero>(this)`. */
+    private arm;
     /** A value that may be missing used as a value: what to write instead. */
     private mayBeMissing;
     /** A value where a number of `type` is: an i32 in an f32's place as it is (Purr widens it). */
     private operand;
-    /** A value given to a place of `type` (a variable, a field, a parameter): said where it can't be. */
+    /** A value given to a place of `type` (a variable, a field, a parameter): said where it can't be. `least`: how tight the place needs it. */
     private coerce;
     private self;
     /** This entity as one of `owner`'s: an Entity<Unit> said so from this code's own. */

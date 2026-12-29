@@ -4,10 +4,12 @@
 // method is compiled once for each such set, and a call through a reference tests the entity's class deepest first.
 import ts from "@typescript/typescript6";
 export class Tree {
+    functions;
     children = new Map();
     callsOf = new Map();
     signatures = new Map();
-    constructor(all) {
+    constructor(all, functions) {
+        this.functions = functions;
         for (const cls of all) {
             if (!cls.base)
                 continue;
@@ -157,7 +159,8 @@ export class Tree {
     variant(m, view, form) {
         const at = this.canonical(m, view);
         const tail = at === m.owner ? "" : `_${at.name}`;
-        const purr = form === "base" ? `${m.purr}${tail}_base` : `${m.purr}${tail}`;
+        const wanted = `${m.purr}${tail}${form === "base" ? "_base" : ""}`;
+        const purr = wanted === m.purr ? wanted : this.functions.of(wanted, `${m.purr} of ${at.name}, ${form}`);
         return { method: m, view: at, form, key: `${purr}|${form}`, purr };
     }
     /** The nearest classes under an entry's own that override it: each runs its own system. */
@@ -198,7 +201,7 @@ export class Tree {
                 }
             };
             go(root);
-            return { root, purr: root === e.owner ? e.purr : `${root.name}_${e.name}`, without,
+            return { root, purr: root === e.owner ? e.purr : this.functions.of(`${root.name}_${e.name}`, `${e.purr} system of ${root.name}`), without,
                 written: members.some(m => !m.isAbstract) };
         });
     }
@@ -228,7 +231,7 @@ export class Tree {
         let said = `${name}_any`; // (A method of theirs may have the name)
         while (this.subtree(on).some(c => this.method(said, c)))
             said += '_';
-        const purr = `${on.name}_${said}`;
+        const purr = this.functions.of(`${on.name}_${said}`, `any ${on.name}.${name}`);
         return { any: { on, name, key: purr, purr, cases } };
     }
 }

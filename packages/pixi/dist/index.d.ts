@@ -41,7 +41,9 @@ export declare class Simulation extends ModelSimulation<Container> {
     /** A Container's name for the match's animator is its label. */
     protected bonesOf(model: Container): ReadonlyMap<string, Container>;
     frame(): void;
-    private readonly placed;
+    private readonly start;
+    private readonly along;
+    private readonly up;
     /** PixiJS has no camera: where the scene is on the canvas says what the player sees. */
     private sceneAsCamera;
 }

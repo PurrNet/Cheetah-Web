@@ -76,6 +76,40 @@ export declare class Helpers {
      * or through those it calls (`self.parts[0]!.go(...)`): the object is out of it for the call, and is put back over that.
      */
     changesKept(method: ts.Node, kept: ts.Symbol): ts.Node | null;
+    /** How far in what `kept` holds the change `n` is: 1 for one of itself (a push, an element replaced), 2 for one in an element. 0: it's none, or gives it another whole. */
+    private changedIn;
+    /** Whether running `method` may change what `kept` holds, at least this deep in it (changedIn), or give it another whole (0). */
+    private reachesIn;
+    /** Whether `n` is `kept = ...`. */
+    private gives;
+    private readonly changing;
+    /**
+     * What changes the field `kept` while a method waits, as any of the game's code may run then: at least this deep in it
+     * (changedIn), or giving it another whole (0). A method's own variables are changed by no other code.
+     */
+    whileWaiting(kept: ts.Symbol, least: number, counts?: (_: ts.Node, deep: number) => boolean): ts.Node | null;
+    /** Whether `n` fills a field of its own object as that spawns, before any method of it could wait: `@on(Events.Spawned) fill() { this.items.push(1); }`. */
+    private setsUp;
+    /**
+     * What in `root` changes what `kept` holds (reachesIn), itself, by what it calls, or by a wait, while which other code
+     * does. No `kept` is one that the caller changes: every wait.
+     */
+    changesIn(root: ts.Node, kept: ts.Symbol | null, least: number): ts.Node[];
+    /**
+     * Where `name`, a copy the match has of what `kept` holds, is read in `root` once that may have changed: TypeScript's
+     * is the one that changed. `least`: 2 where it's an element of it, 1 where it's the whole.
+     */
+    staleAfter(name: ts.Symbol, root: ts.Node, kept: ts.Symbol | null, least: number): {
+        readonly use: ts.Node;
+        readonly by: ts.Node;
+    } | null;
+    /** ...of the parameter `at` of `method`, given what `kept` holds, of what it takes from it, and of those it hands it on to. */
+    staleParameter(method: ts.Node, at: number, kept: ts.Symbol | null, least: number, seen?: Set<ts.Node>): {
+        readonly use: ts.Node;
+        readonly by: ts.Node;
+    } | null;
+    /** The variable `n` makes of an object that the list or the Map `from` has, and where it's there: `const cell = cells.find(...)!`, `for (const cell of cells)`. */
+    private takenFrom;
     private readonly refound;
     /**
      * Whether a plain class's `method` changes the object it's called on: by name (Classes.plainChanges), or perhaps

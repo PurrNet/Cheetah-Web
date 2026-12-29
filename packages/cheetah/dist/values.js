@@ -3,6 +3,7 @@
 // engine/src/embed_game.c); the packet's STRINGS hold text and lists (purr/embed_game.h).
 import { entityOfObject } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
+import { Int3 } from "./chunks.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
 const VECTOR = ["x", "y", "z", "w"];
 const COLOR = ["r", "g", "b", "a"];
@@ -864,6 +865,18 @@ export class Values {
                 throw new PurrError("PWB0007", `${name}.${written} isn't in the running game. Build the game again and reload the page.`);
             }
             this.writeShape(view, field.shape, field.offset, values[written], { name, path: [written], tail: [] });
+        }
+    }
+    /** Sets what was given of an input's `@accumulate` fields to zero in `values`: the game has it now. */
+    clearAccumulated(type, values, fields) {
+        for (const field of this.types[type].fields) {
+            if (!field.accumulate)
+                continue;
+            const { kind, dim } = this.shapes[field.shape];
+            const zero = kind === "bool" ? false : dim === 2 ? Vec2.zero : dim < 3 ? 0 : kind === "int" ? Int3.zero : Vec3.zero;
+            for (const written in fields)
+                if (fields[written] === field.name)
+                    values[written] = zero;
         }
     }
     /** What the page takes for `shape`, as a sentence says it. */

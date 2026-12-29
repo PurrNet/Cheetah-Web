@@ -311,8 +311,8 @@ export interface SimField {
     readonly correction: "Position" | "Rotation" | undefined;
     /** Marked @matchResult: what the match came to. */
     readonly result?: boolean;
-    /** An input's field marked @absolute or @dontExtrapolate: what a late player's guessed input does with it. */
-    readonly guess?: "Absolute" | "DontExtrapolate" | undefined;
+    /** An input's field marked @absolute, @dontExtrapolate or @accumulate: what a late player's guessed input does with it. */
+    readonly guess?: "Absolute" | "DontExtrapolate" | "Accumulate" | undefined;
     /** An input's TrackedTransform marked @precision: how many metres a step of its place is. */
     readonly precision?: number | undefined;
     readonly name: string;
@@ -561,6 +561,28 @@ export function purrWord(name: string): string {
     // The prefix of an encoded name is encoded too, so that no two names come out the same
     if (!/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) || name.startsWith("purr_") || name.startsWith("PurrEsc_")) return encodedName(name);
     return WORDS.has(name) ? `@${name}` : name;
+}
+
+/**
+ * The names of the functions Purr is given. Purr has them all in one place, where a class's method is Unit_tick: Unit's
+ * tick_all and Unit_tick's all would be one name, and a call of either would run whichever Purr found.
+ */
+export class FunctionNames {
+    private readonly given = new Map<string, string>();
+
+    constructor(private readonly classes: readonly SimClass[]) {}
+
+    /** The function's name, the same for the same `of`, which says whose it is: `wanted`, with a _ for each other that has it. */
+    of(wanted: string, of: string): string {
+        while ((this.given.get(wanted) ?? of) !== of || this.classes.some(c => c.name === wanted || c.staticsName === wanted)) wanted += "_";
+        this.given.set(wanted, of);
+        return wanted;
+    }
+
+    /** A class's method's. */
+    method(cls: SimClass, name: string, isStatic: boolean): string {
+        return this.of(`${cls.name}_${name}`, `${cls.name}.${isStatic ? "static " : ""}${name}`);
+    }
 }
 
 function encodedName(name: string): string {

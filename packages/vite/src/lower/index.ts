@@ -58,6 +58,10 @@ export interface Settings {
     readonly timeout?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
+    /** How clients keep up ("rollback" when left out). */
+    readonly prediction?: "rollback" | "delay" | "owned";
+    /** How far from their player's entities clients predict, in world units (everything when left out). */
+    readonly predictionRange?: number;
     /** Hand the match over to another peer when the host leaves. */
     readonly hostMigration?: boolean;
     /** Whether an entity's owner is given to its children too (true when left out). */
@@ -250,7 +254,7 @@ export class Frontend {
         };
         for (const file of withClasses) addTypeScriptErrors(file);
         const said = classes.problems.length;
-        const tree = new Tree(classes.all), helpers = new Helpers(checker, classes, tree, sources);
+        const tree = new Tree(classes.all, classes.functions), helpers = new Helpers(checker, classes, tree, sources);
         const writer = new Writer(checker, classes, tree, helpers, problems, settings);
         const out = writer.write();
         problems.push(...helpers.problems());
@@ -470,6 +474,9 @@ class Writer {
         if (this.settings.maxPlayers !== undefined) out.raw(1, `maxPlayers = ${this.settings.maxPlayers};`);
         if (this.settings.timeout !== undefined) out.raw(1, `timeout = ${this.settings.timeout};`);
         if (this.settings.maxRewind !== undefined && this.settings.maxRewind > 0) out.raw(1, `maxRewind = ${this.settings.maxRewind};`);
+        if (this.settings.prediction === "delay") out.raw(1, "prediction = Prediction.Delay;");
+        if (this.settings.prediction === "owned") out.raw(1, "prediction = Prediction.Owned;");
+        if (this.settings.predictionRange !== undefined) out.raw(1, `predictionRange = ${this.settings.predictionRange};`);
         if (this.settings.hostMigration) out.raw(1, "hostMigration = true;");
         if (this.settings.propagateOwnership === false) out.raw(1, "propagateOwnership = false;");
         out.raw(0, "}");
@@ -723,7 +730,7 @@ class Writer {
         out.line(0, `/// What the page hears for ${cls.name}.${method.name}`, method.node.name);
         out.line(0, "[Embed]", method.node.name);
         out.line(0, `local event(${method.verified ? "verified " : ""}${method.event} heard) ` +
-            `PurrHeard_${cls.name}_${method.name}(${method.isStatic
+            `PurrHeard_${method.purr}(${method.isStatic
                 ? method.event === "PlayerJoined" || method.event === "PlayerLeft" || method.changedField?.isStatic ? ""
                 : method.params.filter(p => p.component).map(p => `with ${asked(p)}`).join(", ")
                 : `with ${cls.name}`}) { }`, method.node.name);
@@ -769,7 +776,12 @@ class Writer {
 
     private field(field: SimField, withDefault: boolean): void {
         this.out.doc(1, field.doc, field.node);
-        const value = withDefault && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
+        const value = (withDefault || field.guess === "Accumulate") && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
+        if (value && field.guess === "Accumulate") {
+            const zero = field.type.k === "bool" ? "false" : field.type.k === "vec2" ? "Vec2.zero" : field.type.k === "vec3" ? "Vec3.zero" : field.type.k === "int3" ? "Int3.zero" : "0";
+            this.problems.push(problemAt("PTS0004", field.node.initializer!, `An @accumulate field starts at ${zero}, which a tick with nothing new has. Write ${field.name} = ${zero}.`));
+            return;
+        }
         const mark = field.correction ? `[${field.correction}] ` : field.guess ? `[${field.guess}] ` : field.result ? "[MatchResult] " : "";
         const fine = field.precision === undefined ? "" : `[Precision(${floatText(field.precision)})] `;
         this.out.line(1, `${mark}${fine}${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
@@ -1085,7 +1097,7 @@ class Writer {
             started: plain => this.started(plain, this.startsOf(plain)) ?? `${plain.struct.name} { }`,
             starts: plain => this.startLines(plain),
             make: plain => {
-                const purr = `${plain.cls.name}_constructor`, by = maker(plain)!;
+                const purr = this.classes.functions.of(`${plain.cls.name}_constructor`, `new ${plain.cls.name}`), by = maker(plain)!;
                 called?.push(this.tree.variant(by.maker!, by.cls, "function"));
                 if (writing && !this.written.has(purr)) this.pending.push({ key: purr, making: plain });
                 return purr;
@@ -1095,9 +1107,7 @@ class Writer {
                 const key = `${picked.method.purr}|${picked.cases.map(c => `${c.variant.purr}:${c.kinds.join(",")}`).join("|")}`;
                 let known = this.picking.get(key);
                 if (!known) {
-                    let purr = `${picked.method.purr}_any`; // (Another set of classes, or a method of theirs, may have the name)
-                    while ([...this.picking.values()].some(p => p.key === purr) || [...picked.struct.family!.members.values()].some(m => m.cls.methods.some(x => x.purr === purr))) purr += "_";
-                    this.picking.set(key, known = { key: purr, picked });
+                    this.picking.set(key, known = { key: this.classes.functions.of(`${picked.method.purr}_any`, `any ${key}`), picked }); // (Another set of classes, or a method of theirs, may have the name)
                 }
                 if (writing && !this.written.has(known.key)) this.pending.push(known);
                 return known.key;

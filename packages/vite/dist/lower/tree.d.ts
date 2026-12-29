@@ -1,4 +1,4 @@
-import type { SimClass, SimField, SimMethod, SimStruct } from "./model.js";
+import type { FunctionNames, SimClass, SimField, SimMethod, SimStruct } from "./model.js";
 /**
  * A method's body compiled for a set of classes, named by the highest of them (`view`): the method's own name for its
  * class, `Unit_takeDamage_Elite` for a class under it whose calls on `this` resolve differently, and an entry
@@ -48,10 +48,11 @@ export interface Picked {
     }[];
 }
 export declare class Tree {
+    private readonly functions;
     private readonly children;
     private readonly callsOf;
     private readonly signatures;
-    constructor(all: readonly SimClass[]);
+    constructor(all: readonly SimClass[], functions: FunctionNames);
     /** The classes that extend `cls` itself. */
     under(cls: SimClass): readonly SimClass[];
     depth(cls: SimClass): number;

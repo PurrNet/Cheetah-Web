@@ -90,10 +90,14 @@ export class Wolf extends Simulated {
 ```
 
 A tick that changes a body or queries physics runs before the physics step. A tick that sets its animator runs
-before the animator step. One that only reads its animator runs after it. Ordering ticks against each other
+before the animator step. One that only reads its animator, or [where a bone is](animator.md#where-a-bone-is), runs after
+it. One that [moves a bone](animator.md#move-a-bone) runs after it too, and before the physics step.
+Ordering ticks against each other
 keeps those defaults unless the order puts a tick on the other side of a step. One set to
 run after every other tick runs after those that follow the physics step too. If it changes a body, it still
 runs before that step, and skips the ticks after it.
+
+`@after(Stages.Animation)` is after the animator step, in a game that has a `PurrAnimator`.
 
 ### Once per tick for the whole match
 
@@ -184,14 +188,27 @@ does as it goes belongs in the method that hears it destroyed ([When it is made,
 
 - `number` (a 32-bit float), `i32` for whole numbers, `boolean`, `string` (see [Text](text.md)) and `const enum`s.
 - `Vec2`, `Vec3` and `Quat`, which never change in place: each method gives a new one.
-- `PlayerID`, and another simulated object (`Enemy | null`).
+- `PlayerID`, and another simulated object (`Enemy | null`, or `Simulated | null` for one of any script).
 - `T[]`, `Map<K, V>` and `Set<T>` of those (see [Collections](collections.md)).
-- A small class of your own, with its methods: `brain = new Machine()`. A field of a base class holds any class under
+- A small class of your own, with its methods: `brain = new Machine()` (see
+  [Logic that several scripts share](modules.md)). A field of a base class holds any class under
   it (see [State machines](state-machines.md)).
 
 A literal whole number beside an `i32` is an `i32`; `/` of two `i32`s gives a float, and a float goes into an `i32`
 through `Math.floor`, `Math.ceil`, `Math.round` or `Math.trunc`. For a remainder, give the local an
 integer type. For example, `const gate: i32 = Math.floor(this.age / 120)` lets you use `gate % 2`.
+
+Where the match's numbers aren't JavaScript's, which are all 64-bit floats:
+
+| You write | JavaScript | The match |
+|---|---|---|
+| `i32`s past 2147483647: `big + big` of 2000000000 | `4000000000` | goes round to the other end: `-294967296` |
+| `a % b` and `Math.trunc(a / b)` of `i32`s where `b` is 0 | `NaN`, `Infinity` | `0` |
+| `x + y` of `f32`s 0.1 and 0.2 | `0.30000000000000004` | `0.3`: a 32-bit float keeps about 7 digits |
+| `Math.max(x, y)`, `Math.min(x, y)` where one is `NaN` | `NaN` | the other one |
+
+`this.target?.hp` is `undefined` where there is no target, which the match can't keep or show. Compare it where you
+read it (`if (this.target?.hp === 0)` is false where there is none), or say what it is then: `this.target?.hp ?? 0`.
 
 Math is the match's own, bit for bit the same on every machine. Random numbers are the match's too: see
 [Random numbers](random.md).

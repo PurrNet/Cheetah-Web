@@ -24,6 +24,7 @@ export declare const says: {
     address: (url: string) => string;
     unreachable: (url: string, why: string) => string;
     noTls: (url: string) => string;
+    noOpenssl: (url: string) => string;
     insecure: (url: string, to: string) => string;
     nowhere: (url: string, status: number) => string;
     round: (url: string) => string;

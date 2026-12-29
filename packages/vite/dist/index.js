@@ -20,12 +20,12 @@ import { optionText } from "./lower/loads.js";
 import { pathKey, PurrFailed, reads, runPurr, saidAt, shown } from "./output.js";
 import { PROFILED, PROFILER, PROFILER_PAGE, PROFILER_PLACES, profilerPage, profilerPlaces } from "./profiler.js";
 import { SCHEDULE, schedulePage, scheduleRefused, threadHints } from "./schedule.js";
-import { settingOrigins, simulationSettings } from "./settings.js";
+import { isRange, PREDICTIONS, settingOrigins, simulationSettings } from "./settings.js";
 import { prepareShared, sharedFile } from "./shared.js";
 import { findPurr, webCommandError } from "./toolchain.js";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, } from "./server.js";
 const MODES = ["debug", "release", "distribution"];
-const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "timeout", "maxRewind", "hostMigration", "propagateOwnership", "authenticator"];
+const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "timeout", "maxRewind", "prediction", "predictionRange", "hostMigration", "propagateOwnership", "authenticator"];
 // The dev server's page hears its game's program fail (@purrnet/cheetah's `purr:failure` event, PWB0005) and says
 // so to the server, which puts it in the terminal and the overlay, as a build's error is; and receives `purr:reload`
 // custom HMR events to live-migrate the running simulation via in-memory checkpoints without a full browser refresh.
@@ -782,6 +782,12 @@ function check(options) {
     }
     if (options.maxRewind !== undefined && (typeof options.maxRewind !== "number" || !Number.isFinite(options.maxRewind) || options.maxRewind < 0)) {
         throw new Error(prefixed(`purr({ maxRewind }) must be a number of seconds of at least 0, not ${JSON.stringify(options.maxRewind)}`));
+    }
+    if (options.prediction !== undefined && !PREDICTIONS.includes(options.prediction)) {
+        throw new Error(prefixed(`purr({ prediction }) must be "rollback", "delay" or "owned", not ${JSON.stringify(options.prediction)}`));
+    }
+    if (options.predictionRange !== undefined && !isRange(options.predictionRange)) {
+        throw new Error(prefixed(`purr({ predictionRange }) must be a number above 0, in world units, not ${JSON.stringify(options.predictionRange)}`));
     }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
         throw new Error(prefixed(`purr({ hostMigration }) must be true or false, not ${JSON.stringify(options.hostMigration)}`));
