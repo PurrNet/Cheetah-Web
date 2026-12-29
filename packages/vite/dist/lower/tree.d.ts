@@ -1,4 +1,4 @@
-import type { FunctionNames, SimClass, SimField, SimMethod, SimStruct } from "./model.js";
+import type { FunctionNames, SimBehaviorTree, SimClass, SimField, SimMethod, SimStruct } from "./model.js";
 /**
  * A method's body compiled for a set of classes, named by the highest of them (`view`): the method's own name for its
  * class, `Unit_takeDamage_Elite` for a class under it whose calls on `this` resolve differently, and an entry
@@ -88,6 +88,13 @@ export declare class Tree {
     /** The highest class between `m`'s and `view` whose run of `m` is `view`'s: the copy both share. */
     canonical(m: SimMethod, view: SimClass): SimClass;
     variant(m: SimMethod, view: SimClass, form: "function" | "base"): Variant;
+    /** The body a behavior tree's step runs for an entity of `view`. */
+    step(leaf: SimMethod, view: SimClass): Variant;
+    /** A behavior tree's Run for an entity of `view`: that of the highest class whose steps are all the same bodies. */
+    treeRun(bt: SimBehaviorTree, view: SimClass): {
+        readonly cls: SimClass;
+        readonly purr: string;
+    };
     /** The nearest classes under an entry's own that override it: each runs its own system. */
     overriders(e: SimMethod): SimClass[];
     /** An entry's systems: one for each set of classes its calls on `this` resolve the same for. */

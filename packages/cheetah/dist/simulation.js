@@ -11,11 +11,27 @@ import { localConsole } from "./local-commands.js";
 import { attachConsole } from "./console.js";
 import { PageDevices } from "./input.js";
 import { FramePacket, PacketEntity } from "./packet.js";
-import { textAt, u32, utf8 } from "./page.js";
+import { f32, textAt, u32, utf8 } from "./page.js";
 import { ComponentRows } from "./rows.js";
 import { hasClasses, keepFamilies, Values } from "./values.js";
 // ...as the program's --hosting says each
 const HOSTING_WORDS = { "single-player": "single", consensus: "consensus", "player-hosted": "player", "dedicated-server": "dedicated" };
+const LATE_JOINERS = ["checked", "always-checked", "never-checked"];
+const LATE_JOIN_LIMIT = 20, LATE_JOIN_MOST = 3600;
+function checkLateJoiners(how, name) {
+    if (!LATE_JOINERS.includes(how)) {
+        throw new PurrError("PWB0010", `${name} must be "checked", "always-checked" or "never-checked", not ${described(how)}`);
+    }
+}
+/** @param how What late joiners are, undefined for the game's own setting, which a limit alone can't go with. */
+function checkLateJoinLimit(seconds, how, name) {
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > LATE_JOIN_MOST) {
+        throw new PurrError("PWB0010", `${name} must be a whole number of seconds from 1 to ${LATE_JOIN_MOST}, not ${described(seconds)}. For no limit, use lateJoiners: "always-checked".`);
+    }
+    if (how !== "checked") {
+        throw new PurrError("PWB0010", `${name} is only used with lateJoiners: "checked", and lateJoiners is ${how === undefined ? "the game's own setting" : `"${how}"`}. Set lateJoiners to "checked" first.`);
+    }
+}
 const failed = (message, reason = "failed") => ({ ok: false, reason, message, room: "" });
 // What Session's events are heard by, whichever simulation runs: a page may listen before its game loads
 const sessionHearers = {
@@ -220,7 +236,7 @@ export class Simulation {
     /** The camera the page draws with (pageCamera): clip space to the world by columns, where it is, the way it looks. */
     cameraToWorld = null;
     cameraPlace = new Float64Array(6);
-    /** Frames run with the camera asked of and none given, to say once that none is. */
+    /** Frames run with no camera given, to say once that none is. */
     cameraMissing = 0;
     /** The camera the page named (load's `camera`, or `sim.camera(...)`): asked each frame, over the one drawn. */
     namedCamera = null;
@@ -236,6 +252,8 @@ export class Simulation {
     previousHashes = new Set();
     desyncCheckOn = false;
     smoothing = 1;
+    late; // Undefined for the game's own setting
+    lateLimit = LATE_JOIN_LIMIT;
     timeTravelKeepSeconds = 0;
     devices;
     detachConsole;
@@ -316,6 +334,8 @@ export class Simulation {
             this.setDesyncCheck(true);
         if (options.correctionSmoothing !== undefined)
             this.correctionSmoothing = options.correctionSmoothing;
+        this.late = options.lateJoiners; // The program has these from its start (boot)
+        this.lateLimit = options.lateJoinLimit ?? LATE_JOIN_LIMIT;
         if (options.checkpoint && options.checkpoint.byteLength > 0) {
             this.loadCheckpoint(options.checkpoint);
         }
@@ -339,6 +359,37 @@ export class Simulation {
         this.check();
         this.smoothing = scale;
         this.page.host.ask("correction_smoothing", scale);
+    }
+    /**
+     * How this page joins a Consensus match that's under way, over the game's own setting, or undefined for that. It
+     * applies to the next join, so a game can always check its ranked matches and never those among friends.
+     */
+    get lateJoiners() {
+        return this.late;
+    }
+    set lateJoiners(how) {
+        this.check();
+        if (how !== undefined)
+            checkLateJoiners(how, "Simulation.lateJoiners");
+        this.late = how;
+        this.sayLateJoin();
+    }
+    /**
+     * With `lateJoiners` at "checked", how many seconds this page may take to play the match from its start before it
+     * takes a player's copy instead: 1 to 3600. Set `lateJoiners` to "checked" first: the others have no limit.
+     */
+    get lateJoinLimit() {
+        return this.lateLimit;
+    }
+    set lateJoinLimit(seconds) {
+        this.check();
+        checkLateJoinLimit(seconds, this.late, "Simulation.lateJoinLimit");
+        this.lateLimit = seconds;
+        this.sayLateJoin();
+    }
+    // As purr_embed_late_join takes it
+    sayLateJoin() {
+        this.page.host.ask("late_join", this.late === "checked" ? this.lateLimit : this.late === "always-checked" ? -1 : this.late === "never-checked" ? -2 : 0);
     }
     /** Turns the desync check on or off. It runs each tick twice and reports fields that differ. */
     setDesyncCheck(on) {
@@ -505,6 +556,8 @@ export class Simulation {
             this.setDesyncCheck(true);
         if (this.smoothing !== 1)
             this.correctionSmoothing = this.smoothing;
+        if (this.late !== undefined)
+            this.sayLateJoin();
         // The match goes on in the room it's in: a player joins it again as who they were, and a server's players come
         // back to it.
         const carried = room && !!page.host.ask("carried", carry);
@@ -697,7 +750,7 @@ export class Simulation {
     }
     /** @internal The options load takes. */
     static optionNames = [
-        "start", "relay", "projectKey", "hosting", "region", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "timeTravel", "checkpoint",
+        "start", "relay", "projectKey", "hosting", "region", "lateJoiners", "lateJoinLimit", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "timeTravel", "checkpoint",
     ];
     /** @internal A binding's options, checked by its class. */
     static checkOwnOptions(_options) { }
@@ -726,6 +779,7 @@ export class Simulation {
             this.writeCamera(width, height);
         if (this.cameraKnown && this.sendsCamera)
             host.ask("player_camera", ...this.playerCamera);
+        this.missCamera();
         this.framedAt = performance.now();
         host.frame(0, width, height, input);
         if (this.failure)
@@ -894,17 +948,24 @@ export class Simulation {
         now[11] = orthographic ? 1 : 0;
         this.cameraKnown = true;
     }
+    /** Says once, two seconds in, that the page hasn't said its camera, and what that leaves empty. */
+    missCamera() {
+        const asked = this.cameraNumber >= 0 && !this.cameraToWorld;
+        if (!asked && (!this.sendsCamera || this.cameraKnown) || ++this.cameraMissing !== 120)
+            return;
+        console.warn((asked ? "The game's input reads devices.camera, but the page hasn't said which camera it draws with, so " +
+            "the camera's answers are zero, PlayerCamera.of gives zeros for this player"
+            : "The page hasn't said which camera it draws with, so PlayerCamera.of gives zeros for this player") +
+            " and a replay can't show the match through their eyes. Name it: Simulation.load(game, { canvas, camera }), or " +
+            "sim.camera(camera) (again to switch cameras). With @purrnet/three's Simulation, drawing its scene with " +
+            "renderer.render(scene, camera) is enough. A page with no Three.js camera gives anything with its matrixWorld " +
+            "and projectionMatrixInverse.");
+    }
     /** PurrPageCamera, this frame's: the camera the page last drew with and the screen's size. */
     writeCamera(width, height) {
         const size = this.schema.types[this.cameraNumber]?.size ?? 0;
         if (!size)
             return;
-        if (!this.cameraToWorld && ++this.cameraMissing === 120) {
-            console.warn("The game's input reads devices.camera, but the page hasn't said which camera it draws with, so " +
-                "the camera's answers are zero. Name it: Simulation.load(game, { canvas, camera }), or sim.camera(camera) " +
-                "(again to switch cameras). With @purrnet/three's Simulation, drawing its scene with renderer.render(scene, " +
-                "camera) is enough.");
-        }
         const view = this.scratchOf(size);
         const offsets = this.cameraOffsets;
         const toWorld = this.cameraToWorld;
@@ -1511,6 +1572,7 @@ export class Simulation {
             state: SESSION_STATES[u32(bytes, at.state)] ?? "offline",
             player: u32(bytes, at.player),
             ping: u32(bytes, at.pingMs),
+            joinProgress: f32(bytes, at.joinProgress),
             server: bytes[at.server] !== 0,
             room: textAt(bytes, at.room, STATUS_ROOM.room),
             message: textAt(bytes, at.message, STATUS_ROOM.message),
@@ -1920,7 +1982,7 @@ export class Simulation {
     }
     /** @internal SimulatedHost's. */
     isAlive(entity) { return entity.alive; }
-    /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects. */
+    /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects, or a static one, on the class. */
     sendCommand(command, values, entity) {
         this.sendValues(command, values, entity, this.boundValues);
     }
@@ -2215,6 +2277,10 @@ function checkOptions(options, known) {
     if (options.region && options.hosting !== undefined && options.hosting !== "consensus") {
         throw new PurrError("PWB0010", `Simulation.load's \`region\` is where a Consensus room opens. Remove \`region\`, or \`hosting: "${options.hosting}"\`.`);
     }
+    if (options.lateJoiners !== undefined)
+        checkLateJoiners(options.lateJoiners, "Simulation.load's `lateJoiners`");
+    if (options.lateJoinLimit !== undefined)
+        checkLateJoinLimit(options.lateJoinLimit, options.lateJoiners, "Simulation.load's `lateJoinLimit`");
     if (options.checkpoint !== undefined && !(options.checkpoint instanceof Uint8Array)) {
         throw new PurrError("PWB0010", `Simulation.load's \`checkpoint\` must be a Uint8Array from sim.saveCheckpoint(), not ${described(options.checkpoint)}`);
     }
@@ -2430,6 +2496,10 @@ async function boot(game, options, attach, resumes = false) {
     words.push("--hosting", HOSTING_WORDS[options.hosting ?? "consensus"]);
     if (options.region)
         words.push("--region", options.region);
+    if (options.lateJoiners) {
+        words.push("--late-joiners", options.lateJoiners === "always-checked" ? "always" : options.lateJoiners === "never-checked" ? "never"
+            : String(options.lateJoinLimit ?? LATE_JOIN_LIMIT));
+    }
     let refuse = () => { };
     const failed = new Promise((_, no) => { refuse = no; });
     failed.catch(() => { });

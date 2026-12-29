@@ -4,7 +4,7 @@ export declare const PUBLISHER = "PURR_CONSENSUS_PUBLISHER_TOKEN";
 export declare function accountFile(): string;
 /** The account's key, "" when signed out. */
 export declare function account(): string;
-/** What `purr register` answers: "" and "" once the build is registered, or a word of its own list and what to do. */
+/** What `purr register` answers: a word of its own list and what to do, or "" once the build is registered, and what it warns of. */
 export interface Answer {
     readonly word: string;
     readonly why: string;

@@ -22,6 +22,8 @@ export declare class Out {
     blank(): void;
     /** Another Out's lines, after this one's. */
     append(other: Out): void;
+    /** Writes each name of the physics package's, marked till now: with its package where the game has one of that name (`taken`). `PurrTiles` is the lowering's own. */
+    settle(space: string, taken: ReadonlySet<string>): void;
     text(): string;
     /** game.purr.map: where each part of the Purr came from, and what the TypeScript calls it. */
     map(): string;

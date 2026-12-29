@@ -4,16 +4,18 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "@typescript/typescript6";
+import { AGENT_COMPONENT, AGENT_METHODS } from "./agents.js";
 import { animatorAssets } from "./animator.js";
 import { Shared, editorShared } from "../shared.js";
 import { Classes, holdsSimulated, ownName } from "./classes.js";
 import { Code, floatText, intText, madeOf, maker, purrText, SUPPORT, textOf, zeroOf, } from "./code.js";
 import { heardByEach, problemAt, purrLocal, purrType, purrTypeName, purrWord, sameType, schemaName, viewCallEvent, viewCallRoot, } from "./model.js";
 import { loadsOf, opensRooms } from "./loads.js";
-import { TILES } from "./physics.js";
+import { markPhysics, PACKAGE, TILE_OUTLINES, TILES } from "./physics.js";
 import { Out } from "./out.js";
 import { Tree } from "./tree.js";
 import { Helpers, MATCH_CLOCKS } from "./helpers.js";
+import { Sharing } from "./sharing.js";
 import { isWheel, WHEEL_CHANGES, WHEEL_COMPONENT } from "./wheels.js";
 // These Match getters throw as soon as the page reads them, even without a call.
 /**
@@ -225,6 +227,18 @@ export class Frontend {
                 visit(file);
             }
         }
+        // Nothing has ground to walk but what the game's code gives: agents and what asks for the way would find none
+        if (!classes.laysGround) {
+            const lay = "Give the object that is the ground its NavMesh when it spawns, like @on(Events.Spawned) lay() { " +
+                "Navigation.setGround(this, Navigation.NavMesh.fromMesh(floor)); }";
+            for (const ent of classes.entities) {
+                const agent = ent.slots.find(s => s.kind === "agent");
+                if (agent)
+                    problems.push(problemAt("PTS0004", agent.node, `${ent.name}'s PurrNavMeshAgent goes nowhere: the match has no ground to walk. ${lay}`));
+            }
+            for (const [node, what] of classes.groundAsks)
+                problems.push(problemAt("PTS0004", node, `${what}: the match has no ground to walk. ${lay}`));
+        }
         // A method the classes under its own inherit is lowered for each: its mistake is one
         const once = new Set();
         const each = problems.filter(p => {
@@ -294,8 +308,10 @@ export function writeAssets(folder, lowered) {
 function flatten(text) {
     return ts.flattenDiagnosticMessageText(text, "\n");
 }
-/** The component of its entity that a parameter asks for: a class, a body, a collider, or the one that keeps a part of it. */
+/** The component of its entity that a parameter asks for: a class, a body, a collider, an agent, or the one that keeps a part of it. */
 function asked(p) {
+    if (p.component === "agent")
+        return AGENT_COMPONENT;
     return p.part ?? (p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type));
 }
 class Writer {
@@ -327,6 +343,7 @@ class Writer {
     attachParts = new Set();
     /** The Views, as their methods were lowered. */
     shown = [];
+    sharing;
     constructor(checker, classes, tree, helpers, problems, settings) {
         this.checker = checker;
         this.classes = classes;
@@ -334,6 +351,7 @@ class Writer {
         this.helpers = helpers;
         this.problems = problems;
         this.settings = settings;
+        this.sharing = new Sharing(checker, classes, helpers);
     }
     write() {
         const out = this.out;
@@ -351,6 +369,12 @@ class Writer {
             out.raw(1, `maxPlayers = ${this.settings.maxPlayers};`);
         if (this.settings.timeout !== undefined)
             out.raw(1, `timeout = ${this.settings.timeout};`);
+        if (this.settings.lateJoiners === "always-checked")
+            out.raw(1, "lateJoiners = LateJoiners.AlwaysChecked;");
+        if (this.settings.lateJoiners === "never-checked")
+            out.raw(1, "lateJoiners = LateJoiners.NeverChecked;");
+        if (this.settings.lateJoinLimit !== undefined)
+            out.raw(1, `lateJoinLimit = ${this.settings.lateJoinLimit};`);
         if (this.settings.maxRewind !== undefined && this.settings.maxRewind > 0)
             out.raw(1, `maxRewind = ${this.settings.maxRewind};`);
         if (this.settings.prediction === "delay")
@@ -363,6 +387,7 @@ class Writer {
             out.raw(1, "hostMigration = true;");
         if (this.settings.propagateOwnership === false)
             out.raw(1, "propagateOwnership = false;");
+        out.raw(1, "rightHanded = true;"); // As glTF is, and every renderer the page can have: what a replay is shown by
         out.raw(0, "}");
         out.blank();
         out.raw(0, "scene Main { }");
@@ -441,7 +466,7 @@ class Writer {
         for (const name of [...this.support].sort()) {
             out.blank();
             for (const line of SUPPORT[name])
-                out.line(0, line, null);
+                out.line(0, markPhysics(line), null);
         }
         for (const name of [...this.customSupport.keys()].sort()) {
             out.blank();
@@ -482,6 +507,8 @@ class Writer {
             }
         }
         this.writeStructs();
+        const declared = out.lines.flatMap(line => /^(?:component|singleton|struct|event|enum|input) @?(\w+)/.exec(line)?.[1] ?? []);
+        out.settle(`Box${this.classes.physics}D`, new Set(declared));
         return out;
     }
     /**
@@ -552,14 +579,15 @@ class Writer {
                     declared.add("PurrTiles");
                     this.out.blank();
                     for (const line of TILES)
-                        this.out.line(0, line, slot.node);
+                        this.out.line(0, markPhysics(line), slot.node);
                 }
                 this.out.blank();
                 this.out.line(0, `/// The ${slot.key} of an entity: a ${slot.tsName} that is a part of it, on an entity of its own`, slot.node);
-                this.out.line(0, `component ${slot.part.kept} { Entity<${isWheel(slot) ? WHEEL_COMPONENT : slot.purr}> of; }`, slot.node);
+                this.out.line(0, `component ${slot.part.kept} { Entity<${isWheel(slot) ? WHEEL_COMPONENT : PACKAGE + slot.purr}> of; }`, slot.node);
             }
         }
     }
+    tileOutlines = false;
     /** Attaches extra compound / tilemap `Part` shapes to a spawned `defineEntity`. */
     attachPartsFunction(ent) {
         const out = this.out;
@@ -573,13 +601,19 @@ class Writer {
             after: [], before: [], isAbstract: false,
         };
         const helper = new Code({
-            checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers,
+            checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers, sharing: this.sharing,
             shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport, use: () => { }, useAny: () => { },
             started: plain => `${plain.struct.name} { }`, starts: () => [], make: () => "", usePicked: () => "",
         }, dummyMethod, new Out(), this.problems);
         const { params, lines } = helper.compileEntityParts(ent);
         if (!lines.length)
             return;
+        if (!this.tileOutlines && lines.some(line => line.includes(`${PACKAGE}Chain {`) && line.includes(" PurrTile {"))) {
+            this.tileOutlines = true;
+            out.blank();
+            for (const line of TILE_OUTLINES)
+                out.line(0, markPhysics(line), ent.node.name);
+        }
         out.blank();
         out.line(0, `Entity<${ent.name}> purrAttachParts_${ent.name}(${[`Entity<${ent.name}> owner`, ...params].join(", ")})`, ent.node.name);
         out.line(0, "{", null);
@@ -1065,7 +1099,7 @@ class Writer {
     }
     code(method, out, problems = this.problems, as, writing = true, called) {
         const context = {
-            checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers,
+            checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers, sharing: this.sharing,
             shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport,
             started: plain => this.started(plain, this.startsOf(plain)) ?? `${plain.struct.name} { }`,
             starts: plain => this.startLines(plain),
@@ -1402,7 +1436,7 @@ class Writer {
         }
         else if (method.kind === "on") {
             const event = method.event === "Started" ? "EarlySpawned"
-                : method.eventChunk && each ? method.event.replace("Chunks.", "Chunks.Chunk") : method.event;
+                : method.eventChunk && each ? method.event.replace("Chunks.", "Chunks.Chunk") : `${method.eventPhysics ? PACKAGE : ""}${method.event}`;
             if (method.changedField) {
                 out.line(0, `${method.isAsync ? "async " : ""}event(${event} purrChange) ${purr}(${params.join(", ")})`, method.node.name);
             }
@@ -1448,20 +1482,19 @@ class Writer {
         out.line(0, "}", null);
     }
     /**
-     * Each behavior tree run in the match: `<Class>_<name>_Run`, a `tree` statement over the class's hidden field.
+     * Each behavior tree run in the match: `<Class>_<name>_Run`, a `tree` statement over the class's hidden field. One more
+     * for each class under it whose steps are other bodies: `<Class>_<name>_Run_<Under>`.
      */
     writeForms() {
         const out = this.out;
         for (const cls of this.classes.all) {
-            const call = (m) => `${this.tree.variant(m, cls, "function").purr}()`;
             const given = `given (mut ${cls.name} purrSelf, Time purrTime)`;
-            for (const bt of cls.behaviorTrees) {
-                if (!bt.used)
-                    continue;
+            for (const { bt, of, run } of cls.behaviorTrees.flatMap(bt => [...bt.runs].map(([of, run]) => ({ bt, of, run })))) {
+                const call = (m) => `${this.tree.step(m, of).purr}()`;
                 const origin = bt.node.name;
                 out.blank();
-                out.name(bt.run, `${cls.name}.${bt.name}.run`, origin);
-                out.line(0, `BehaviorTrees.Status ${bt.run}() ${given}`, origin);
+                out.name(run, `${cls.name}.${bt.name}.run`, origin);
+                out.line(0, `BehaviorTrees.Status ${run}() ${given}`, origin);
                 out.line(0, "{", null);
                 out.line(1, `tree (purrSelf.${bt.place}, purrTime.tick)`, origin);
                 out.line(1, "{", null);
@@ -1483,14 +1516,17 @@ class Writer {
             }
         }
     }
-    /** The member of a wheel that `expr` is or is in (`car.frontLeft.steerAngle`, `wheel.suspensionSpring.spring`). */
-    wheelMemberIn(expr) {
-        if (this.classes.physics !== 3)
+    /** The member of a wheel or an agent that `expr` is or is in (`car.frontLeft.steerAngle`, `wheel.suspensionSpring.spring`). */
+    partMemberIn(expr) {
+        if (this.classes.physics !== 3 && !this.classes.usesAgent)
             return null;
         for (let at = expr; ts.isPropertyAccessExpression(at); at = at.expression) {
             const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(at.expression));
-            if (ownName(this.checker, type.getSymbol()) === "Physics3D.WheelCollider")
-                return at.name.text;
+            const own = ownName(this.checker, type.getSymbol());
+            if (own === "Physics3D.WheelCollider")
+                return { name: at.name.text, of: "wheel" };
+            if (own === "PurrNavMeshAgent")
+                return { name: at.name.text, of: "agent" };
         }
         return null;
     }
@@ -1520,14 +1556,14 @@ class Writer {
                 node.forEachChild(visit);
                 return;
             }
-            const wheel = expr && this.wheelMemberIn(expr);
-            if (wheel) {
-                // Reached from a parameter, an object of the page's or a variable: a wheel is the match's wherever it is
+            const part = expr && this.partMemberIn(expr);
+            if (part) {
+                // Reached from a parameter, an object of the page's or a variable: a wheel or an agent is the match's wherever it is
                 if (write) {
-                    this.problems.push(problemAt("PTS0009", node, `${wheel} is read-only here. Change it in @simulate or store a @local value.`));
+                    this.problems.push(problemAt("PTS0009", node, `${part.name} is read-only here. Change it in @simulate or store a @local value.`));
                 }
-                else if (WHEEL_CHANGES.has(wheel)) {
-                    this.problems.push(problemAt("PTS0007", node, `Call ${wheel} in @simulate: it changes the wheel, which is the match's.`));
+                else if (part.of === "wheel" ? WHEEL_CHANGES.has(part.name) : Object.hasOwn(AGENT_METHODS, part.name)) {
+                    this.problems.push(problemAt("PTS0007", node, `Call ${part.name} in @simulate: it changes the ${part.of}, which is the match's.`));
                 }
             }
             else if (expr && ts.isPropertyAccessExpression(expr)) {
@@ -1667,9 +1703,11 @@ function entityBindingOf(ent) {
         ? { key: s.key, kind: "simulated", simulated: s.cls.name }
         : s.kind === "animator"
             ? { key: s.key, kind: "component", componentName: "Animator.Animated" }
-            : {
-                key: s.key, kind: "component", componentName: s.part && s.tsName === "TilemapCollider" ? s.purr : s.schemaName, ...(s.part ? { part: s.part.kept } : {}),
-            });
+            : s.kind === "agent"
+                ? { key: s.key, kind: "component", componentName: AGENT_COMPONENT }
+                : {
+                    key: s.key, kind: "component", componentName: s.part && s.tsName === "TilemapCollider" ? s.purr : s.schemaName, ...(s.part ? { part: s.part.kept } : {}),
+                });
     const entityViews = ent.slots
         .filter((s) => s.kind === "simulated")
         .map(s => ({

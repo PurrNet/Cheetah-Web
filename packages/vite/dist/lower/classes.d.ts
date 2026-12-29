@@ -4,9 +4,10 @@ import { type AnimatorUse, type SimAnimatorController } from "./animator.js";
 import { Families, type Declared, type Runs } from "./families.js";
 import { FunctionNames, type PType, type Problem, type SimClass, type SimEntity, type SimPlain, type SimStruct, type SimField, type SimMethod } from "./model.js";
 import { type PhysicsDim } from "./physics.js";
+import { type PhysicsSlot } from "./wheels.js";
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
 export declare function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): string | undefined;
-/** A file's text names what the lowering reads: a base of the framework's or a defined entity. */
+/** A file's text names what the lowering reads: a base of the framework's, a defined entity or an animator controller. */
 export declare const SIMULATED_TEXT: RegExp;
 /**
  * A file the lowering reads: one SIMULATED_TEXT finds, or one whose top-level class extends a simulated class of
@@ -51,6 +52,11 @@ export declare class Classes {
     /** A Body's member that is BodySettings' is named (`body.force`, `body.lockRotationX`), so every 3D body has them. */
     usesBodySettings: boolean;
     usesAnimator: boolean;
+    /** Whether the game has a PurrNavMeshAgent anywhere. */
+    usesAgent: boolean;
+    /** Whether the game's code gives an object its ground (`Navigation.setGround`), and each line that asks for the match's, by what it does. */
+    laysGround: boolean;
+    readonly groundAsks: Map<ts.Node, string>;
     private readonly pendingBehaviorTrees;
     /** The static marked @matchResult, whose class declares it, and whether the lowered code sets it. */
     matchResult: SimField | null;
@@ -136,6 +142,8 @@ export declare class Classes {
      * changes, or the object of a plain class one of its methods does.
      */
     changed(n: ts.Node, methods: (name: string) => boolean, plainly?: (method: ts.Node) => boolean): ts.Expression | null;
+    /** Whether TypeScript has `node` as a vector or a rotation, whose methods all give another: a Vec3's add() isn't a Set's. */
+    private isVector;
     /** Whether `e`, in a plain class's method, is the object it's called on or something in it. */
     ownPlace(e: ts.Expression): boolean;
     /** Whether an object of the struct `whole` is one of `part`, or has one in it. */
@@ -181,14 +189,28 @@ export declare class Classes {
     private rootMotion;
     private movesByRoot;
     private findAnimatorController;
-    /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
+    private readonly bodies;
+    private spawnedAlone;
+    /** The bodies of `cls`'s objects, those of the classes under it too: `some` where other objects of it have none. */
+    private bodiesOf;
+    /** The classes the game spawns by themselves, `Spin.spawn()`: an entity with a Transform and no body. */
+    private alone;
+    /** The dimension of the physics body that objects of `cls` have, of it or of a class under it: null where none has one. */
     bodyDimFor(cls: SimClass): PhysicsDim | null;
+    /** Whether some objects of `cls` have a body and others don't, so that only each object says where its place is. */
+    bodyOnSome(cls: SimClass): boolean;
+    /** Whether an entity can't be under another as one of `cls`: every one has a body, or one that `cls` itself is on does. */
+    noParentFor(cls: SimClass): boolean;
     private scanPhysics;
     /** What the simulated files name of a Body that isn't its Body component's: a component the body must have to say it. */
     private scanBodies;
     /** Keep the direct local pose fast path when no simulated method can parent an entity. */
     private scanMatchFeatures;
     private findEntity;
+    /** Refuses an agent whose object isn't its to move: a dynamic body's, which the physics step moves, or a 2D one's. */
+    private walks;
+    /** What's wrong with the agent of an entity with a `body`, by what defineEntity or a spawn gives the two; null for nothing. */
+    agentsBody(name: string, agent: ReadonlyMap<string, ts.Expression>, body: PhysicsSlot, options: ReadonlyMap<string, ts.Expression>): string | null;
     /**
      * A physics component's options, as `new Physics3D.BoxCollider({ size, friction: 1 })` writes them, or with a constant
      * of them put in (`{ ...WHEEL, center }`): each by its name, a later one in an earlier one's place.
@@ -270,11 +292,8 @@ export declare class Classes {
      * with no child) is purrc's to say.
      */
     private treeNode;
-    /**
-     * What a tree of `cls` runs is its class's own methods: an override under it wouldn't run, so it's
-     * refused. So is a method with the name of its Run, which is the class's in the match and would be written twice.
-     */
-    private formMethods;
+    /** A method with the name of a tree's Run, which is the class's in the match and would be written twice. */
+    private formName;
     /** A field of @purrnet/cheetah's `own` type, by its type or its value's. */
     private isOwnTyped;
 }

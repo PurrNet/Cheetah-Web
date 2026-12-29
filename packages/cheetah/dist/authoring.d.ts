@@ -624,7 +624,8 @@ export interface SimulatedHost {
     ownerOf(entity: object): number;
     isOwner(entity: object): boolean;
     isAlive(entity: object): boolean;
-    sendCommand(command: Command, values: Record<string, unknown>, entity: object): void;
+    /** `entity`: none for a static one. */
+    sendCommand(command: Command, values: Record<string, unknown>, entity?: object): void;
     /**
      * Starts the game's worker `worker` with `values`, by their names in the game, at `priority` (0 normal, 1 urgent,
      * 2 background); `asking` names the call in messages, and `written` each value as the method declares it, where

@@ -149,7 +149,7 @@ export declare class Values {
     private readonly holders;
     private readonly families;
     constructor(types: readonly SchemaType[], shapes: readonly SchemaShape[], enums: readonly SchemaEnum[], flags: readonly string[], options?: boolean | ValuesOptions);
-    /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
+    /** User enums are top-level, and PathStatus is TypeScript's own. Other packages' types such as Box3D.BodyType keep their names. */
     private typescriptEnum;
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet: FramePacket, type: number, at: number): Record<string, unknown>;

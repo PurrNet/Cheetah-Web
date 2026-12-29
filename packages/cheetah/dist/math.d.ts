@@ -77,8 +77,10 @@ export declare class Quat {
     static axisAngle(axis: Vec3, angle: f32): Quat;
     /** Rotates about z, then x, then y, in radians (Unity's order). */
     static euler(x: f32, y: f32, z: f32): Quat;
-    /** The rotation that faces +z along `forward`, with +y toward `up`. */
+    /** The rotation that faces +z along `forward`, with +y toward `up`. Along `up` itself, it's the shortest turn from +z. */
     static lookRotation(forward: Vec3, up?: Vec3): Quat;
+    /** The shortest turn from +z to `f`, which has length 1 and isn't -z. */
+    private static shortest;
     /** Applies `q`'s rotation, then this one. */
     mul(q: Quat): Quat;
     /** `v` rotated by this. */

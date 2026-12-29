@@ -285,9 +285,9 @@ export class Values {
         this.recordReaders = new Array(types.length);
         this.structReaders = new Array(types.length);
     }
-    /** User enums are top-level. Package types such as Box3D.BodyType keep their names. */
+    /** User enums are top-level, and PathStatus is TypeScript's own. Other packages' types such as Box3D.BodyType keep their names. */
     typescriptEnum(type) {
-        return this.simulated && !type.includes(".");
+        return this.simulated && (!type.includes(".") || type === "Navigation.PathStatus");
     }
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet, type, at) {

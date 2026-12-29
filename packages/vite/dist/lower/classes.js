@@ -2,8 +2,9 @@
 // @purrnet/cheetah's Simulated or Input, its fields and methods, with what's refused at its place.
 import ts from "@typescript/typescript6";
 import { animatedClasses, parseAnimatorController, sanitizeIdent, } from "./animator.js";
+import { AGENT_COMPONENT } from "./agents.js";
 import { Families, isNull } from "./families.js";
-import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CAR_DRIVE, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, articled, CARRIED, docOf, FunctionNames, problemAt, purrType, purrWord, sameType, schemaName, spoken, holdsText, holdsWheel, WHEEL, } from "./model.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CAR_DRIVE, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_GROUND, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, articled, CARRIED, docOf, PACKAGE, FunctionNames, problemAt, purrType, purrWord, sameType, schemaName, spoken, AGENT, holdsText, holdsPart, WHEEL, } from "./model.js";
 import { PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, physicsComponentSpec, } from "./physics.js";
 import { isWheel, trackedStruct, WHEEL_STRUCTS, wheelsOf, wheelStruct } from "./wheels.js";
 import { BUILTIN, ENGINE, WORDS } from "./words.g.js";
@@ -21,7 +22,7 @@ const GUESSES = new Map([
 /** What @accumulate adds up. */
 const ADDS_UP = new Set(["float", "int", "bool", "vec2", "vec3", "int3"]);
 /** Where @purrnet/cheetah's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation)\.(?:d\.ts|ts)$/;
+const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation|nav-agent)\.(?:d\.ts|ts)$/;
 /** Whether `node` is in a file of the game's own. */
 function isGames(node) {
     const file = node.getSourceFile();
@@ -42,8 +43,8 @@ export function ownName(checker, symbol) {
         return `${parent.name}.${symbol.name}`;
     return symbol.name;
 }
-/** A file's text names what the lowering reads: a base of the framework's or a defined entity. */
-export const SIMULATED_TEXT = /\b(Simulated|Input|MatchEvent|defineEntity)\b|@(?:command|native)\b/;
+/** A file's text names what the lowering reads: a base of the framework's, a defined entity or an animator controller. */
+export const SIMULATED_TEXT = /\b(Simulated|Input|MatchEvent|defineEntity|AnimatorController)\b|@(?:command|native)\b/;
 /**
  * A file the lowering reads: one SIMULATED_TEXT finds, or one whose top-level class extends a simulated class of
  * another file (`class Coin extends Pickup`), which names none of those words.
@@ -114,6 +115,11 @@ export class Classes {
     /** A Body's member that is BodySettings' is named (`body.force`, `body.lockRotationX`), so every 3D body has them. */
     usesBodySettings = false;
     usesAnimator = false;
+    /** Whether the game has a PurrNavMeshAgent anywhere. */
+    usesAgent = false;
+    /** Whether the game's code gives an object its ground (`Navigation.setGround`), and each line that asks for the match's, by what it does. */
+    laysGround = false;
+    groundAsks = new Map();
     pendingBehaviorTrees = [];
     /** The static marked @matchResult, whose class declares it, and whether the lowered code sets it. */
     matchResult = null;
@@ -428,7 +434,7 @@ export class Classes {
     }
     /** Why the field `field` of the struct `name` can't be of `type`, or null where it can. */
     structCantHold(name, field, type) {
-        return !STRUCT_HOLDS.includes(type.k) || holdsWheel(type) || (type.k === "shared" && this.shared.components.has(type.name))
+        return !STRUCT_HOLDS.includes(type.k) || holdsPart(type) || (type.k === "shared" && this.shared.components.has(type.name))
             ? `A struct can't hold ${spoken(type)}. ${name}.${field} can be a number, boolean, string, vector, Quat, ` +
                 "PlayerID, enum, entity reference, list, Map, Set or another struct."
             : null;
@@ -604,7 +610,7 @@ export class Classes {
             const read = () => p.type ? this.typeOfNode(p.type, named)
                 : p.initializer ? this.typeOfType(this.checker.getTypeAtLocation(p.initializer), named) : null;
             const type = read();
-            if (!type || holdsWheel(type) || type.k === "physicsComp") {
+            if (!type || holdsPart(type) || type.k === "physicsComp") {
                 struct.broken = true;
                 if (this.problems.length === before)
                     refuse("PTS0001", named, `${named.text} needs a type the match can hold, like : f32 or : Vec3.`);
@@ -754,7 +760,12 @@ export class Classes {
         if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression))
             return null;
         const plain = this.plainRuns(n.expression.name);
-        return (plain ? plain.cases.some(c => plainly(c.body)) : methods(n.expression.name.text)) ? n.expression.expression : null;
+        return (plain ? plain.cases.some(c => plainly(c.body)) : methods(n.expression.name.text) && !this.isVector(n.expression.expression)) ? n.expression.expression : null;
+    }
+    /** Whether TypeScript has `node` as a vector or a rotation, whose methods all give another: a Vec3's add() isn't a Set's. */
+    isVector(node) {
+        const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+        return ["Vec2", "Vec3", "Quat"].includes(ownName(this.checker, type.getSymbol()) ?? "");
     }
     /** Whether `e`, in a plain class's method, is the object it's called on or something in it. */
     ownPlace(e) {
@@ -1017,14 +1028,49 @@ export class Classes {
             }
         }
     }
-    /** Which physics body dimension (if any) a Simulated class is composed with in a `defineEntity` bundle. */
-    bodyDimFor(cls) {
-        for (const ent of this.entities) {
-            if (ent.hasBody && ent.physics && ent.slots.some(s => s.kind === "simulated" && s.cls === cls)) {
-                return ent.physics;
+    bodies = new Map();
+    spawnedAlone = null;
+    /** The bodies of `cls`'s objects, those of the classes under it too: `some` where other objects of it have none. */
+    bodiesOf(cls) {
+        const known = this.bodies.get(cls);
+        if (known)
+            return known;
+        const under = (c) => !!c && (c === cls || under(c.base));
+        const on = this.entities.filter(ent => ent.slots.some(s => s.kind === "simulated" && under(s.cls)));
+        const dim = on.find(ent => ent.hasBody && ent.physics)?.physics ?? null;
+        const found = { dim, some: dim !== null && (on.some(ent => !ent.hasBody) || [...this.alone()].some(under)) };
+        this.bodies.set(cls, found);
+        return found;
+    }
+    /** The classes the game spawns by themselves, `Spin.spawn()`: an entity with a Transform and no body. */
+    alone() {
+        if (this.spawnedAlone)
+            return this.spawnedAlone;
+        const alone = this.spawnedAlone = new Set();
+        const visit = (node) => {
+            if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "spawn") {
+                const cls = this.classOf(this.checker.getSymbolAtLocation(node.expression.expression));
+                if (cls)
+                    alone.add(cls);
             }
-        }
-        return null;
+            node.forEachChild(visit);
+        };
+        for (const file of this.files)
+            visit(file);
+        return alone;
+    }
+    /** The dimension of the physics body that objects of `cls` have, of it or of a class under it: null where none has one. */
+    bodyDimFor(cls) {
+        return this.bodiesOf(cls).dim;
+    }
+    /** Whether some objects of `cls` have a body and others don't, so that only each object says where its place is. */
+    bodyOnSome(cls) {
+        return this.bodiesOf(cls).some;
+    }
+    /** Whether an entity can't be under another as one of `cls`: every one has a body, or one that `cls` itself is on does. */
+    noParentFor(cls) {
+        const { dim, some } = this.bodiesOf(cls);
+        return dim !== null && (!some || this.entities.some(ent => ent.hasBody && ent.slots.some(s => s.kind === "simulated" && s.cls === cls)));
     }
     scanPhysics(node) {
         if (ts.isIdentifier(node) && (node.text === "Physics3D" || node.text === "Physics2D" || node.text === "PurrMeshCollider")) {
@@ -1197,6 +1243,23 @@ export class Classes {
                         slots.push({ key, kind: "animator", options, node: prop });
                         continue;
                     }
+                    if (own === "PurrNavMeshAgent") {
+                        const options = new Map();
+                        const args = val.arguments ?? [];
+                        if (slots.some(s => s.kind === "agent")) {
+                            this.problems.push(problemAt("PTS0008", val, `${name} can only have one PurrNavMeshAgent. Remove one.`));
+                            continue;
+                        }
+                        if (args.length > 1) {
+                            this.problems.push(problemAt("PTS0002", val, "new PurrNavMeshAgent(...) takes at most one options object"));
+                            continue;
+                        }
+                        if (args.length === 1 && !this.optionsOf(args[0], "PurrNavMeshAgent", options))
+                            continue;
+                        this.usesAgent = true;
+                        slots.push({ key, kind: "agent", options, node: prop });
+                        continue;
+                    }
                     const spec = physicsComponentFromOwn(own);
                     if (spec) {
                         this.usePhysics(spec.dim, val);
@@ -1227,6 +1290,7 @@ export class Classes {
                 this.problems.push(problemAt("PTS0004", val, `${name}.${key} must be a Simulated class or a physics component, like new Physics3D.Body(...)`));
             }
             this.parted(name, obj, slots);
+            this.walks(name, slots);
             const entity = {
                 name, node: decl, statement: node, file, doc: docOf(node),
                 slots, physics: entityDim, hasBody,
@@ -1234,6 +1298,29 @@ export class Classes {
             this.entities.push(entity);
             this.byEntityNode.set(decl, entity);
         }
+    }
+    /** Refuses an agent whose object isn't its to move: a dynamic body's, which the physics step moves, or a 2D one's. */
+    walks(name, slots) {
+        const agent = slots.find((s) => s.kind === "agent");
+        const body = slots.find((s) => s.kind === "physics" && s.tsName === "Body");
+        if (!agent || !body)
+            return;
+        const problem = this.agentsBody(name, agent.options, body, body.options);
+        if (problem)
+            this.problems.push(problemAt("PTS0004", agent.node, problem));
+    }
+    /** What's wrong with the agent of an entity with a `body`, by what defineEntity or a spawn gives the two; null for nothing. */
+    agentsBody(name, agent, body, options) {
+        if (body.dim === 2) {
+            return `A PurrNavMeshAgent walks ground in 3D, and ${name}'s ${body.key} is a Physics2D.Body. In a 2D game, ask Navigation.findPath for the way and move the body along it.`;
+        }
+        const type = options.get("type"), moves = agent.get("updatePosition");
+        if (moves && moves.kind !== ts.SyntaxKind.TrueKeyword)
+            return null;
+        if (type && this.constantText(type) !== "dynamic")
+            return null;
+        return `${name}'s ${body.key} is a dynamic Body, which the physics moves, so its PurrNavMeshAgent can't move it too. Give the Body type: "kinematic", ` +
+            "or give the agent updatePosition: false and move the body by its desiredVelocity.";
     }
     /**
      * A physics component's options, as `new Physics3D.BoxCollider({ size, friction: 1 })` writes them, or with a constant
@@ -1405,7 +1492,7 @@ export class Classes {
             const names = entities.map(e => e.name).join(" and ");
             const other = entities.flatMap(ent => ent.slots.filter(s => s.key === p.name).map(s => ({ ent, s })))[0];
             const wrong = other
-                ? `${other.ent.name}.${p.name} is ${other.s.kind === "simulated" ? `the class ${other.s.cls.name}` : other.s.kind === "animator" ? "a PurrAnimator"
+                ? `${other.ent.name}.${p.name} is ${other.s.kind === "simulated" ? `the class ${other.s.cls.name}` : other.s.kind === "animator" ? "a PurrAnimator" : other.s.kind === "agent" ? "a PurrNavMeshAgent"
                     : `a Physics${other.s.dim}D.${other.s.tsName}`}, not a wheel.`
                 : `${names} ${entities.length > 1 ? "have" : "has"} no wheel named ${p.name}.`;
             this.problems.push(problemAt("PTS0004", p.node, has ? `${wrong} ${has}. Name the parameter as one of them.`
@@ -1463,7 +1550,7 @@ export class Classes {
                                 this.problems.push(problemAt("PTS0004", arg, `${written}(Stages.Physics) needs Physics3D or Physics2D, and this game uses neither`));
                                 continue;
                             }
-                            add(["PhysicsStages.Step"]);
+                            add([`${PACKAGE}PhysicsStages.Step`]);
                             continue;
                         }
                         if (stage === "Animation") {
@@ -1854,9 +1941,13 @@ export class Classes {
             this.problems.push(problemAt("PTS0001", node.name, `${spoken(type)} can't be a field. Handle events with @on and take inputs as a @simulate parameter.`));
             return;
         }
-        if (holdsWheel(type)) {
-            this.problems.push(problemAt("PTS0001", node.name, `${name} can't keep a wheel: it's a part of its car. Ask for it by its name where you use it, ` +
-                "like drive(frontLeft: Physics3D.WheelCollider), or keep the car and use car.frontLeft."));
+        const part = holdsPart(type);
+        if (part) {
+            this.problems.push(problemAt("PTS0001", node.name, part === "wheel"
+                ? `${name} can't keep a wheel: it's a part of its car. Ask for it by its name where you use it, ` +
+                    "like drive(frontLeft: Physics3D.WheelCollider), or keep the car and use car.frontLeft."
+                : `${name} can't keep an agent: it's its entity's. Ask for this entity's where you use it, like chase(agent: PurrNavMeshAgent), ` +
+                    "or keep the other entity's own class and call a method of it."));
             return;
         }
         if (type.k === "rayHit") {
@@ -1925,7 +2016,8 @@ export class Classes {
         switch (type.k) {
             case "entity":
             case "defined":
-            case "wheel": return { at, type };
+            case "wheel":
+            case "agent": return { at, type };
             case "list":
             case "set": return this.objectIn(type.of, seen, at);
             case "map": return this.objectIn(type.key, seen, at) ?? this.objectIn(type.value, seen, at);
@@ -2037,7 +2129,7 @@ export class Classes {
             const family = rest.length > 1 ? this.oneFamily(rest, node) : undefined;
             if (rest.length === 1 || family !== undefined) {
                 const one = family !== undefined ? family : this.typeOfNode(rest[0], at);
-                if (one && (one.k === "entity" || one.k === "rayHit" || one.k === "defined" || one.k === "wheel"))
+                if (one && (one.k === "entity" || one.k === "rayHit" || one.k === "defined" || one.k === "wheel" || one.k === "agent"))
                     return one;
                 if (one?.k === "struct" && one.of.family) {
                     if (!node.types.some(t => t.kind === ts.SyntaxKind.UndefinedKeyword))
@@ -2077,6 +2169,10 @@ export class Classes {
                 case "Navigation.Path": return NAV_PATH;
                 case "Navigation.Hit": return NAV_HIT;
                 case "Navigation.NearestPoint": return NAV_NEAREST;
+                case "Navigation.GroundPoint": return NAV_GROUND;
+                case "PurrNavMeshAgent":
+                    this.usesAgent = true;
+                    return AGENT;
                 case "Chunk":
                 case "Chunks.Loading":
                 case "Chunks.Unloading": return CHUNK;
@@ -2239,6 +2335,10 @@ export class Classes {
             return NAV_HIT;
         if (own === "Navigation.NearestPoint")
             return NAV_NEAREST;
+        if (own === "Navigation.GroundPoint")
+            return NAV_GROUND;
+        if (own === "PurrNavMeshAgent")
+            return AGENT;
         if (own === "Chunk")
             return CHUNK;
         if (own === "Audience")
@@ -2790,7 +2890,7 @@ export class Classes {
                         `or an enum's member. Pass ${p.name.text} at the call instead.`));
                     return;
                 }
-                if (!CARRIED.includes(type.k) || holdsWheel(type)) {
+                if (!CARRIED.includes(type.k) || holdsPart(type)) {
                     this.problems.push(problemAt("PTS0001", p.name, `A @viewCall can't take ${p.name.text}: ${spoken(type)}. It takes numbers, booleans, strings, vectors, enums, ` +
                         `entities, players, structs and lists of them. Pass those, and read the rest inside ${name}.`));
                     return;
@@ -2805,6 +2905,15 @@ export class Classes {
             }
             if (type.k === "wheel" && takesComponents) {
                 params.push({ name: p.name.text, node: p, type, component: "physics", part: `PurrWheel_${p.name.text}` });
+                return;
+            }
+            if (type.k === "agent" && takesComponents) {
+                if (seenComps.has(AGENT_COMPONENT)) {
+                    this.problems.push(problemAt("PTS0008", p, `${name} takes PurrNavMeshAgent twice. Remove one.`));
+                    return;
+                }
+                seenComps.add(AGENT_COMPONENT);
+                params.push({ name: p.name.text, node: p, type, component: "agent" });
                 return;
             }
             if (type.k === "animator" && takesComponents) {
@@ -2840,7 +2949,7 @@ export class Classes {
                     ? ` For a part of this entity, put ${name} on ${type.of.name} and use this.`
                     : "";
                 this.problems.push(problemAt("PTS0002", p, `The caller supplies ${p.name.text}. Write ${p.name.text}: ${p.type.getText()} and pass it to ${name}.${fix} ` +
-                    "Only physics components, PurrAnimator and a final sender?: Sender are injected into a @command."));
+                    "Only physics components, PurrAnimator, PurrNavMeshAgent and a final sender?: Sender are injected into a @command."));
                 return;
             }
             if (type.k === "chunk" && kind === "on" && eventChunk && i === 0) {
@@ -2926,8 +3035,10 @@ export class Classes {
                     return;
                 }
             }
-            if (kind !== "helper" && holdsWheel(type)) {
-                this.problems.push(problemAt("PTS0004", p, `${name} can't take ${spoken(type)}. Ask for each wheel by its name, like frontLeft: Physics3D.WheelCollider.`));
+            if (kind !== "helper" && holdsPart(type)) {
+                this.problems.push(problemAt("PTS0004", p, holdsPart(type) === "wheel"
+                    ? `${name} can't take ${spoken(type)}. Ask for each wheel by its name, like frontLeft: Physics3D.WheelCollider.`
+                    : `${name} can't take ${spoken(type)}. Ask for this entity's own agent, like agent: PurrNavMeshAgent.`));
                 return;
             }
             params.push({ name: p.name.text, node: p, type });
@@ -3039,8 +3150,8 @@ export class Classes {
             const root = this.treeNode(node.initializer, cls, leaves);
             if (!root)
                 continue;
-            cls.behaviorTrees.push({ owner: cls, name, node, place: `purrTree_${name}`, run: this.functions.of(`${cls.name}_${name}_Run`, `${cls.name}.${name}.run`), root, leaves, used: false });
-            this.formMethods(cls, name, new Set(leaves));
+            cls.behaviorTrees.push({ owner: cls, name, node, place: `purrTree_${name}`, run: this.functions.of(`${cls.name}_${name}_Run`, `${cls.name}.${name}.run`), root, leaves, runs: new Map() });
+            this.formName(cls, name);
         }
     }
     /**
@@ -3070,8 +3181,10 @@ export class Classes {
                 && ts.isPropertyAccessExpression(body.expression) && ts.isIdentifier(body.expression.expression)
                 && body.expression.expression.text === pname) {
                 const mname = body.expression.name.text;
-                const method = agent.methods.find(m => m.name === mname && !m.isStatic && m.kind === "helper" && m.params.length === 0 && m.returns.k === "behaviorStatus");
-                if (method) {
+                let method;
+                for (let c = agent; c && !method; c = c.base)
+                    method = c.methods.find(m => m.name === mname && !m.isStatic);
+                if (method?.kind === "helper" && method.params.length === 0 && method.returns.k === "behaviorStatus") {
                     if (!leaves.includes(method))
                         leaves.push(method);
                     return { head: "", leaf: method, children: [], node: expr };
@@ -3109,28 +3222,11 @@ export class Classes {
         }
         return no(expr, "Expected a BehaviorTree node: selector, sequence, inverter, succeeder, repeat, cooldown, wait or g => g.method()");
     }
-    /**
-     * What a tree of `cls` runs is its class's own methods: an override under it wouldn't run, so it's
-     * refused. So is a method with the name of its Run, which is the class's in the match and would be written twice.
-     */
-    formMethods(cls, name, methods) {
+    /** A method with the name of a tree's Run, which is the class's in the match and would be written twice. */
+    formName(cls, name) {
         const clash = cls.methods.find(m => m.name === `${name}_Run`);
         if (clash) {
             this.problems.push(problemAt("PTS0004", clash.node.name, `${cls.name}.${clash.name} has the name of ${name}'s own function in the match. Rename one of them.`));
-        }
-        for (const under of this.all) {
-            let above = under.base;
-            while (above && above !== cls)
-                above = above.base;
-            if (!above)
-                continue;
-            for (const m of methods) {
-                const over = under.methods.find(x => x.name === m.name && !x.isStatic);
-                if (!over)
-                    continue;
-                this.problems.push(problemAt("PTS0004", over.node.name, `${cls.name}.${name} runs ${cls.name}'s own ${m.name}: this override wouldn't run there. ` +
-                    `Give ${under.name}'s method its own name.`));
-            }
         }
     }
     /** A field of @purrnet/cheetah's `own` type, by its type or its value's. */

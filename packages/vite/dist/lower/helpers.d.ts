@@ -76,25 +76,34 @@ export declare class Helpers {
      * or through those it calls (`self.parts[0]!.go(...)`): the object is out of it for the call, and is put back over that.
      */
     changesKept(method: ts.Node, kept: ts.Symbol): ts.Node | null;
-    /** How far in what `kept` holds the change `n` is: 1 for one of itself (a push, an element replaced), 2 for one in an element. 0: it's none, or gives it another whole. */
+    /** How far in what `kept` holds the change `n` is: 1 for one of itself (a push, an element replaced), 2 for one in an element. 0: it's none, or gives it another whole. `path`: only one in what is there in it (changedAt). */
     private changedIn;
+    /** Where in what `kept` holds the change `n` is, from `kept`: a field's name, "[]" for an element, "()" for a method that changes what it's called on. Null where it's none. */
+    private changedAt;
     /** Whether running `method` may change what `kept` holds, at least this deep in it (changedIn), or give it another whole (0). */
     private reachesIn;
     /** Whether `n` is `kept = ...`. */
     private gives;
     private readonly changing;
+    /** Every change in the game's code of what `kept` holds, and each `kept = ...` (0 deep). */
+    private changesOf;
+    /**
+     * What changes the object at `path` in what the field `kept` holds, anywhere in the game's code, where it may run once
+     * `since` has: what fills a new object's own field as that spawns runs before any other code.
+     */
+    changesAt(kept: ts.Symbol, path: readonly string[], since: ts.Node): ts.Node | null;
     /**
      * What changes the field `kept` while a method waits, as any of the game's code may run then: at least this deep in it
      * (changedIn), or giving it another whole (0). A method's own variables are changed by no other code.
      */
-    whileWaiting(kept: ts.Symbol, least: number, counts?: (_: ts.Node, deep: number) => boolean): ts.Node | null;
+    whileWaiting(kept: ts.Symbol, least: number, counts?: (_: ts.Node, deep: number) => boolean, path?: readonly string[]): ts.Node | null;
     /** Whether `n` fills a field of its own object as that spawns, before any method of it could wait: `@on(Events.Spawned) fill() { this.items.push(1); }`. */
     private setsUp;
     /**
      * What in `root` changes what `kept` holds (reachesIn), itself, by what it calls, or by a wait, while which other code
-     * does. No `kept` is one that the caller changes: every wait.
+     * does. No `kept` is one that the caller changes: every wait. `path`: only what is there in it (changedAt).
      */
-    changesIn(root: ts.Node, kept: ts.Symbol | null, least: number): ts.Node[];
+    changesIn(root: ts.Node, kept: ts.Symbol | null, least: number, path?: readonly string[]): ts.Node[];
     /**
      * Where `name`, a copy the match has of what `kept` holds, is read in `root` once that may have changed: TypeScript's
      * is the one that changed. `least`: 2 where it's an element of it, 1 where it's the whole.
@@ -146,6 +155,10 @@ export declare class Helpers {
     private handedOn;
     /** Where the value `n` names goes: true into a place that keeps it, or the parameters it is handed to, or null where it's only read. */
     private goes;
+    /** The game's own methods, or the constructor or the getter, that `call` may run: none for JavaScript's and the framework's. */
+    callees(call: ts.CallExpression | ts.NewExpression | ts.PropertyAccessExpression): readonly ts.Node[];
+    /** Whether `node` calls one of the game's own methods or waits: other code runs in it. */
+    leaves(node: ts.Node): boolean;
     /**
      * Whether `n`, a variable or a parameter with an object of a plain class, may be given away where it is written: null
      * where it is neither, else the next use of it that may run after, which would be of the one that was given. Asking
@@ -182,4 +195,6 @@ export declare class Helpers {
 }
 /** A literal, or what's worked out of literals alone: simulated code has it where it's read. */
 export declare function isConstant(classes: Classes, node: ts.Expression): boolean;
+/** Whether `n` is only asked whether it is there, or of which class: `n === null`, `if (n)`, `n instanceof Hunt`. */
+export declare function onlyAsked(n: ts.Node): boolean;
 //# sourceMappingURL=helpers.d.ts.map

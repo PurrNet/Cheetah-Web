@@ -3,6 +3,7 @@ import { type Classes } from "./classes.js";
 import { type Problem, type PType, type Shown, type SimClass, type SimEntity, type SimMethod, type SimPlain, type SimStruct } from "./model.js";
 import { Out } from "./out.js";
 import { type Helpers } from "./helpers.js";
+import { type Sharing } from "./sharing.js";
 import type { Dispatch, Picked, Tree, Variant } from "./tree.js";
 /** None, read, written. */
 export type Access = 0 | 1 | 2;
@@ -57,6 +58,7 @@ export interface Context {
     readonly classes: Classes;
     readonly tree: Tree;
     readonly helpers: Helpers;
+    readonly sharing: Sharing;
     /** Each `View(...)` call of a class's, numbered in the order they're written. */
     readonly shownIndex: ReadonlyMap<ts.CallExpression, number>;
     /** The functions of SUPPORT the game's code calls, which the writer adds once. */
@@ -105,7 +107,8 @@ export declare class Code {
     /** Its `View(() => ...)`s, as lowered. */
     readonly shown: Shown[];
     private readonly scopes;
-    private readonly pendingSpawns;
+    /** The variables and the fields (`this.puck`) that name what this code has just spawned, until it waits. */
+    private pendingSpawns;
     private temps;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     private statementCall;
@@ -190,6 +193,16 @@ export declare class Code {
     private switchStatement;
     private branch;
     private scoped;
+    /** Code that may not have run: what it spawned or waited for says nothing of the lines after it. */
+    private apart;
+    /** What a variable or a field of this entity names from now on: `value`, which may be just spawned. */
+    private nowNames;
+    /** `this.puck`, as pendingSpawns has it. */
+    private ownFieldKey;
+    /** With what `place` names, where that is just spawned. */
+    private named;
+    /** What runs an entity's own code before its @on(Events.EarlySpawned) has: refused of one this code has just spawned. */
+    private tooEarly;
     private variable;
     /** Whether a variable is ever changed after it's declared: assigned, or a list/map/set of it changed in place. */
     private assigned;
@@ -268,14 +281,16 @@ export declare class Code {
      * it. `of`: the class of another object it was asked of.
      */
     private body2dPose;
+    /** The place of an object of `of`, some of which have a body, to set. */
+    private eitherPose;
+    /** ...to read. */
+    private eitherPoseRead;
     /** Pose target (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
     private selfPoseTarget;
     /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when physics-backed, else Transform. */
     private selfPoseRead;
     /** Checks whether `expr` evaluates to a `defined` entity handle without throwing on non-defined targets. */
     private tryDefinedExpr;
-    /** A write to a part of an entity this code has just spawned, which is only there once the code is over. */
-    private queuedWrite;
     /** Why a field a step leaves can't be set. */
     private leftByStep;
     /** The entity of the collider a parameter asks for by its name: kept by this entity's component, or handed to a function. */
@@ -302,6 +317,17 @@ export declare class Code {
     private wheelBody;
     /** This entity's Body, to read. */
     private ownBody;
+    /** Whether TypeScript has `node` as an agent. */
+    private isAgent;
+    private agentMember;
+    /** What asks or changes the agent of the entity `code` names, in a function of its own. */
+    private agentFunction;
+    /** `agent.speed`, `dog.agent.remainingDistance`: read of this entity's own, which the method has in hand (`Local`), or another's. */
+    private agentProperty;
+    /** `agent.speed = 5`, `dog.agent.destination = home`, `agent.areaMask |= 1 << 3`. False for what is no agent's. */
+    private agentAssignment;
+    /** `agent.setDestination(goal)`, `dog.agent.warp(home)`. */
+    private agentMethod;
     /** A new wheel, `Box3D.Wheel { ... }`: what defineEntity says of it, then what spawn does, a curve's or a spring's field by field. */
     private wheelComponent;
     /** `sidewaysFriction: { stiffness: 1.5 }`: the fields it gives, over those given before. */
@@ -336,8 +362,10 @@ export declare class Code {
     private textLiteral;
     /** `node`'s value as text shows it (in a template, joined by +, String(x)): text, a number or a boolean. */
     private asText;
-    /** `[1, 2]`, `[]` where the list's type is known, and `[...items]`: a copy of a list. */
+    /** `[1, 2]`, `[]` where the list's type is known, `[...items]`, a copy of a list, and `[...items, 3]`. */
     private listLiteral;
+    /** `[...items, 3]`: a new list of all of them, in the order they're written, which `[...items]` alone gives the type of. */
+    private listJoined;
     /** What reads a list where it's written: `[1, 2].includes(x)`, `[a, b][i]`, `for (const x of [a, b])`. Null for one put in a place. */
     private readBy;
     /**
@@ -367,6 +395,9 @@ export declare class Code {
     private ownersOf;
     /** The lists whose structs a list has, itself the first: `this.cells` of `this.cells.filter(...)` and of a const of that. */
     private listsOf;
+    private readonly giving;
+    /** ...of what the game's own method gives: `this.cells` of `this.low()`, which returns `this.cells.filter(...)`. */
+    private listsGiven;
     /** What a place is by, whatever it's of: `this.cells`' field, a variable. */
     private placeName;
     /**
@@ -374,7 +405,7 @@ export declare class Code {
      * that changed, and the match's is a copy from before. Refuses a copy read once what it's of may have changed.
      */
     private unchangedFrom;
-    /** The list whose structs `node`'s list has too, in TypeScript: `[...cells]` and `cells.filter(...)` of `cells`. */
+    /** The list whose structs `node`'s list has too, in TypeScript: `[...cells]`, `[...cells, more]` and `cells.filter(...)` of `cells`. */
     private sharedFrom;
     /** A statement that changes a list where it is: push, pop, splice, sort, `length = 0`. */
     private listChange;
@@ -399,6 +430,10 @@ export declare class Code {
     private holdsMapValue;
     /** A value put in a list (push, splice, a literal's item): a struct is new there, or a copy written as one. */
     private stored;
+    /** Refuses a new list or struct of `type` with objects in it that another place has too, once anything changes one (Sharing). */
+    private notHalved;
+    /** ...given as the parameter `at` of what `e`'s call may run, `bodies`. */
+    private notHalvedGiven;
     /**
      * The argument `e` for the parameter `at` of what a call may run, `bodies`: where one keeps an object of a plain class
      * (`changeState(next)`), it is given up here, as it would be the same one in two places.
@@ -529,15 +564,20 @@ export declare class Code {
     /** ...as the field of a physics component keeps it. */
     private renderPhysicsField;
     private renderPhysicsComponent;
-    /** Evaluates a compile-time constant TilemapCollider into greedy-merged `Box { ... }` Purr strings. */
-    private tilemapBoxes;
+    /**
+     * Evaluates a compile-time constant TilemapCollider into `Box { ... }` and `Chain { ... }` Purr strings. Boxes side by
+     * side have seams that what slides over them catches on, so a level's surface is its outline, in chains, which have
+     * none; its boxes are inside of that, where the tiles are solid still. A chain is no trigger and doesn't meet another,
+     * so the tiles of a trigger, and of a body that isn't static or kinematic, are boxes alone, whole.
+     */
+    private tilemapShapes;
     private unwrapConst;
     private constNumber;
     private constVec2;
     private constBoolArray;
     /** Resolves an `EntityTarget` expression (`this`, `crate`, `body`, `floor`, `e.other`) to a Purr `Entity` expression. */
     private entityTargetCode;
-    /** Resolves `options.ignore` to a Purr `Body` value (`body`, `purrWorld.Get<Body>(...)`, or `default`). */
+    /** Resolves `options.ignore` to a Purr `Body` value (`body`, `purrWorld.Get<${PACKAGE}Body>(...)`, or `default`). */
     private ignoreBodyCode;
     /** Parses a shape expression (`new Physics3D.SphereCollider({ radius: 2 })` or a collider component parameter). */
     private physicsShapeArg;
@@ -547,7 +587,7 @@ export declare class Code {
     private queryRewind;
     /** `Physics3D.raycast / raycastAll / cast / castAll / sweep / sweepAll / overlap / inside` & `Physics2D.*` equivalents. */
     private physicsQuery;
-    /** `Physics3D.distanceJoint(a, b, opts?)` -> `Spawn(Joint { a = ..., b = ..., ... }, DistanceJoint { ... })`. */
+    /** `Physics3D.distanceJoint(a, b, opts?)` -> `Spawn(${PACKAGE}Joint { a = ..., b = ..., ... }, DistanceJoint { ... })`. */
     private physicsJoint;
     /** Compiles the extra compound / tilemap `Part` spawns for a `defineEntity`, used by `Writer.attachPartsFunction`. */
     compileEntityParts(ent: SimEntity): {
@@ -566,6 +606,10 @@ export declare class Code {
     private audienceStaticCall;
     private audienceMethod;
     private visibilityCall;
+    /** `Navigation.setGround(this, mesh)`, and what's asked of the ground every object was given: findPath, nearest and raycast. */
+    private groundCall;
+    /** The class or the defined entity `node` is, where a 2D body has its place; null for any other. */
+    private flatEntity;
     private navMeshMethod;
     /** The name an argument is of: a literal, or PurrAnimator.stringToHash's of one, also kept in a const. Null where only the game knows. */
     private animName;
@@ -588,7 +632,7 @@ export declare class Code {
      * `this`, in that class's own methods. `another`: what to do about another entity's.
      */
     private formPlace;
-    /** A call of its Run, and that each of the `methods` it runs is written. */
+    /** A call of its Run for the class this code runs for, and that each step it runs is written. */
     private formRun;
     /**
      * A call of a `@viewCall` method in simulated code: the send of its event, which carries the call's values (a

@@ -1,6 +1,9 @@
-import type { PType } from "./model.js";
+import { PACKAGE, type PType } from "./model.js";
 export { PHYSICS2D_COMPONENTS, PHYSICS2D_EVENTS, PHYSICS2D_JOINTS, PHYSICS3D_COMPONENTS, PHYSICS3D_EVENTS, PHYSICS3D_JOINTS, PHYSICS_WORLD_SETTINGS, } from "./physics_tables.js";
 export type PhysicsDim = 2 | 3;
+/** A line of a text the lowering has whole, its physics packages' names marked as those it writes are. */
+export declare function markPhysics(line: string): string;
+export { PACKAGE };
 export interface PhysicsFieldSpec {
     /** Purr field name on the target component. */
     readonly purr: string;
@@ -33,6 +36,8 @@ export interface PhysicsCompSpec {
  * are written through the World where that changes, so that the shapes of a tick in which none did are as they were.
  */
 export declare const TILES: string[];
+/** ...and the outlines about them, where they have one. */
+export declare const TILE_OUTLINES: string[];
 export declare function physicsComponentSpec(dim: PhysicsDim, tsName: string): PhysicsCompSpec | undefined;
 export declare function physicsComponentFromOwn(own: string | undefined): PhysicsCompSpec | undefined;
 export interface PhysicsEventField {
@@ -70,4 +75,19 @@ export interface MergedTileRect {
  * axis-aligned rectangles so a multi-tile level compiles into a minimal number of `Box2D.Box` + `Box2D.Part` shapes.
  */
 export declare function mergeTilemapCells(columns: number, rows: number, solid: readonly boolean[]): MergedTileRect[];
+/**
+ * The outlines of the solid cells, each a loop of grid corners with the solid on its left (as Box2D's chains want it):
+ * counterclockwise about an island, clockwise about a hole. Cells that meet at a corner alone are apart.
+ */
+export declare function outlineTilemapCells(columns: number, rows: number, solid: readonly boolean[]): (readonly [number, number])[][];
+/**
+ * The solid of the cells with INSET of a tile taken off all round, as few boxes, in tiles: between neighbours there is no
+ * gap, so all of the inside is solid.
+ */
+export declare function insideTilemapCells(columns: number, rows: number, solid: readonly boolean[]): {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+}[];
 //# sourceMappingURL=physics.d.ts.map

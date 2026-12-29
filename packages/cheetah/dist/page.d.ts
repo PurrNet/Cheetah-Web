@@ -17,7 +17,10 @@ export interface PageCalls {
     network_supply: [supplied: number, datagram: number];
     tick_rate: [rate: number];
     timeout: [seconds: number];
+    late_join: [how: number];
     network_says_lost: [says: number];
+    network_reliable: [serial: number, reliable: number];
+    network_takes_codes: [takes: number];
     network_peer: [serial: number, peer: number, connected: number];
     network_self: [number: number];
     authenticates: [who: number];
@@ -121,6 +124,8 @@ export interface PageHost {
 }
 /** @internal The `uint32_t` at `at` of bytes of the program's. */
 export declare function u32(bytes: Uint8Array, at: number): number;
+/** @internal The `float` at `at` of bytes of the program's. */
+export declare function f32(bytes: Uint8Array, at: number): number;
 /** @internal Text the program gave as UTF-8. Copied first: a decoder doesn't read memory threads share. */
 export declare function utf8(bytes: Uint8Array): string;
 /** @internal UTF-8 up to its 0, in a field of so many bytes. Copied first: a decoder doesn't read memory threads share. */

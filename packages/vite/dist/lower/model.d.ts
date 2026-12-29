@@ -1,5 +1,10 @@
 import ts from "@typescript/typescript6";
 /** A type the match holds. */
+/**
+ * Goes before each name of the physics package's that the lowering writes, so that a game's own `Hit` or `Box` isn't
+ * taken for it: Out.settle writes the name alone, or with its package where the game has one of that name.
+ */
+export declare const PACKAGE = "purrPackage__";
 export type PType = {
     readonly k: "shared";
     readonly name: string;
@@ -43,6 +48,8 @@ export type PType = {
     readonly k: "navHit";
 } | {
     readonly k: "navNearest";
+} | {
+    readonly k: "navGround";
 } | {
     readonly k: "chunk";
 } | {
@@ -132,6 +139,10 @@ export type PType = {
  | {
     readonly k: "wheel";
 }
+/** A PurrNavMeshAgent: a reference to the entity it's on (agents.ts). */
+ | {
+    readonly k: "agent";
+}
 /** A handle to an entity of a `defineEntity` bundle. */
  | {
     readonly k: "defined";
@@ -156,6 +167,7 @@ export declare const NAV_PATH_STATUS: PType;
 export declare const NAV_PATH: PType;
 export declare const NAV_HIT: PType;
 export declare const NAV_NEAREST: PType;
+export declare const NAV_GROUND: PType;
 export declare const CHUNK: PType;
 export declare const AUDIENCE: PType;
 export declare const VISIBILITY_GROUP: PType;
@@ -165,6 +177,7 @@ export declare const ANIM_STATE_INFO: PType;
 export declare const ANIM_TRANSITION_INFO: PType;
 export declare const PLAYER_CAMERA: PType;
 export declare const WHEEL: PType;
+export declare const AGENT: PType;
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export declare function purrKeyType(type: PType): string;
 /** The type as Purr writes it. */
@@ -230,8 +243,8 @@ export interface SimStructField {
     readonly node: ts.Node;
     readonly doc: string;
 }
-/** Whether a wheel is anywhere in `type`: what the match can't keep, since a wheel is asked for by its name. */
-export declare function holdsWheel(type: PType): boolean;
+/** Whether a wheel or an agent is anywhere in `type`, and which: what the match can't keep, since a method asks for its own and has another's from its entity. */
+export declare function holdsPart(type: PType): "wheel" | "agent" | null;
 /**
  * Whether a value of `type` holds text or a container, itself or in a struct's field: what purr changes whole in a
  * list's element, and what an input can't hold. `shared`: a shared library's structs' fields (Shared.fields).
@@ -281,7 +294,7 @@ export interface SimParam {
     readonly node: ts.ParameterDeclaration;
     readonly type: PType;
     /** Sibling / ECS component parameter injected on a @simulate, @on or @command method. */
-    readonly component?: "simulated" | "physics" | "animator";
+    readonly component?: "simulated" | "physics" | "animator" | "agent";
     /**
      * For a collider that is a part of the entity (a wheel, a second collider of a kind): the entity's component that
      * keeps the part, `PurrWheel_frontLeft`, asked for by the name defineEntity gives it.
@@ -373,6 +386,11 @@ export type SimEntitySlot = {
     readonly kind: "animator";
     readonly options: ReadonlyMap<string, ts.Expression>;
     readonly node: ts.Node;
+} | {
+    readonly key: string;
+    readonly kind: "agent";
+    readonly options: ReadonlyMap<string, ts.Expression>;
+    readonly node: ts.Node;
 };
 /** A top-level `export const Name = defineEntity({ ... })` declaration. */
 export interface SimEntity {
@@ -404,8 +422,8 @@ export interface SimBehaviorTree {
     readonly run: string;
     readonly root: SimTreeNode;
     readonly leaves: readonly SimMethod[];
-    /** Run somewhere, so its Run is written. */
-    used: boolean;
+    /** The Runs written: each class one is for (Tree.treeRun), and its name. */
+    readonly runs: Map<SimClass, string>;
 }
 export interface SimClass {
     readonly nativeOnly?: boolean;

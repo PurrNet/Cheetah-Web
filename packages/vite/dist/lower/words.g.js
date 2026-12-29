@@ -28,9 +28,9 @@ export const GENERIC = new Set([
 ]);
 /** What every match declares: a game's own in the global namespace can't be named so. */
 export const ENGINE = new Set([
-    "World", "Time", "ViewTime", "Random", "Owner", "Prediction", "IOError", "Vertex", "Vertex3", "WorkerPriority",
-    "SessionState", "DisconnectReason", "Session", "Connected", "Disconnected", "EarlySpawned", "Destroyed",
-    "PlayerJoined", "PlayerLeft", "Forgotten", "Shown", "Hidden", "Spawned", "WebRequest", "WebResponse", "BakedFrame",
-    "BakedClip", "BakedPoses", "BakedFader", "BakedVertex", "BakedInstance",
+    "World", "Time", "ViewTime", "Random", "Owner", "Prediction", "LateJoiners", "IOError", "Vertex", "Vertex3",
+    "WorkerPriority", "SessionState", "DisconnectReason", "Session", "Connected", "Disconnected", "EarlySpawned",
+    "Destroyed", "PlayerJoined", "PlayerLeft", "Forgotten", "Shown", "Hidden", "Spawned", "WebRequest", "WebResponse",
+    "BakedFrame", "BakedClip", "BakedPoses", "BakedFader", "BakedVertex", "BakedInstance",
 ]);
 //# sourceMappingURL=words.g.js.map

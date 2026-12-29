@@ -2,6 +2,7 @@
 // written beside the Purr (game.purr.map), by which purr says its errors, its schedule and
 // its hints at the TypeScript's lines and in its names.
 import ts from "@typescript/typescript6";
+import { PACKAGE } from "./model.js";
 export class Out {
     lines = [];
     origins = [];
@@ -38,6 +39,14 @@ export class Out {
         this.origins.push(...other.origins);
         for (const [purr, line] of other.names)
             this.names.set(purr, line);
+    }
+    /** Writes each name of the physics package's, marked till now: with its package where the game has one of that name (`taken`). `PurrTiles` is the lowering's own. */
+    settle(space, taken) {
+        const marked = new RegExp(`${PACKAGE}(\\w+)`, "g");
+        this.lines.forEach((text, i) => {
+            if (text.includes(PACKAGE))
+                this.lines[i] = text.replace(marked, (_, name) => (taken.has(name) && !name.startsWith("Purr") ? `${space}.${name}` : name));
+        });
     }
     text() {
         return this.lines.join("\n") + "\n";

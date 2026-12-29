@@ -48,6 +48,13 @@ export interface TravelInfo {
 }
 /** Who runs a match: see `LoadOptions.hosting`. */
 export type HostingMode = "single-player" | "consensus" | "player-hosted" | "dedicated-server";
+/**
+ * How this page joins a Consensus match that's under way. "checked": it plays every tick since the start itself, so a
+ * cheater can't give it a false state, and takes a player's copy only if that would take longer than `lateJoinLimit`.
+ * "always-checked": it never takes a copy, however long the join takes. "never-checked": it takes one right away, for the
+ * fastest joins.
+ */
+export type LateJoiners = "checked" | "always-checked" | "never-checked";
 /** Options for `Simulation.load`. Use `Session` to start, open, join or leave a match. */
 export interface LoadOptions {
     /**
@@ -68,6 +75,16 @@ export interface LoadOptions {
     readonly hosting?: HostingMode;
     /** Where a Consensus room opens, like "france". Default: the region that answers first. */
     readonly region?: string;
+    /**
+     * How this page joins a Consensus match that's under way, over the game's own setting (`purr({ lateJoiners })` in the
+     * Vite config). `sim.lateJoiners` changes it for the next join. Default: the game's setting.
+     */
+    readonly lateJoiners?: LateJoiners;
+    /**
+     * With `lateJoiners: "checked"`, how many seconds this page may take to play the match from its start before it takes a
+     * player's copy instead: 1 to 3600. Default: 20.
+     */
+    readonly lateJoinLimit?: number;
     /** Where the game's `Debug.Log` goes. Default: `console.log`. */
     readonly print?: (line: string) => void;
     /** Where the game's errors go. Default: `console.error`. */
@@ -79,7 +96,8 @@ export interface LoadOptions {
     readonly canvas?: HTMLElement;
     /**
      * The camera the page draws the game with, like the `THREE.PerspectiveCamera` it gives `renderer.render(scene,
-     * camera)`: what `devices.camera` asks in an input's `sample`. A page with its own renderer names it here or with
+     * camera)`: every input carries it, for `PlayerCamera.of` and for a replay seen through the player's eyes, and
+     * `devices.camera` asks it in an input's `sample`. A page with its own renderer names it here or with
      * `sim.camera(camera)`; `@purrnet/three` hears the camera its scene is drawn with and needs neither. Anything with
      * Three.js's `matrixWorld` and `projectionMatrixInverse` will do.
      */
@@ -122,6 +140,11 @@ export interface Status {
     readonly server: boolean;
     /** Round trip to the server in milliseconds. */
     readonly ping: number;
+    /**
+     * How far this page is on its way into the match, from 0 to 1, for a loading bar: 1 once it's in, and 0 outside a
+     * match. It never goes back during a join.
+     */
+    readonly joinProgress: number;
     /** Why the match ended or opening the room was refused, or "". */
     readonly message: string;
     /** Why the match ended or opening the room was refused. Defaults to "left". */
@@ -235,7 +258,7 @@ export declare class Simulation implements SimulatedHost {
     /** The camera the page draws with (pageCamera): clip space to the world by columns, where it is, the way it looks. */
     private cameraToWorld;
     private readonly cameraPlace;
-    /** Frames run with the camera asked of and none given, to say once that none is. */
+    /** Frames run with no camera given, to say once that none is. */
     private cameraMissing;
     /** The camera the page named (load's `camera`, or `sim.camera(...)`): asked each frame, over the one drawn. */
     protected namedCamera: {
@@ -258,6 +281,8 @@ export declare class Simulation implements SimulatedHost {
     private readonly previousHashes;
     private desyncCheckOn;
     private smoothing;
+    private late;
+    private lateLimit;
     private timeTravelKeepSeconds;
     private readonly devices;
     private readonly detachConsole?;
@@ -329,6 +354,19 @@ export declare class Simulation implements SimulatedHost {
      */
     get correctionSmoothing(): number;
     set correctionSmoothing(scale: number);
+    /**
+     * How this page joins a Consensus match that's under way, over the game's own setting, or undefined for that. It
+     * applies to the next join, so a game can always check its ranked matches and never those among friends.
+     */
+    get lateJoiners(): LateJoiners | undefined;
+    set lateJoiners(how: LateJoiners | undefined);
+    /**
+     * With `lateJoiners` at "checked", how many seconds this page may take to play the match from its start before it
+     * takes a player's copy instead: 1 to 3600. Set `lateJoiners` to "checked" first: the others have no limit.
+     */
+    get lateJoinLimit(): number;
+    set lateJoinLimit(seconds: number);
+    private sayLateJoin;
     /** Turns the desync check on or off. It runs each tick twice and reports fields that differ. */
     setDesyncCheck(on: boolean): void;
     /** Keeps the last `keepSeconds` of ticks for time travel and recording. 0 turns it off. */
@@ -453,6 +491,8 @@ export declare class Simulation implements SimulatedHost {
      * orthographic one `(top - bottom) / 2 / zoom`); a camera of matrices alone has its lens read from its projection.
      */
     private takeCamera;
+    /** Says once, two seconds in, that the page hasn't said its camera, and what that leaves empty. */
+    private missCamera;
     /** PurrPageCamera, this frame's: the camera the page last drew with and the screen's size. */
     private writeCamera;
     private scratch;
@@ -603,8 +643,8 @@ export declare class Simulation implements SimulatedHost {
     request(kind: number, member: string, text?: string | null, number?: number): number;
     /** @internal SimulatedHost's. */
     isAlive(entity: object): boolean;
-    /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects. */
-    sendCommand(command: Command, values: Record<string, unknown>, entity: object): void;
+    /** @internal SimulatedHost's: a simulated class's command method, called on one of its objects, or a static one, on the class. */
+    sendCommand(command: Command, values: Record<string, unknown>, entity?: object): void;
     /** @internal A binding's: asks the program to include `type` in the view packet, rewriting this frame if needed. */
     wantType(type: number): void;
     /** @internal Test/benchmark helper: enables or disables `purr_page_view_want` filtering (default: true). */

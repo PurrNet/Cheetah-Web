@@ -10,6 +10,8 @@ export declare function configuredOptions(root: string): Promise<{
 export declare function settingOrigins(file: string | false | undefined, overrides?: Partial<Settings>): (key: string) => Origin | null;
 /** What `prediction` takes, Purr's Prediction. */
 export declare const PREDICTIONS: readonly unknown[];
+/** What `lateJoiners` takes, Purr's LateJoiners. */
+export declare const LATE_JOINERS: readonly unknown[];
 /** Whether `predictionRange` can be this: a number Purr reads as one, which it holds in 32 bits. */
 export declare function isRange(value: unknown): boolean;
 /** Only settings shared by the browser and server belong in the simulation. */

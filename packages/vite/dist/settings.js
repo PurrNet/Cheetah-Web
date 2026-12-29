@@ -41,9 +41,11 @@ export function settingOrigins(file, overrides) {
         return null;
     };
 }
-const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "timeout", "maxRewind", "prediction", "predictionRange", "hostMigration", "propagateOwnership"]);
+const SETTINGS = new Set(["title", "tickRate", "maxPlayers", "timeout", "lateJoiners", "lateJoinLimit", "maxRewind", "prediction", "predictionRange", "hostMigration", "propagateOwnership"]);
 /** What `prediction` takes, Purr's Prediction. */
 export const PREDICTIONS = ["rollback", "delay", "owned"];
+/** What `lateJoiners` takes, Purr's LateJoiners. */
+export const LATE_JOINERS = ["checked", "always-checked", "never-checked"];
 /** Whether `predictionRange` can be this: a number Purr reads as one, which it holds in 32 bits. */
 export function isRange(value) {
     return typeof value === "number" && Math.fround(value) > 0 && Number.isFinite(Math.fround(value));
@@ -91,6 +93,11 @@ export function simulationSettings(root, options, defaults = {}) {
     const tickRate = options.tickRate ?? defaults.tickRate;
     const maxPlayers = options.maxPlayers ?? defaults.maxPlayers;
     const timeout = options.timeout ?? defaults.timeout;
+    const lateJoiners = options.lateJoiners ?? defaults.lateJoiners;
+    const lateJoinLimit = options.lateJoinLimit ?? defaults.lateJoinLimit;
+    if (lateJoinLimit !== undefined && lateJoiners !== undefined && lateJoiners !== "checked") {
+        throw new Error(`purr: lateJoinLimit needs lateJoiners: "checked". Remove it, as "${lateJoiners}" ${lateJoiners === "always-checked" ? "has no time limit" : "checks nothing"}`);
+    }
     const maxRewind = options.maxRewind ?? defaults.maxRewind;
     const prediction = options.prediction ?? defaults.prediction;
     const predictionRange = options.predictionRange ?? defaults.predictionRange;
@@ -104,6 +111,8 @@ export function simulationSettings(root, options, defaults = {}) {
         ...(tickRate !== undefined ? { tickRate } : {}),
         ...(maxPlayers !== undefined ? { maxPlayers } : {}),
         ...(timeout !== undefined ? { timeout } : {}),
+        ...(lateJoiners !== undefined ? { lateJoiners } : {}),
+        ...(lateJoinLimit !== undefined ? { lateJoinLimit } : {}),
         ...(maxRewind !== undefined ? { maxRewind } : {}),
         ...(prediction !== undefined ? { prediction } : {}),
         ...(predictionRange !== undefined ? { predictionRange } : {}),

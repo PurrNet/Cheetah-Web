@@ -14,6 +14,10 @@ export interface Settings {
     readonly maxPlayers?: number;
     /** Seconds a silent player stays in the match (5 when left out). */
     readonly timeout?: number;
+    /** How players join a Consensus match under way ("checked" when left out). */
+    readonly lateJoiners?: "checked" | "always-checked" | "never-checked";
+    /** With "checked", the seconds that may take (20 when left out). */
+    readonly lateJoinLimit?: number;
     /** Lag-compensation collider history window in seconds (`0` disables history). */
     readonly maxRewind?: number;
     /** How clients keep up ("rollback" when left out). */

@@ -92,6 +92,13 @@ export class Tree {
                 if (object.kind === ts.SyntaxKind.ThisKeyword && this.method(name, m.owner) && !names.includes(name)) {
                     names.push(name);
                 }
+                else if (name === "run" && ts.isPropertyAccessExpression(object) && n.arguments[0]?.kind === ts.SyntaxKind.ThisKeyword) {
+                    // A behavior tree's run calls its steps, which only the tree's own class may write (Code.formPlace)
+                    const steps = m.owner.behaviorTrees.find(b => b.name === object.name.text)?.leaves ?? [];
+                    for (const step of steps)
+                        if (!names.includes(step.name))
+                            names.push(step.name);
+                }
                 else if (object.kind === ts.SyntaxKind.SuperKeyword && m.owner.base) {
                     const target = this.method(name, m.owner.base);
                     if (target && !supers.includes(target))
@@ -162,6 +169,20 @@ export class Tree {
         const wanted = `${m.purr}${tail}${form === "base" ? "_base" : ""}`;
         const purr = wanted === m.purr ? wanted : this.functions.of(wanted, `${m.purr} of ${at.name}, ${form}`);
         return { method: m, view: at, form, key: `${purr}|${form}`, purr };
+    }
+    /** The body a behavior tree's step runs for an entity of `view`. */
+    step(leaf, view) {
+        return this.variant(this.method(leaf.name, view) ?? leaf, view, "function");
+    }
+    /** A behavior tree's Run for an entity of `view`: that of the highest class whose steps are all the same bodies. */
+    treeRun(bt, view) {
+        const steps = (c) => bt.leaves.map(leaf => this.step(leaf, c).key).join();
+        const own = steps(view);
+        let cls = view;
+        for (let c = view; c; c = c === bt.owner ? null : c.base)
+            if (steps(c) === own)
+                cls = c;
+        return { cls, purr: cls === bt.owner ? bt.run : this.functions.of(`${bt.run}_${cls.name}`, `${bt.owner.name}.${bt.name}.run of ${cls.name}`) };
     }
     /** The nearest classes under an entry's own that override it: each runs its own system. */
     overriders(e) {

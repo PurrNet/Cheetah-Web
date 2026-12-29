@@ -241,7 +241,7 @@ export class PlayedMatch {
     /** The input a player had in the last tick, undefined for one who isn't in the match, or a game whose code declares none. */
     inputOf(player) {
         this.look();
-        const input = this.types?.find(t => t.kind === "input");
+        const input = this.types?.find(t => t.kind === "input" && !t.camera); // Its own fields, not what the player sees through
         const held = input && this.known.get(`input ${input.name}`)?.get(String(player - 1));
         if (!held)
             return undefined;

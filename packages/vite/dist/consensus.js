@@ -48,7 +48,7 @@ function keep(key) {
 export async function register(purr, what, root, publisher = false) {
     const { code, messages } = await runPurr(purr, ["register", ...what, ...(publisher ? [] : ["--token-stdin"])], root, publisher ? "" : account() + "\n");
     if (code === 0)
-        return { word: "", why: "" };
+        return { word: "", why: messages.map(m => m.words ?? m.text).join("\n") };
     const said = messages.find(m => m.kind === "error");
     return said.code ? { word: said.code, why: SETTINGS[said.code] ?? said.words } : { word: "purr", why: said.text };
 }

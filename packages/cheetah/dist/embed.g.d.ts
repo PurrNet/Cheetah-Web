@@ -70,8 +70,9 @@ export declare const STATUS_AT: {
     readonly receivedRate: 396;
     readonly againRate: 400;
     readonly aheadTicks: 404;
+    readonly joinProgress: 408;
 };
-export declare const STATUS_SIZE = 408;
+export declare const STATUS_SIZE = 416;
 /** How many each of its arrays holds. */
 export declare const STATUS_ROOM: {
     readonly room: 64;
