@@ -9,7 +9,7 @@ import { INPUT_AT, INPUT_ROOM, INPUT_SIZE, TOUCH_AT, TOUCH_SIZE, TouchPhase } fr
 // The keys as KeyboardEvent.code names them, in purr/devices.h's order; purr_mouse's button for each of the DOM's (0 left,
 // 1 middle, 2 right, 3 back, 4 forward); the standard gamepad's button for each of purr_gamepad's
 // <embed_api web>
-const KEYS = [
+export const KEYS = [
     "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN",
     "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ", "Digit0",
     "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Space", "Enter",

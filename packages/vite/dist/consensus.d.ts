@@ -1,10 +1,14 @@
 /** A build machine's own credential, from the project's Relay page. */
 export declare const PUBLISHER = "PURR_CONSENSUS_PUBLISHER_TOKEN";
-/** Where the account's key is kept: PurrNet's folder in this user's config folder, outside every project. */
+/** purrnet.dev, or a test's own. */
+export declare function site(): string;
+/** PurrNet's folder in this user's config folder, outside every project. */
+export declare function configFolder(): string;
+/** Where the account's key is kept. */
 export declare function accountFile(): string;
 /** The account's key, "" when signed out. */
 export declare function account(): string;
-/** What `purr register` answers: a word of its own list and what to do, or "" once the build is registered, and what it warns of. */
+/** What `purr register` answers: "" and "" once the build is registered, or a word of its own list and what to do. */
 export interface Answer {
     readonly word: string;
     readonly why: string;

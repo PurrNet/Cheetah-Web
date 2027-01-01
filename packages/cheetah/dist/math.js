@@ -26,50 +26,76 @@ function hashOf(...parts) {
 }
 /** A 2D point or direction. Immutable, so each operation returns a new one. */
 export class Vec2 {
+    /** `(0, 0)`. */
     static zero = new Vec2(0, 0);
+    /** `(1, 1)`. */
     static one = new Vec2(1, 1);
+    /** Its x. */
     x;
+    /** Its y. */
     y;
     constructor(x = 0, y = 0) {
         this.x = x;
         this.y = y;
         Object.freeze(this);
     }
+    /** The two added together. */
     add(v) { return new Vec2(this.x + v.x, this.y + v.y); }
+    /** This one minus the other: the way from `v` to here. */
     sub(v) { return new Vec2(this.x - v.x, this.y - v.y); }
     /** Multiplies each component by the other's. */
     mul(v) { return new Vec2(this.x * v.x, this.y * v.y); }
+    /** Multiplies each component by a number. */
     scale(s) { return new Vec2(this.x * s, this.y * s); }
+    /** Divides each component by a number. */
     div(s) { return new Vec2(this.x / s, this.y / s); }
+    /** The opposite way. */
     neg() { return new Vec2(-this.x, -this.y); }
+    /** The dot product: above 0 when the two point the same way, 0 at a right angle, below 0 when they point apart. */
     dot(v) { return this.x * v.x + this.y * v.y; }
+    /** How long it is. */
     length() { return Math.sqrt(this.dot(this)); }
+    /** Its length times itself, which is cheaper to work out than `length()`. */
     lengthSq() { return this.dot(this); }
+    /** How far it is from here to `v`. */
     distance(v) { return this.sub(v).length(); }
     /** The same direction with length 1, or zero for a vector too short to have one. */
     normalized() {
         const sq = this.dot(this);
         return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec2.zero : this.scale(1 / Math.sqrt(sq));
     }
+    /** The point between here and `to`: `t` is 0 for here, 1 for `to`, and 0.5 for half way. */
     lerp(to, t) { return new Vec2(this.x + (to.x - this.x) * t, this.y + (to.y - this.y) * t); }
     /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
     hash() { return hashOf(this.x, this.y); }
+    /** Whether the two are exactly the same. */
     equals(v) { return this.x === v.x && this.y === v.y; }
+    /** As text, like `(1, 2)`. */
     toString() { return `(${this.x}, ${this.y})`; }
 }
 /** A 3D point or direction. Immutable, so each operation returns a new one. */
 export class Vec3 {
+    /** `(0, 0, 0)`. */
     static zero = new Vec3(0, 0, 0);
+    /** `(1, 1, 1)`. */
     static one = new Vec3(1, 1, 1);
+    /** `(0, 1, 0)`. */
     static up = new Vec3(0, 1, 0);
+    /** `(0, -1, 0)`. */
     static down = new Vec3(0, -1, 0);
+    /** `(1, 0, 0)`. */
     static right = new Vec3(1, 0, 0);
+    /** `(-1, 0, 0)`. */
     static left = new Vec3(-1, 0, 0);
     /** +z, the direction an unrotated object faces. */
     static forward = new Vec3(0, 0, 1);
+    /** `(0, 0, -1)`. */
     static back = new Vec3(0, 0, -1);
+    /** Its x. */
     x;
+    /** Its y. */
     y;
+    /** Its z. */
     z;
     constructor(x = 0, y = 0, z = 0) {
         this.x = x;
@@ -77,25 +103,36 @@ export class Vec3 {
         this.z = z;
         Object.freeze(this);
     }
+    /** The two added together. */
     add(v) { return new Vec3(this.x + v.x, this.y + v.y, this.z + v.z); }
+    /** This one minus the other: the way from `v` to here. */
     sub(v) { return new Vec3(this.x - v.x, this.y - v.y, this.z - v.z); }
     /** Multiplies each component by the other's. */
     mul(v) { return new Vec3(this.x * v.x, this.y * v.y, this.z * v.z); }
+    /** Multiplies each component by a number. */
     scale(s) { return new Vec3(this.x * s, this.y * s, this.z * s); }
+    /** Divides each component by a number. */
     div(s) { return new Vec3(this.x / s, this.y / s, this.z / s); }
+    /** The opposite way. */
     neg() { return new Vec3(-this.x, -this.y, -this.z); }
+    /** The dot product: above 0 when the two point the same way, 0 at a right angle, below 0 when they point apart. */
     dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; }
+    /** The cross product: a vector at a right angle to both. */
     cross(v) {
         return new Vec3(this.y * v.z - this.z * v.y, this.z * v.x - this.x * v.z, this.x * v.y - this.y * v.x);
     }
+    /** How long it is. */
     length() { return Math.sqrt(this.dot(this)); }
+    /** Its length times itself, which is cheaper to work out than `length()`. */
     lengthSq() { return this.dot(this); }
+    /** How far it is from here to `v`. */
     distance(v) { return this.sub(v).length(); }
     /** The same direction with length 1, or zero for a vector too short to have one. */
     normalized() {
         const sq = this.dot(this);
         return sq <= 1.1754943508222875e-38 || sq !== sq ? Vec3.zero : this.scale(1 / Math.sqrt(sq));
     }
+    /** The point between here and `to`: `t` is 0 for here, 1 for `to`, and 0.5 for half way. */
     lerp(to, t) {
         return new Vec3(this.x + (to.x - this.x) * t, this.y + (to.y - this.y) * t, this.z + (to.z - this.z) * t);
     }
@@ -107,15 +144,22 @@ export class Vec3 {
     }
     /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
     hash() { return hashOf(this.x, this.y, this.z); }
+    /** Whether the two are exactly the same. */
     equals(v) { return this.x === v.x && this.y === v.y && this.z === v.z; }
+    /** As text, like `(1, 2, 3)`. */
     toString() { return `(${this.x}, ${this.y}, ${this.z})`; }
 }
 /** A rotation. Immutable, so each operation returns a new one. */
 export class Quat {
+    /** No rotation. */
     static identity = new Quat(0, 0, 0, 1);
+    /** The x of the quaternion, not an angle. */
     x;
+    /** The y of the quaternion, not an angle. */
     y;
+    /** The z of the quaternion, not an angle. */
     z;
+    /** The w of the quaternion. */
     w;
     constructor(x = 0, y = 0, z = 0, w = 1) {
         this.x = x;
@@ -176,6 +220,7 @@ export class Quat {
         const t = new Vec3(this.x, this.y, this.z).cross(v).scale(2);
         return v.add(t.scale(this.w)).add(new Vec3(this.x, this.y, this.z).cross(t));
     }
+    /** The rotation that undoes this one. */
     inverse() {
         const sq = this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w;
         return sq === 0 ? Quat.identity : new Quat(-this.x / sq, -this.y / sq, -this.z / sq, this.w / sq);
@@ -184,7 +229,9 @@ export class Quat {
     forward() { return this.rotate(Vec3.forward); }
     /** A number from 0 to 2147483647, the same on every machine for the same value: `cell.hash() % 6`. */
     hash() { return hashOf(this.x, this.y, this.z, this.w); }
+    /** Whether the two are exactly the same. */
     equals(q) { return this.x === q.x && this.y === q.y && this.z === q.z && this.w === q.w; }
+    /** As text, like `(0, 0, 0, 1)`. */
     toString() { return `(${this.x}, ${this.y}, ${this.z}, ${this.w})`; }
 }
 //# sourceMappingURL=math.js.map

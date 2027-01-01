@@ -36,9 +36,15 @@ export interface PhysicsCompSpec {
  * are written through the World where that changes, so that the shapes of a tick in which none did are as they were.
  */
 export declare const TILES: string[];
+/** ...and where code changes the tiles of one: each a map of the Tiles package, which makes its shapes of the cells as they are. */
+export declare const DUG_TILES: string[];
+/** The rows a map of the Tiles package is made of: where its cells are, and which are solid. */
+export declare function tilemapRows(name: string, columns: number, rows: number, size: readonly [number, number], solid: readonly boolean[], number: (n: number) => string): string[];
 /** ...and the outlines about them, where they have one. */
 export declare const TILE_OUTLINES: string[];
 export declare function physicsComponentSpec(dim: PhysicsDim, tsName: string): PhysicsCompSpec | undefined;
+/** What's said of a name that isn't a component's. */
+export declare function noPhysicsMember(dim: PhysicsDim, tsName: string, what: "field" | "option", name: string): string;
 export declare function physicsComponentFromOwn(own: string | undefined): PhysicsCompSpec | undefined;
 export interface PhysicsEventField {
     readonly purr: string;

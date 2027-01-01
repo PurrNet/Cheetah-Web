@@ -19,12 +19,12 @@ export const INPUT_ROOM = { keys: 16, text: 32, touches: 32, keysPressed: 16 };
 export const STATUS_AT = {
     state: 0, reason: 4, player: 8, pingMs: 12, verifiedTick: 16, predictedTick: 20, delayTicks: 24, resyncs: 28,
     worldResends: 32, repairs: 36, sentBytes: 40, receivedBytes: 48, server: 56, open: 57, consensus: 58, room: 60,
-    message: 124, quit: 380, startHeld: 381, match: 382, disconnects: 384, againTicks: 388, sentRate: 392,
-    receivedRate: 396, againRate: 400, aheadTicks: 404, joinProgress: 408,
+    region: 124, message: 188, quit: 444, startHeld: 445, match: 446, disconnects: 448, againTicks: 452,
+    sentRate: 456, receivedRate: 460, againRate: 464, aheadTicks: 468, joinProgress: 472,
 };
-export const STATUS_SIZE = 416;
+export const STATUS_SIZE = 480;
 /** How many each of its arrays holds. */
-export const STATUS_ROOM = { room: 64, message: 256 };
+export const STATUS_ROOM = { room: 64, region: 64, message: 256 };
 /** Where the fields of purr_embed_session_event are, in bytes. */
 export const SESSION_EVENT_AT = {
     kind: 0, number: 4, request: 8, ok: 12, room: 16, text: 80,
@@ -71,7 +71,7 @@ export const LogKind = {
 /** purr_console_mode. */
 export const ConsoleMode = {
     Run: 0, Hint: 1, Next: 2, Previous: 3, Up: 4, Down: 5, Submit: 6, Open: 7, Shortcut: 8, Dump: 9, Restore: 10,
-    Local: 11, ClearLocals: 12, LocalOk: 13,
+    Local: 11, ClearLocals: 12, LocalOk: 13, Keys: 14,
 };
 /** purr_embed_work_state. */
 export const WorkState = {
@@ -124,6 +124,14 @@ export const PACKET_SECTION = 24;
 export const PACKET_EVENT = 40;
 export const PACKET_EVENT_AGAIN = 4;
 export const PACKET_NONE = 0xffffffff;
+export const PACKET_BYTES = 512;
+export const PACKET_TYPES = 32;
+export const PACKET_SENT = 0;
+export const PACKET_NO_MATCH = 1;
+export const PACKET_TOO_BIG = 2;
+export const PACKET_TOO_OFTEN = 3;
+export const PACKET_TOO_MANY = 4;
+export const PACKET_NO_RELAY = 5;
 export const PACKET_IN_MATCH = 1;
 export const PACKET_ENTITY_OWNED_BY_ME = 1;
 export const PACKET_ENTITY_OWNED = 2;

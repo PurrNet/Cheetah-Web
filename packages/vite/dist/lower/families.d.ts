@@ -24,8 +24,8 @@ export interface Runs {
     }[];
     /** A kind it may be of has none: an interface's `exit?()`. */
     readonly missing: boolean;
-    /** Some of its classes have a getter of the name and others a field. */
-    readonly mixed: boolean;
+    /** The kinds that have a field of the name, where others have a getter. */
+    readonly fields: readonly number[];
 }
 export declare class Families {
     private readonly checker;
@@ -58,10 +58,13 @@ export declare class Families {
     private kindsOf;
     /** The interfaces `node` names after `implements`, or after an interface's `extends`, and those above them. */
     faces(node: Declared, out?: Set<ts.InterfaceDeclaration>): Set<ts.InterfaceDeclaration>;
+    /** The interfaces that some object literal is one of, and those above them. */
+    private written;
     /**
-     * Every family: classes that extend one another, or implement an interface with methods that the match's code names
-     * as a type (one only the page's code names is no reason to keep its classes as one); and a class alone that
-     * may be null (`shape: Shape | null`), which needs to say so as they do.
+     * Every family: classes that extend one another, or implement an interface that the match's code names as a type (one
+     * only the page's code names is no reason to keep its classes as one); and a class alone that may be null
+     * (`shape: Shape | null`), which needs to say so as they do. An interface with no methods that an object is written
+     * for, `{ area: 1 }`, is a struct's fields, and no family.
      */
     private find;
 }

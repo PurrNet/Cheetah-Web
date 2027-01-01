@@ -2,7 +2,7 @@
 // Wraps getSemanticDiagnostics to surface the lowering's PTSxxxx diagnostics live in editors.
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { Frontend, holdsSimulated, SIMULATED_TEXT } from "@purrnet/vite/lower";
+import { Frontend, holdsPacket, holdsSimulated, mayHoldSimulated } from "@purrnet/vite/lower";
 const NODE_MODULES_RE = /[\\/]node_modules[\\/]/;
 const DECLARATION_FILE_RE = /\.d\.[cm]?ts$/i;
 const TSCONFIG_RE = /(?:^|[\\/])tsconfig[^\\/]*\.json$/i;
@@ -93,11 +93,24 @@ function toDiagnostic(sourceFile, problem, category) {
         source: "purr",
     };
 }
+/** The one code that has fixes: a type that the match can't hold. */
+const FIXED = String(diagnosticCode("PTS0001"));
+/** What brings i32 into a file that has none, where `type` names it. */
+function imported(modules, file, type) {
+    if (!/\bi32\b/.test(type))
+        return [];
+    const lists = file.statements.flatMap(s => modules.isImportDeclaration(s) && modules.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === "@purrnet/cheetah"
+        && s.importClause?.namedBindings && modules.isNamedImports(s.importClause.namedBindings) ? [s.importClause.namedBindings.elements] : []);
+    const last = lists[0]?.at(-1);
+    return !last || lists.some(all => all.some(e => e.name.text === "i32")) ? [] : [{ span: { start: last.end, length: 0 }, newText: ", type i32" }];
+}
 function init(modules) {
     const tsModule = modules.typescript;
     return {
         create(info) {
             const cache = new Map();
+            /** Each file's problems as it was last asked for them, those that an editor can fix alone. */
+            const fixable = new Map();
             const proxy = Object.create(null);
             for (const key in info.languageService) {
                 const k = key;
@@ -116,14 +129,15 @@ function init(modules) {
                 // A file that names none of the framework's words, and has no class that extends another, has none
                 const snapshot = info.languageServiceHost.getScriptSnapshot(fileName);
                 const text = snapshot?.getText(0, snapshot.getLength());
-                if (text !== undefined && !SIMULATED_TEXT.test(text) && !/\bextends\b/.test(text))
+                if (text !== undefined && !mayHoldSimulated(text))
                     return prior;
                 const program = info.languageService.getProgram();
                 const sourceFile = program?.getSourceFile(fileName);
                 if (!program || !sourceFile || sourceFile.isDeclarationFile)
                     return prior;
                 // One whose class extends a simulated class of another file (class Coin extends Pickup) has one too
-                if (!holdsSimulated(program.getTypeChecker(), sourceFile))
+                const checker = program.getTypeChecker();
+                if (!holdsSimulated(checker, sourceFile) && !holdsPacket(checker, sourceFile))
                     return prior;
                 try {
                     const root = findProjectRoot(info, fileName);
@@ -141,14 +155,18 @@ function init(modules) {
                         entry.versionStamp = versionStamp;
                     }
                     const targetFile = normalizePath(fileName);
-                    const purrDiagnostics = [];
+                    const purrDiagnostics = [], fixes = [];
+                    fixable.set(targetFile, fixes);
                     for (const problem of entry.lowered.problems) {
                         // TypeScript already reports its own syntactic/semantic diagnostics.
                         if (problem.code === "PTS0010")
                             continue;
                         if (normalizePath(problem.file) !== targetFile)
                             continue;
-                        purrDiagnostics.push(toDiagnostic(sourceFile, problem, tsModule.DiagnosticCategory.Error));
+                        const said = toDiagnostic(sourceFile, problem, tsModule.DiagnosticCategory.Error);
+                        purrDiagnostics.push(said);
+                        if (problem.fix)
+                            fixes.push({ start: said.start, fix: problem.fix });
                     }
                     if (purrDiagnostics.length === 0)
                         return prior;
@@ -157,6 +175,19 @@ function init(modules) {
                 catch {
                     return prior;
                 }
+            };
+            // (An editor asks for the fixes of those codes alone that are said to have one)
+            proxy.getSupportedCodeFixes = fileName => [...info.languageService.getSupportedCodeFixes(fileName), FIXED];
+            proxy.getCodeFixesAtPosition = (fileName, start, end, codes, format, preferences) => {
+                const own = codes.filter(code => String(code) !== FIXED), file = info.languageService.getProgram()?.getSourceFile(fileName);
+                const prior = own.length ? info.languageService.getCodeFixesAtPosition(fileName, start, end, own, format, preferences) : [];
+                if (own.length === codes.length || !file)
+                    return prior;
+                return [...prior, ...(fixable.get(normalizePath(fileName)) ?? [])
+                        .filter(p => p.start >= start && p.start <= end && file.text.startsWith(p.fix.from, p.start))
+                        .map(p => ({ fixName: "purrType", description: `Write ${p.fix.to}`, changes: [{ fileName, textChanges: [
+                                    { span: { start: p.start, length: p.fix.from.length }, newText: p.fix.to }, ...imported(tsModule, file, p.fix.to)
+                                ] }] }))];
             };
             return proxy;
         },

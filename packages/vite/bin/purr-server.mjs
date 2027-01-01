@@ -9,8 +9,9 @@ Usage:
   purr-server build [options]
   purr-server run [options]
 
-Build and run read title, tickRate, maxPlayers, timeout, maxRewind, prediction,
-predictionRange, hostMigration, propagateOwnership and authenticator from purr(...) in vite.config. Explicit options override them.
+Build and run read title, pixels, tickRate, maxPlayers, timeout, maxRewind, prediction,
+predictionRange, earlyInputs, hostMigration, propagateOwnership and authenticator from purr(...) in vite.config.
+Explicit options override them.
 
 Build options:
   --root <dir>          Project folder containing tsconfig.json (default: .)

@@ -10,4 +10,5 @@ export declare function useRelease(file: string | null, version?: string, waitMs
 export declare function findPurr(setting: string | undefined, root: string, given?: string): Promise<string>;
 /** Older installations print this before listing the commands they know. Keep game errors on their usual path. */
 export declare function webCommandError(command: string, output: string): string | null;
+export declare function packageVersion(): string;
 //# sourceMappingURL=toolchain.d.ts.map

@@ -14,13 +14,15 @@ const isContainer = (model) => Array.isArray(model.list) && typeof model.addAt =
 /**
  * Runs the game and shows its entities with Phaser's game objects. The match has y up and counts in units, and Phaser has
  * y down and counts in pixels: places are turned over and multiplied here, so a sprite stays upright and is drawn in
- * pixels. Phaser frees nothing by itself, so a model is destroyed with its entity.
+ * pixels. With `purr({ pixels: true })` the match counts as Phaser does, and they go as they are. Phaser frees nothing by itself, so a model is destroyed with its entity.
  */
 export class Simulation extends ModelSimulation {
     /** The scene that shows the match. */
     scene;
     /** How many of the scene's pixels one unit of the match is. */
     pixelsPerUnit;
+    /** Which way the match's y goes on the page: 1 is down, in one that counts in pixels (`purr({ pixels: true })`). */
+    down;
     /** Stands for the scene, where a model with no parent is. It's never drawn. */
     top = {};
     /** A Container beside each model that is a parent and can't hold children itself (a Sprite), which does it for it. */
@@ -31,14 +33,15 @@ export class Simulation extends ModelSimulation {
     constructor(game, page, schema, options) {
         super(game, page, schema, options);
         this.scene = options.scene;
-        this.pixelsPerUnit = options.pixelsPerUnit ?? 100;
+        this.pixelsPerUnit = game.pixels ? 1 : options.pixelsPerUnit ?? 100;
+        this.down = game.pixels ? 1 : -1;
         this.scene.events.once("shutdown", this.endWithScene, this);
         this.scene.events.once("destroy", this.endWithScene, this);
     }
     /** @internal */
     static optionNames = [...Core.optionNames, "scene", "pixelsPerUnit"];
     /** @internal */
-    static checkOwnOptions(options) {
+    static checkOwnOptions(options, game) {
         const { scene, pixelsPerUnit = 100 } = options;
         if (!scene || typeof scene !== "object" || !("sys" in scene)) {
             throw new PurrError("PWB0011", "Simulation.load from @purrnet/phaser needs a scene, " +
@@ -46,6 +49,9 @@ export class Simulation extends ModelSimulation {
         }
         if (!scene.cameras?.main || !scene.add) {
             throw new PurrError("PWB0011", "Simulation.load was given a Phaser scene that hasn't started. Call it in its create().");
+        }
+        if (game?.pixels && options.pixelsPerUnit !== undefined) {
+            throw new PurrError("PWB0010", "The match counts in pixels already. Remove pixelsPerUnit from Simulation.load.");
         }
         if (!(pixelsPerUnit > 0 && pixelsPerUnit < Infinity)) {
             throw new PurrError("PWB0010", `pixelsPerUnit is how many pixels one unit of the match is, a number over 0, not ${described(pixelsPerUnit)}`);
@@ -119,8 +125,8 @@ export class Simulation extends ModelSimulation {
     destroyed(model) { return !model.scene; }
     move(model, x, y, _z, qx, qy, qz, qw) {
         model.x = x * this.pixelsPerUnit;
-        model.y = -y * this.pixelsPerUnit;
-        model.rotation = -Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)); // Its turn about z
+        model.y = y * this.pixelsPerUnit * this.down;
+        model.rotation = this.down * Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)); // Its turn about z
         if (this.carriers.size)
             this.carry(model);
     }
@@ -165,14 +171,14 @@ export class Simulation extends ModelSimulation {
     above = { x: 0, y: 0 };
     /** The scene's main camera, as it was last drawn: what the player saw when they pointed. */
     mainCamera() {
-        const camera = this.scene.cameras.main, { width, height } = this.scene.scale, unit = this.pixelsPerUnit;
+        const camera = this.scene.cameras.main, { width, height } = this.scene.scale, unit = this.pixelsPerUnit, down = this.down * unit;
         if (!camera)
             return;
         const { middle, right, above } = this;
         camera.getWorldPoint(width / 2, height / 2, middle);
         camera.getWorldPoint(width, height / 2, right);
         camera.getWorldPoint(width / 2, 0, above);
-        this.flatCamera(middle.x / unit, -middle.y / unit, right.x / unit, -right.y / unit, above.x / unit, -above.y / unit);
+        this.flatCamera(middle.x / unit, middle.y / down, right.x / unit, right.y / down, above.x / unit, above.y / down);
     }
     endWithScene() {
         this.sceneOver = true;

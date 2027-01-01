@@ -1,13 +1,20 @@
+import ts from "@typescript/typescript6";
 import { Shared } from "../shared.js";
 import { type Problem } from "./model.js";
 import { type Load } from "./loads.js";
+import { type Lock } from "./locks.js";
 import { type Origin } from "./out.js";
+import { type Unset } from "./unset.js";
+import { type PacketBinding } from "./packets.js";
 export { originAt, type Origin } from "./out.js";
 export type { Problem } from "./model.js";
-export { holdsSimulated, SIMULATED_TEXT } from "./classes.js";
+export { holdsSimulated, mayHoldSimulated } from "./classes.js";
+export { bindPacket, holdsPacket, packagedPackets, PACKET_TEXT, type PacketBinding, type PacketShape } from "./packets.js";
 /** The game's settings (Purr's `settings`): the title always, the rest where the project says them. */
 export interface Settings {
     readonly title: string;
+    /** The match counts in the page's pixels, y down (in meters, y up, when left out). */
+    readonly pixels?: boolean;
     /** Ticks a second (60 when left out). */
     readonly tickRate?: number;
     /** Players a match takes (16 when left out). */
@@ -24,6 +31,8 @@ export interface Settings {
     readonly prediction?: "rollback" | "delay" | "owned";
     /** How far from their player's entities clients predict, in world units (everything when left out). */
     readonly predictionRange?: number;
+    /** Whether players hear each other's inputs before their ticks (true when left out). */
+    readonly earlyInputs?: boolean;
     /** Hand the match over to another peer when the host leaves. */
     readonly hostMigration?: boolean;
     /** Whether an entity's owner is given to its children too (true when left out). */
@@ -37,8 +46,8 @@ export type Asked = string | {
 /** What the page's bundle keeps of a simulated class or defined entity, and what it's bound to in the game's module. */
 export interface Binding {
     readonly name: string;
-    /** `plain`: a class of the page's too, whose objects the match keeps (Machine): what the page reads of one has its methods. */
-    readonly kind: "simulated" | "input" | "event" | "entity" | "console" | "plain";
+    /** `plain`: a class of the page's too, whose objects the match keeps (Machine): what the page reads of one has its methods. `packet`: one the page sends others' pages. `constant`: one of the page's that the match reads. */
+    readonly kind: "simulated" | "input" | "event" | "entity" | "console" | "plain" | "packet" | "constant";
     readonly locals?: {
         start: number;
         end: number;
@@ -57,6 +66,19 @@ export interface Binding {
     readonly blank: readonly {
         readonly start: number;
         readonly end: number;
+    }[];
+    /** Its `#` names, and what the page has them by (accessors.ts): what the match keeps, it keeps by a name. */
+    readonly renamed?: readonly {
+        readonly start: number;
+        readonly end: number;
+        readonly text: string;
+    }[];
+    /** Its getters and setters that the page hasn't, as they do what only the match can. */
+    readonly hidden?: readonly {
+        readonly name: string;
+        readonly isStatic: boolean;
+        readonly get: boolean;
+        readonly set: boolean;
     }[];
     /** Each field of the match's, TypeScript's name to Purr's (a Purr keyword gets a _), and so on below. */
     readonly fields: Readonly<Record<string, string>>;
@@ -86,12 +108,13 @@ export interface Binding {
     readonly nativeOnly?: boolean;
     /**
      * Its `@worker`s: the static method, the worker's name in the game, its values, TypeScript's name to Purr's, in
-     * order, and the priority `@worker({ priority })` gives its calls where that isn't normal.
+     * order, those a call may leave out (`loose`), and the priority `@worker({ priority })` gives its calls where that isn't normal.
      */
     readonly workers: readonly {
         readonly method: string;
         readonly worker: string;
         readonly values: Readonly<Record<string, string>>;
+        readonly loose?: readonly string[];
         readonly priority?: "urgent" | "background";
     }[];
     /** Its `@on(...) @local` / `@onChanged(...) @local` methods: the event's name in Purr, the method's, whether it's static, and @verified. */
@@ -150,6 +173,10 @@ export interface Binding {
     readonly plain?: readonly string[];
     /** For `kind === "plain"`, a class of a family: the struct the match keeps one as. */
     readonly family?: string;
+    /** For `kind === "packet"`: its name to other machines and its fields. None for one that others extend. */
+    readonly packet?: PacketBinding;
+    /** For `kind === "constant"`: what of it no line may change. */
+    readonly lock?: Lock;
 }
 export interface Lowered {
     /** The game, as Purr. */
@@ -169,6 +196,8 @@ export interface Lowered {
         readonly tag: string;
         readonly kinds: readonly (readonly [name: string, fields: readonly string[]])[];
     }>>;
+    /** The fields the page reads as undefined where they have no value (unset.ts). */
+    readonly unset: Unset;
     /** The program had no simulated class or defined entity. */
     readonly empty: boolean;
     /** The page's `Simulation.load` calls. */
@@ -183,6 +212,13 @@ export declare class Frontend {
     /** The files of the last program as TypeScript parsed them, with `parsedAs`, the compiler options it did it by. */
     private parsed;
     private parsedAs;
+    /** What the imports of the last program are. */
+    private finds;
+    private readonly errors;
+    /** The files that were last read as others, as TypeScript parsed what they're read as. */
+    private readonly others;
+    /** Files read as these texts and not as they are on the disk, by their paths as TypeScript has them: what `purr port` would write. */
+    readonly instead: Map<string, string>;
     /** `root`: the project's folder, where its tsconfig.json is. */
     constructor(root: string);
     /** tsconfig.json's root files, with the shared library's declarations: what a new lowering would start from. */
@@ -193,8 +229,15 @@ export declare class Frontend {
      * asked again each time, as a file or a package may have come since.
      */
     private programOf;
+    /** `program` with the files of `written` as they're read there. Nothing else in it is read or parsed again, and an import is what it was. */
+    private programWith;
     /** Each file the last lowering read: its program's, tsconfig.json, and the assets it sampled. */
     inputs(lowered: Lowered): string[];
+    /** The project's program, as TypeScript reads it now, or why it can't be read. */
+    read(shared?: Shared): {
+        readonly program: ts.Program;
+        readonly options: ts.CompilerOptions;
+    } | Problem;
     lower(settings: Settings, shared?: Shared): Lowered;
 }
 /**

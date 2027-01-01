@@ -1,6 +1,8 @@
 // Deterministic navigation meshes (`Navigation.NavMesh`, `PathStatus`) in simulated TypeScript, and the ground of the match,
-// which entities are given (`Navigation.setGround`) and agents walk (nav-agent.ts).
-// Lowers to packages/navigation (`Navigation.NavMesh`, `Navigation.SetGround`).
+// which entities are given (`Navigation.setGround`), agents walk (nav-agent.ts), obstacles are in the way on (nav-obstacle.ts) and
+// links lead over (nav-link.ts).
+// Lowers to packages/navigation (`Navigation.NavMesh`, `Navigation.SetGround`, `Navigation.SetObstacle`, `Navigation.SetLinks`).
+import { ObstacleAvoidanceType as AvoidanceType } from "./avoidance.js";
 import { Vec3 } from "./math.js";
 import { simulatedOnly } from "./simulated-only.js";
 /** Result status of a navigation pathfinding query. */
@@ -11,12 +13,18 @@ var NavPathStatus;
     NavPathStatus[NavPathStatus["Invalid"] = 2] = "Invalid";
 })(NavPathStatus || (NavPathStatus = {}));
 export { NavPathStatus as PathStatus };
+/** Finds ways over the ground of the match, the same on every machine. */
 export var Navigation;
 (function (Navigation) {
+    /** Whether a path leads all the way. */
     Navigation.PathStatus = NavPathStatus;
+    /** How well an agent goes around the others and what's in the way. */
+    Navigation.ObstacleAvoidanceType = AvoidanceType;
     /** Result of `Navigation.findPath(from, to, mask?)` and `NavMesh.findPath`. */
     class Path {
+        /** Whether it leads all the way. */
         status = Navigation.PathStatus.Invalid;
+        /** The points to walk through in straight lines, both ends included. */
         corners = [];
     }
     Navigation.Path = Path;
@@ -49,13 +57,39 @@ export var Navigation;
     /**
      * Gives an entity the ground that's walked on it, from the next tick on: `navMesh`, in the entity's own space. It moves
      * and turns with the entity and goes when the entity does. Agents (`PurrNavMeshAgent`) and the queries below walk it. A new
-     * one replaces it, and an empty one (`new Navigation.NavMesh()`) takes it away. Only in simulated code.
+     * one replaces it, and an empty one (`new Navigation.NavMesh()`) takes it away. `radius` is that of those who walk it
+     * (default `0.5`): by so much the hole of an obstacle is wider than the obstacle, and so far beside the ground a link may
+     * end. `step` is how high they step up (default `0.4`), and how far above or below the ground a link may end. Only in
+     * simulated code.
      */
-    function setGround(_entity, _navMesh) {
+    function setGround(_entity, _navMesh, _radius, _step) {
         throw simulatedOnly("Navigation.setGround(...)");
     }
     Navigation.setGround = setGround;
-    /** Shortest path over the ground of the match, from the ground nearest `from`. Only in simulated code. */
+    /**
+     * Puts an obstacle on an entity: `Navigation.setObstacle(this, { size, carving: true })`, with the settings of a
+     * `PurrNavMeshObstacle`. One it had is replaced. It moves and turns with the entity and goes when the entity does, and a
+     * method that asks for the entity's `PurrNavMeshObstacle` has it. Only in simulated code.
+     */
+    function setObstacle(_entity, _obstacle) {
+        throw simulatedOnly("Navigation.setObstacle(...)");
+    }
+    Navigation.setObstacle = setObstacle;
+    /** Takes an entity's obstacle away, and its hole with it. Only in simulated code. */
+    function removeObstacle(_entity) {
+        throw simulatedOnly("Navigation.removeObstacle(...)");
+    }
+    Navigation.removeObstacle = removeObstacle;
+    /**
+     * Gives an entity its links: `Navigation.setLinks(this, [{ startPoint, endPoint }, ...])`, each with the settings of a
+     * `PurrNavMeshLink`. They replace those it was given before, so an empty list takes them away, and they leave a
+     * `PurrNavMeshLink` it has as it is. They move and turn with the entity and go when the entity does. Only in simulated code.
+     */
+    function setLinks(_entity, _links) {
+        throw simulatedOnly("Navigation.setLinks(...)");
+    }
+    Navigation.setLinks = setLinks;
+    /** Shortest path over the ground of the match and its links, from the ground nearest `from`. Only in simulated code. */
     function findPath(_from, _to, _mask) {
         throw simulatedOnly("Navigation.findPath(...)");
     }
@@ -72,10 +106,15 @@ export var Navigation;
     Navigation.raycast = raycast;
     /** Deterministic triangle navigation mesh (up is +Y, triangles face up). */
     class NavMesh {
+        /** The points of the ground. */
         vertices = [];
+        /** The triangles, as three indices into `vertices` each. */
         indices = [];
+        /** The area of each triangle, 0 to 31, or empty: then they are all area 0. */
         areas = [];
+        /** What a meter costs in each area, 1 or more, or empty: then it is 1. */
         costs = [];
+        /** Whether it is ready to be asked: `build()` or `fromMesh` made it so. */
         built = false;
         /** Builds a ready-to-query NavMesh from a `Geometry.Mesh` surface. */
         static fromMesh(_mesh) {

@@ -19,7 +19,7 @@ export declare class Simulation extends ModelSimulation<Container3D> {
     /** @internal */
     static readonly optionNames: readonly string[];
     /** @internal */
-    static checkOwnOptions(options: Pixi3DLoadOptions): void;
+    static checkOwnOptions(options: Pixi3DLoadOptions, game?: Game): void;
     /** @internal */
     static create(game: Game, page: PurrPage, schema: Schema, options: Pixi3DLoadOptions): Simulation;
     protected readonly modelKind = "a PixiJS 3D Container3D, like a Mesh3D or Model3D.from(source)";

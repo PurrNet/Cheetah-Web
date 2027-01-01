@@ -36,6 +36,7 @@ export class ComponentRows {
             throw new PurrError("PWB0007", "The component rows do not match the game. Rebuild and reload the page.");
         return section;
     }
+    /** How many rows there are. */
     get count() { return this.section()?.count ?? 0; }
     /** Pack one scalar or vector per row into the start of destination. Returns the row count. */
     copyTo(destination, name) {

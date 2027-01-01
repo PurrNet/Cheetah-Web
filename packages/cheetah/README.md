@@ -373,6 +373,7 @@ Session.onDisconnected(({ reason, message }) => {
 | `end()` | Ends this machine's match for everyone |
 | `kick(player, message?)`, `kickAll(message?)`, `ban(player, message?)`, `unban(player)` | On the machine that runs the match |
 | `room` | The code others join with, or `""` |
+| `region` | Where the match's Consensus room is, like `"france"`, or `""` |
 | `players` | The players in the match, this machine's too |
 | `onConnected(listener)` | Calls `listener()` once this machine is in a match, one of its own too. `players` has everyone by then |
 | `onPlayerJoined(listener)`, `onPlayerLeft(listener)` | Calls `listener(player)` when another player joins or leaves |
@@ -417,6 +418,7 @@ input arrives), and on the host's screen a joining player is that moment behind 
 | `state` | `"offline"`, `"connecting"` or `"connected"` |
 | `player` | This machine's player, from 1 (0 for none) |
 | `room` | The code to join with, or `""` |
+| `region` | Where the match's Consensus room is, like `"france"`, or `""` |
 | `server` | True on the machine that runs the match |
 | `ping` | Round trip to the server in milliseconds |
 | `reason`, `message` | Why the last match ended (`"left"` if none did) |
@@ -448,9 +450,8 @@ Release reservations and remove the departing player's private inventory on leav
 - Inside a `for (const x of Foo.findAll())` loop, reading `x.field` after writing it sees the updated value. For example, `x.count++; Coin.spawn({ value: x.count });` gives the coin the incremented count.
 - Parameters are read-only: copy one into a `let` to change it (`let steer = input.steer;`).
 - Share a literal constant such as `export const SPEED = 8;` with simulated methods and field initializers, in the same file or across imports. Page variables and DOM/Three.js calls belong in `View(() => ...)`, `@on(...) @local`, or `@view`.
-- With `const TICKS = 30;`, a numeric field can start at `TRANSIT_TICKS` declared as `export const TRANSIT_TICKS = 18 * TICKS;`. A simulated method reading that module constant gets `PTS0003` because its initializer refers to another constant. Use `export const TRANSIT_TICKS = 540;` to share it everywhere, or write `18 * TICKS` inside the method.
-- Use `const tau = Math.PI * 2;` **inside** a simulated method. For a module-level constant shared with the page, write a literal such as `const TAU = 6.2831853;`.
-- Reusable simulated helper functions must be instance or `static` methods on a `Simulated` class (not free module-level functions).
+- A module constant can be worked out of others: `const TICKS = 30;` and `export const TRANSIT_TICKS = 18 * TICKS;`, or `const TAU = Math.PI * 2;`.
+- Simulated code can call functions of a module (`clamp(x, 0, 1)`, `Util.wrap(a)`), static methods of any class and methods of a constant object. The page can call them too, unless they change the match. A value that changes can't be a module's `let`: make it a `static` field of a `Simulated` class.
 - Use booleans in conditions. Compare numbers and strings explicitly, for example `if (count !== 0)`. In simulated code, test a nullable entity reference with `if (this.plan !== null)`. In the pointer example, `if (ground)` checks whether the ray reached the ground. A raycast hit also supports a direct check, so `if (hit && controls.jump)` checks for a hit and a pressed jump button.
 - On a `@command`, the caller supplies the required arguments, including any `Simulated` entity references. Validate those references in the match. The match supplies physics components, `PurrAnimator` and the sender. Mark these optional after the required arguments (`body?: Physics3D.Body`, then `sender?: Sender` **last**) so the page can omit them. Use `body!` and `sender!` in the method.
 - With `const Delegate = defineEntity({ seat: Seat, ballot: Ballot })`, spawn with `Delegate.spawn({ seat: { index }, owner })` in the match. A `@simulate step(ballot: Ballot)` on `Seat` receives its sibling. A `@command` on `Seat` taking `ballot: Ballot` would let the caller choose the ballot. To act on the delegate's own ballot, put `@command @withOwnership cast(choice: i32)` on `Ballot` and call `entity.ballot.cast(choice)` for an entity from `sim.entities(Delegate)`.
@@ -535,6 +536,7 @@ along −Z and on the left when it looks along +Z.
 | `lateJoiners`, `lateJoinLimit` | How this page joins a Consensus match under way, over the game's own setting ([Late joiners](https://purrnet.github.io/Cheetah/consensus.html?engine=web#late-joiners)): `"checked"` with a limit in seconds, `"always-checked"` or `"never-checked"` |
 | `correctionSmoothing` | How softly objects move to their right place after a wrong prediction: `1` (default) adapts to the player's ping, `2` takes twice as long, `0` jumps at once. Only what this page shows |
 | `desyncCheck` | Runs every tick twice and reports fields that differ as errors in the console, to find nondeterministic code |
+| `consoleKey` | The key that opens the [dev console](https://purrnet.github.io/Cheetah/dev.html?engine=web), as `KeyboardEvent.code` names it, like `"F10"`. `null` for no key. Default: `"Backquote"` |
 | `timeTravel` | `{ keepSeconds }`: keeps recent ticks for `pause()`, `showTick(...)`, `recording()` |
 | `checkpoint` | Bytes from `sim.saveCheckpoint()` to start from |
 | `print`, `printErr` | Where the game's prints and errors go. Default: `console.log`, `console.error` |

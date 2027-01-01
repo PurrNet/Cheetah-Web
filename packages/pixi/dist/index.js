@@ -10,30 +10,37 @@ import { Simulation as Core } from "@purrnet/cheetah";
 import { described, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
 /**
  * Runs the game and shows its entities with PixiJS. The match has y up and counts in units, and PixiJS has y down and
- * counts in pixels: places are turned over and multiplied here, so a sprite stays upright and is drawn in pixels.
+ * counts in pixels: places are turned over and multiplied here, so a sprite stays upright and is drawn in pixels. With
+ * `purr({ pixels: true })` the match counts as PixiJS does, and they go as they are.
  */
 export class Simulation extends ModelSimulation {
     /** Where the game's models go. */
     scene;
     /** How many of the scene's pixels one unit of the match is. */
     pixelsPerUnit;
+    /** Which way the match's y goes on the page: 1 is down, in one that counts in pixels (`purr({ pixels: true })`). */
+    down;
     element;
     /** @internal Made by load(). */
     constructor(game, page, schema, options) {
         super(game, page, schema, options);
         this.scene = options.scene;
-        this.pixelsPerUnit = options.pixelsPerUnit ?? 100;
+        this.pixelsPerUnit = game.pixels ? 1 : options.pixelsPerUnit ?? 100;
+        this.down = game.pixels ? 1 : -1;
         this.element = options.canvas;
     }
     /** @internal */
     static optionNames = [...Core.optionNames, "scene", "pixelsPerUnit"];
     /** @internal */
-    static checkOwnOptions(options) {
+    static checkOwnOptions(options, game) {
         const { scene, pixelsPerUnit = 100 } = options;
         if (!(scene instanceof Container)) {
             throw new PurrError("PWB0011", "Simulation.load from @purrnet/pixi needs a scene, a PixiJS Container on app.stage, " +
                 `\`Simulation.load(game, { scene })\`, not ${described(scene)}` + (scene && typeof scene === "object" && "addChild" in scene
                 ? " from another copy of pixi.js. Make the page and @purrnet/pixi share one (your bundler's dedupe)." : ""));
+        }
+        if (game?.pixels && options.pixelsPerUnit !== undefined) {
+            throw new PurrError("PWB0010", "The match counts in pixels already. Remove pixelsPerUnit from Simulation.load.");
         }
         if (!(pixelsPerUnit > 0 && pixelsPerUnit < Infinity)) {
             throw new PurrError("PWB0010", `pixelsPerUnit is how many pixels one unit of the match is, a number over 0, not ${described(pixelsPerUnit)}`);
@@ -52,8 +59,8 @@ export class Simulation extends ModelSimulation {
     detach(model) { model.removeFromParent(); }
     destroyed(model) { return model.destroyed; }
     move(model, x, y, _z, qx, qy, qz, qw) {
-        model.position.set(x * this.pixelsPerUnit, -y * this.pixelsPerUnit);
-        model.rotation = -Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)); // Its turn about z
+        model.position.set(x * this.pixelsPerUnit, y * this.pixelsPerUnit * this.down);
+        model.rotation = this.down * Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)); // Its turn about z
     }
     resize(model, x, y) {
         model.scale.set(x, y);
@@ -89,8 +96,8 @@ export class Simulation extends ModelSimulation {
         if (!width || !height || !area)
             return;
         const x = width / 2 - tx, y = height / 2 - ty; // The canvas's middle from the scene's (0, 0), in the canvas's pixels
-        const atX = (d * x - c * y) / area, atY = -(a * y - b * x) / area;
-        this.flatCamera(atX, atY, atX + d * width / 2 / area, atY + b * width / 2 / area, atX + c * height / 2 / area, atY + a * height / 2 / area);
+        const atX = (d * x - c * y) / area, down = this.down * area, atY = (a * y - b * x) / down;
+        this.flatCamera(atX, atY, atX + d * width / 2 / area, atY - b * width / 2 / down, atX + c * height / 2 / area, atY - a * height / 2 / down);
     }
 }
 export { PurrError, Session } from "@purrnet/cheetah";

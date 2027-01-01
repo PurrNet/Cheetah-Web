@@ -7,7 +7,7 @@ export type Model = Phaser.GameObjects.GameObject & Phaser.GameObjects.Component
 export interface PhaserLoadOptions extends LoadOptions {
     /** The scene that shows the match: `this`, in its `create()`. The match closes when the scene shuts down. */
     readonly scene: Phaser.Scene;
-    /** How many of the scene's pixels one unit of the match is. Default: 100. */
+    /** How many of the scene's pixels one unit of the match is. Default: 100. Leave it out with `purr({ pixels: true })`, where the match counts in pixels itself. */
     readonly pixelsPerUnit?: number;
 }
 /** Makes the model for one entity. Runs once, when the entity first shows. */
@@ -15,13 +15,15 @@ export type ModelFactory = (entity: Entity) => Model;
 /**
  * Runs the game and shows its entities with Phaser's game objects. The match has y up and counts in units, and Phaser has
  * y down and counts in pixels: places are turned over and multiplied here, so a sprite stays upright and is drawn in
- * pixels. Phaser frees nothing by itself, so a model is destroyed with its entity.
+ * pixels. With `purr({ pixels: true })` the match counts as Phaser does, and they go as they are. Phaser frees nothing by itself, so a model is destroyed with its entity.
  */
 export declare class Simulation extends ModelSimulation<Model> {
     /** The scene that shows the match. */
     readonly scene: Phaser.Scene;
     /** How many of the scene's pixels one unit of the match is. */
     readonly pixelsPerUnit: number;
+    /** Which way the match's y goes on the page: 1 is down, in one that counts in pixels (`purr({ pixels: true })`). */
+    private readonly down;
     /** Stands for the scene, where a model with no parent is. It's never drawn. */
     private readonly top;
     /** A Container beside each model that is a parent and can't hold children itself (a Sprite), which does it for it. */
@@ -33,7 +35,7 @@ export declare class Simulation extends ModelSimulation<Model> {
     /** @internal */
     static readonly optionNames: readonly string[];
     /** @internal */
-    static checkOwnOptions(options: PhaserLoadOptions): void;
+    static checkOwnOptions(options: PhaserLoadOptions, game?: Game): void;
     /** @internal */
     static create(game: Game, page: PurrPage, schema: Schema, options: PhaserLoadOptions): Simulation;
     protected readonly modelKind = "a Phaser game object with a place, like this.add.sprite(...) or this.add.container()";

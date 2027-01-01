@@ -13,6 +13,7 @@ export declare class ComponentRows<V> {
     /** @internal */
     constructor(packet: FramePacket, type: number, layout: SchemaType, shapes: readonly SchemaShape[], refresh: () => void);
     private section;
+    /** How many rows there are. */
     get count(): number;
     /** Pack one scalar or vector per row into the start of destination. Returns the row count. */
     copyTo(destination: Numbers, name: Name<V>): number;

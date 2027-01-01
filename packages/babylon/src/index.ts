@@ -16,7 +16,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import {
     Simulation as Core, type Component, type DefinedEntity, type Entity, type EntityDefinition, type Game, type LoadOptions, type Simulated,
 } from "@purrnet/cheetah";
-import { described, ModelSimulation, PurrError, type PurrPage, type Schema, type Shows } from "@purrnet/cheetah/binding";
+import { described, inMeters, ModelSimulation, PurrError, type PurrPage, type Schema, type Shows } from "@purrnet/cheetah/binding";
 import { ThinInstances } from "./instances.js";
 
 /** Options for `Simulation.load`, with the scene the game's models are in. */
@@ -50,7 +50,8 @@ export class Simulation extends ModelSimulation<TransformNode> {
     static override readonly optionNames: readonly string[] = [...Core.optionNames, "scene"];
 
     /** @internal */
-    static override checkOwnOptions(options: BabylonLoadOptions): void {
+    static override checkOwnOptions(options: BabylonLoadOptions, game?: Game): void {
+        inMeters(game, "Babylon.js");
         const scene = (options as Partial<BabylonLoadOptions>).scene;
         if (!scene || typeof scene !== "object" || !("useRightHandedSystem" in scene)) {
             throw new PurrError("PWB0011", "Simulation.load from @purrnet/babylon needs a scene, " +
@@ -122,7 +123,7 @@ export class Simulation extends ModelSimulation<TransformNode> {
      * calls of this or of `models`, the first one shows it. The mesh is disposed as the match closes.
      */
     instances<D extends EntityDefinition>(def: DefinedEntity<D>, mesh: Mesh): Mesh;
-    instances<T extends Simulated>(type: abstract new () => T, mesh: Mesh): Mesh;
+    instances<T extends Simulated>(type: abstract new (...args: never[]) => T, mesh: Mesh): Mesh;
     instances<V>(component: Component<V>, mesh: Mesh): Mesh;
     instances(given: Shows, mesh: Mesh): Mesh {
         this.instanced(given, name => new ThinInstances(name, mesh));

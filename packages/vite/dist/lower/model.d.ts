@@ -1,4 +1,6 @@
 import ts from "@typescript/typescript6";
+import type { None } from "./maybe.js";
+import type { Holds } from "./page-types.js";
 /** A type the match holds. */
 /**
  * Goes before each name of the physics package's that the lowering writes, so that a game's own `Hit` or `Box` isn't
@@ -41,7 +43,7 @@ export type PType = {
 } | {
     readonly k: "navMesh";
 } | {
-    readonly k: "navPathStatus";
+    readonly k: OwnEnumKind;
 } | {
     readonly k: "navPath";
 } | {
@@ -50,14 +52,24 @@ export type PType = {
     readonly k: "navNearest";
 } | {
     readonly k: "navGround";
+}
+/** What `Navigation.setObstacle` is given: a whole Navigation.Obstacle, which nothing the match keeps can hold. */
+ | {
+    readonly k: "obstacleSettings";
+}
+/** One of what `Navigation.setLinks` is given: a Navigation.LinkInfo. */
+ | {
+    readonly k: "linkSettings";
+}
+/** The link an agent is on, or the next on its way: PurrLinkData (links.ts). */
+ | {
+    readonly k: "linkData";
 } | {
     readonly k: "chunk";
 } | {
     readonly k: "audience";
 } | {
     readonly k: "visibilityGroup";
-} | {
-    readonly k: "behaviorStatus";
 } | {
     readonly k: "animator";
 } | {
@@ -139,15 +151,41 @@ export type PType = {
  | {
     readonly k: "wheel";
 }
-/** A PurrNavMeshAgent: a reference to the entity it's on (agents.ts). */
+/** A PurrNavMeshAgent, a PurrNavMeshObstacle or a PurrNavMeshLink: a reference to the entity it's on (agents.ts, obstacles.ts, links.ts). */
  | {
-    readonly k: "agent";
+    readonly k: NavKind;
 }
 /** A handle to an entity of a `defineEntity` bundle. */
  | {
     readonly k: "defined";
     readonly of: SimEntity;
+}
+/** A value that may be missing, `aim?: Vec3`, `best: number | null`: Purr's `T?`. A place's type, and no value's: what is read of one is `of`, and may be missing (Value.optional). */
+ | {
+    readonly k: "maybe";
+    readonly of: PType;
+    readonly none: None;
 };
+/** What an entity has one of on the match's ground: a PurrNavMeshAgent, a PurrNavMeshObstacle, a PurrNavMeshLink. */
+export type NavKind = "agent" | "obstacle" | "link";
+/** An enum of @purrnet/cheetah's that is a package's: each of its names in the package's words, the package's zero first. */
+export interface OwnEnum {
+    readonly said: string;
+    readonly purr: string;
+    readonly names: Readonly<Record<string, string>>;
+}
+export type OwnEnumKind = "navPathStatus" | "navAvoidance" | "navObstacleShape" | "behaviorStatus";
+export declare const OWN_ENUMS: Readonly<Record<OwnEnumKind, OwnEnum>>;
+/** The enum of @purrnet/cheetah's that `type` is, or undefined. */
+export declare function ownEnum(type: PType): OwnEnum | undefined;
+/** Whether `type` is an enum: the game's own, or one of @purrnet/cheetah's. */
+export declare function isEnum(type: PType): boolean;
+/** The enum that is called `name`, as ownName has it. */
+export declare function ownEnumNamed(name: string | undefined): (PType & {
+    readonly k: OwnEnumKind;
+}) | undefined;
+/** An enum's names, as a message lists them. */
+export declare function ownEnumNames({ names }: OwnEnum): string;
 export declare const FLOAT: PType;
 export declare const INT: PType;
 export declare const BOOL: PType;
@@ -164,10 +202,15 @@ export declare const GEO_MESH: PType;
 export declare const GEO_BOUNDS: PType;
 export declare const NAV_MESH: PType;
 export declare const NAV_PATH_STATUS: PType;
+export declare const NAV_AVOIDANCE: PType;
+export declare const NAV_OBSTACLE_SHAPE: PType;
 export declare const NAV_PATH: PType;
 export declare const NAV_HIT: PType;
 export declare const NAV_NEAREST: PType;
 export declare const NAV_GROUND: PType;
+export declare const OBSTACLE_SETTINGS: PType;
+export declare const LINK_SETTINGS: PType;
+export declare const LINK_DATA: PType;
 export declare const CHUNK: PType;
 export declare const AUDIENCE: PType;
 export declare const VISIBILITY_GROUP: PType;
@@ -177,7 +220,12 @@ export declare const ANIM_STATE_INFO: PType;
 export declare const ANIM_TRANSITION_INFO: PType;
 export declare const PLAYER_CAMERA: PType;
 export declare const WHEEL: PType;
-export declare const AGENT: PType;
+export declare const NAV: Readonly<Record<NavKind, PType>>;
+/** Whether a value of `type` is an agent, an obstacle or a link. */
+export declare function isNav(type: PType): type is PType & {
+    readonly k: NavKind;
+};
+export declare function isNavKind(kind: string | undefined): kind is NavKind;
 /** A Map or Set key type as Purr writes it (entities are plain `Entity`, not `Entity<T>`). */
 export declare function purrKeyType(type: PType): string;
 /** The type as Purr writes it. */
@@ -187,6 +235,8 @@ export declare function spoken(type: PType): string;
 /** A name with its article: a Cell, an Input. */
 export declare function articled(name: string): string;
 export declare function sameType(a: PType, b: PType): boolean;
+/** Whether two fields of these are the same in all that a class sees of them: a value that may be null is no other's that may be undefined. */
+export declare function sameKept(a: PType, b: PType): boolean;
 /**
  * A struct declared in TypeScript: `type Cell = { x: i32; y: i32 }`, or an interface of that
  * shape. Its name and its fields' are Purr's too, since the page reads its values by them.
@@ -243,8 +293,8 @@ export interface SimStructField {
     readonly node: ts.Node;
     readonly doc: string;
 }
-/** Whether a wheel or an agent is anywhere in `type`, and which: what the match can't keep, since a method asks for its own and has another's from its entity. */
-export declare function holdsPart(type: PType): "wheel" | "agent" | null;
+/** Whether a wheel, an agent, an obstacle or a link is anywhere in `type`, and which: what the match can't keep, since a method asks for its own and has another's from its entity. */
+export declare function holdsPart(type: PType): "wheel" | NavKind | null;
 /**
  * Whether a value of `type` holds text or a container, itself or in a struct's field: what purr changes whole in a
  * list's element, and what an input can't hold. `shared`: a shared library's structs' fields (Shared.fields).
@@ -261,10 +311,34 @@ export interface SimField {
     readonly name: string;
     /** Its name in Purr: a Purr keyword gets a _. */
     readonly purr: string;
-    readonly node: ts.PropertyDeclaration;
+    /** `speed = 2;`, or a constructor's parameter that is a field too (`constructor(private speed: f32)`), whose default is the parameter's. */
+    readonly node: ts.PropertyDeclaration | ts.ParameterDeclaration;
     readonly type: PType;
     readonly doc: string;
     readonly isStatic: boolean;
+    /** Its start is no constant, `shots = this.barrels * 2`: worked out as each object is made (making.ts). */
+    worked?: true;
+}
+/** What makes an object of a simulated class (making.ts). */
+export interface Begins {
+    /** The class's constructor as it's written: null where it has none, and only has its fields start or the one above it run. */
+    readonly written: ts.ConstructorDeclaration | null;
+    /** Whether one of its parameters is refused, which is said there and at none of its uses. */
+    readonly refused?: true;
+    /** The fields that it gives their starts, the class's own and those of a class above that it declares again, in the order they're written: a constant in Purr (`value`), nothing, or what is worked out (SimField.worked). */
+    readonly starts: {
+        readonly field: SimField;
+        readonly owner: SimClass;
+        readonly value: string | null;
+    }[];
+    /** The parameters that are fields too, and the class that has each: its own, or one above it that declares it already. */
+    readonly kept: readonly {
+        readonly param: SimParam;
+        readonly field: SimField;
+        readonly owner: SimClass;
+    }[];
+    /** Whether those are set before the starts: what TypeScript did before JavaScript had fields. */
+    keptFirst: boolean;
 }
 /**
  * `local`: an `@on(...) @local` method, this machine's as it hears the event. `viewCall`: a `@viewCall` method, the
@@ -294,12 +368,18 @@ export interface SimParam {
     readonly node: ts.ParameterDeclaration;
     readonly type: PType;
     /** Sibling / ECS component parameter injected on a @simulate, @on or @command method. */
-    readonly component?: "simulated" | "physics" | "animator" | "agent";
+    readonly component?: "simulated" | "physics" | "animator" | NavKind;
     /**
      * For a collider that is a part of the entity (a wheel, a second collider of a kind): the entity's component that
      * keeps the part, `PurrWheel_frontLeft`, asked for by the name defineEntity gives it.
      */
     readonly part?: string;
+    /** Whether a call may leave it out: `by?: i32`, `by: i32 = 1`. */
+    readonly loose?: true;
+    /** What it is where a call leaves it out, worked out in the method: `at: Vec3 = this.position`. */
+    readonly start?: ts.Expression;
+    /** What a call hands it, of one with a `start`: a value or none. */
+    readonly given?: PType;
 }
 export interface SimMethod {
     readonly name: string;
@@ -334,6 +414,8 @@ export interface SimMethod {
     /** `async` simulated method or `@on(...)` handler (may `await Match.wait(...)` / `await Match.nextTick()`). */
     readonly isAsync: boolean;
     readonly params: readonly SimParam[];
+    /** Its parameters that are refused, where they're declared. The method is read for what else it says, and its calls say nothing. */
+    readonly refused?: readonly ts.ParameterDeclaration[];
     /** A command's `sender: Sender` or `sender?: Sender`. */
     readonly sender: SimParam | null;
     readonly returns: PType;
@@ -347,6 +429,8 @@ export interface SimMethod {
     tick?: "First" | "Last";
     /** `abstract armor(): i32;`: no body, a class under gives it one. */
     readonly isAbstract: boolean;
+    /** A simulated class's constructor, which runs on the entity as it's made. `node` is the class where none is written. */
+    readonly begins?: Begins;
     /** A plain class's constructor: a function that gives the struct it made. */
     readonly makes?: SimStruct;
     /** ...or where the class is of a family, one handed the value, which `new` and a class under it (`super(speed)`) run. */
@@ -386,12 +470,19 @@ export type SimEntitySlot = {
     readonly kind: "animator";
     readonly options: ReadonlyMap<string, ts.Expression>;
     readonly node: ts.Node;
-} | {
-    readonly key: string;
-    readonly kind: "agent";
-    readonly options: ReadonlyMap<string, ts.Expression>;
-    readonly node: ts.Node;
-};
+} | NavSlot;
+/** An agent, an obstacle or a link in a defineEntity: a type for each kind, so one's kind tells it from the other slots. */
+export type NavSlot = {
+    [K in NavKind]: {
+        readonly key: string;
+        readonly kind: K;
+        readonly options: ReadonlyMap<string, ts.Expression>;
+        readonly node: ts.Node;
+    };
+}[NavKind];
+/** The entity's agent, its obstacle or its link, as defineEntity has it. */
+export declare function isNavSlot(slot: SimEntitySlot): slot is NavSlot;
+export declare function navSlot(slots: readonly SimEntitySlot[], kind: NavKind): NavSlot | undefined;
 /** A top-level `export const Name = defineEntity({ ... })` declaration. */
 export interface SimEntity {
     readonly name: string;
@@ -437,6 +528,13 @@ export interface SimClass {
     readonly statics: SimField[];
     readonly behaviorTrees: SimBehaviorTree[];
     readonly locals: string[];
+    /** The fields that a class above it has and it declares again (again.ts): each as it says it, and the class that holds it. */
+    readonly again?: {
+        readonly field: SimField;
+        readonly owner: SimClass;
+    }[];
+    /** Those of `locals` that are this machine's by their type (page-types.ts), and what one holds. */
+    readonly pageTyped: Map<string, Holds>;
     readonly methods: SimMethod[];
     /** Its statics' singleton in Purr, RunnerStatics. */
     readonly staticsName: string;
@@ -444,7 +542,11 @@ export interface SimClass {
     base: SimClass | null;
     /** `abstract class Unit`: never spawned, only the classes under it are. */
     readonly isAbstract: boolean;
+    /** What holds functions that are no class's of the match's (modules.ts), as static methods: a file, by its name, or a constant or a class. */
+    readonly isModule?: true;
 }
+/** A method as the code names it: `Unit.tick`, and `clamp` of a file's own. */
+export declare function shownName({ owner, name }: Pick<SimMethod, "owner" | "name">): string;
 /** A problem with the game's TypeScript, at its place: the lowering refuses it and says what to write. */
 export interface Problem {
     readonly code: string;
@@ -454,6 +556,19 @@ export interface Problem {
     /** 1 on. */
     readonly column: number;
     readonly message: string;
+    /** What an editor can write there: `to` in place of `from`. */
+    readonly fix?: {
+        readonly from: string;
+        readonly to: string;
+    };
+    /** What to write where the thing it is about is declared, if that compiles: `hp?: i32` for `hp!: i32`. */
+    readonly declare?: {
+        readonly file: string;
+        readonly line: number;
+        readonly column: number;
+        readonly from: string;
+        readonly to: string;
+    };
 }
 export declare function problemAt(code: string, node: ts.Node, message: string): Problem;
 /** The JSDoc of a node, as plain lines. */
@@ -492,10 +607,11 @@ export interface Shown {
     readonly arrow: ts.ArrowFunction;
     /** `View(() => ..., { verified: true })`: run once the server confirmed the tick. */
     readonly verified: boolean;
-    /** What the lambda reads of the match, copied at the line: each a field of the event (a0). */
+    /** What the lambda reads of the match, copied at the line: each a field of the event (a0), and what it is in TypeScript where it has no value. */
     readonly fields: readonly {
         readonly name: string;
         readonly type: PType;
+        readonly none: None | null;
     }[];
     /** Where the lambda's text reads them: each place written as the page reads the copy (`__purrV.a0`). */
     readonly reads: readonly {

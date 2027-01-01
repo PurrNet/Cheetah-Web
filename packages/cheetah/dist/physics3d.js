@@ -19,36 +19,76 @@ export var Physics3D;
     Physics3D.bounceSpeed = 1;
     /** Whether resting bodies fall asleep (default `true`). Read or write in simulated code. */
     Physics3D.sleeping = true;
+    /**
+     * The fastest a body with no `maxAngularVelocity` of its own spins, in radians/second. Below 0 for no limit (default
+     * `-1`). Read or write in simulated code.
+     */
+    Physics3D.maxAngularVelocity = -1;
     /** A 3D rigid body (`Box3D.Body`). */
     class Body {
         [PHYSICS_COMPONENT] = "Box3D.Body";
+        /** `"dynamic"` is moved by physics, `"kinematic"` only by code, and `"static"` never moves. */
         type;
+        /** Where it is in the world. */
         position;
+        /** How it is turned in the world. */
         rotation;
+        /** How fast it moves, in meters/second. */
         velocity;
+        /** How fast it turns around each axis, in radians/second. */
         angularVelocity;
+        /** A push given once, in the next step, in newton seconds. Add to it. */
         impulse;
+        /** A push that turns it, given once, in the next step. Add to it. */
         angularImpulse;
+        /** How much of the gravity pulls it: 0 is none, 2 is twice as much. */
         gravityScale;
+        /** How quickly it slows down by itself: 0 is not at all. */
         linearDamping;
+        /** How quickly its turning slows down by itself: 0 is not at all. */
         angularDamping;
+        /** Keeps something small and fast from passing through a thin body between two ticks. */
         bullet;
+        /** Whether it is at rest, and left out of the physics until something wakes it. */
         asleep;
+        /**
+         * Keeps where it was, so a query with `rewind` can hit it where a player saw it. Needs `purr({ maxRewind })`.
+         */
         rewind;
+        /** Its mass in kilograms. 0 is what its colliders' sizes and densities make it. */
         mass;
+        /** The fastest it spins, in radians/second. Below 0 for `Physics3D.maxAngularVelocity` (default `-1`). */
+        maxAngularVelocity;
+        /** The layers it's on, as bits. */
         layer;
+        /** The layers it collides with, as bits. `-1` is all of them. */
         mask;
+        /**
+         * Bodies of the same group above 0 always collide, and those of the same group below 0 never do, whatever their
+         * layers. 0 is no group.
+         */
         group;
+        /** A push over the next step, in newtons. Set it each tick it pushes. */
         force;
+        /** A push that turns it over the next step, in newton meters. Set it each tick it pushes. */
         torque;
+        /** It falls asleep once it's slower than this for a while, in meters/second. */
         sleepSpeed;
+        /** Off, it is out of the physics: nothing collides with it and nothing moves it. */
         enabled;
+        /** Whether it may fall asleep at rest. */
         sleeping;
+        /** Whether it never moves along x. */
         lockPositionX;
+        /** Whether it never moves along y. */
         lockPositionY;
+        /** Whether it never moves along z. */
         lockPositionZ;
+        /** Whether it never turns around x. */
         lockRotationX;
+        /** Whether it never turns around y. */
         lockRotationY;
+        /** Whether it never turns around z. */
         lockRotationZ;
         constructor(options = {}) {
             this.type = options.type ?? "dynamic";
@@ -65,6 +105,7 @@ export var Physics3D;
             this.asleep = options.asleep ?? false;
             this.rewind = options.rewind ?? false;
             this.mass = options.mass ?? 0;
+            this.maxAngularVelocity = options.maxAngularVelocity ?? -1;
             this.layer = options.layer ?? 1;
             this.mask = options.mask ?? -1;
             this.group = options.group ?? 0;
@@ -85,13 +126,21 @@ export var Physics3D;
     /** A 3D box collider (`Box3D.Box`). */
     class BoxCollider {
         [PHYSICS_COMPONENT] = "Box3D.Box";
+        /** Full width, height, and depth in meters (not half-extents). */
         size;
+        /** Its center, from the entity's position. */
         offset;
+        /** How it is turned on the entity. */
         rotation;
+        /** How heavy it is for its size, in kilograms per cubic meter. Water is 1000. */
         density;
+        /** How much it holds what slides on it: 0 is ice. */
         friction;
+        /** How much it bounces: 0 is not at all, 1 is as high as it fell from. */
         bounce;
+        /** Bodies pass through it, and `Touched` and `Parted` say which are in it. */
         trigger;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight. */
         enabled;
         constructor(options = {}) {
             this.size = options.size ?? Vec3.one;
@@ -108,12 +157,19 @@ export var Physics3D;
     /** A 3D sphere collider (`Box3D.Sphere`). */
     class SphereCollider {
         [PHYSICS_COMPONENT] = "Box3D.Sphere";
+        /** Radius in meters. */
         radius;
+        /** Its center, from the entity's position. */
         offset;
+        /** How heavy it is for its size, in kilograms per cubic meter. Water is 1000. */
         density;
+        /** How much it holds what slides on it: 0 is ice. */
         friction;
+        /** How much it bounces: 0 is not at all, 1 is as high as it fell from. */
         bounce;
+        /** Bodies pass through it, and `Touched` and `Parted` say which are in it. */
         trigger;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight. */
         enabled;
         constructor(options = {}) {
             this.radius = options.radius ?? 0.5;
@@ -129,14 +185,23 @@ export var Physics3D;
     /** A 3D capsule collider (`Box3D.Capsule`), standing along local Y. */
     class CapsuleCollider {
         [PHYSICS_COMPONENT] = "Box3D.Capsule";
+        /** Radius in meters. */
         radius;
+        /** Total height in meters, round ends included. */
         height;
+        /** Its center, from the entity's position. */
         offset;
+        /** How it is turned on the entity. */
         rotation;
+        /** How heavy it is for its size, in kilograms per cubic meter. Water is 1000. */
         density;
+        /** How much it holds what slides on it: 0 is ice. */
         friction;
+        /** How much it bounces: 0 is not at all, 1 is as high as it fell from. */
         bounce;
+        /** Bodies pass through it, and `Touched` and `Parted` say which are in it. */
         trigger;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight. */
         enabled;
         constructor(options = {}) {
             this.radius = options.radius ?? 0.5;
@@ -154,14 +219,23 @@ export var Physics3D;
     /** A 3D convex hull collider (`Box3D.HullCollider`). */
     class HullCollider {
         [PHYSICS_COMPONENT] = "Box3D.HullCollider";
+        /** The points it is wrapped around, like shrink wrap. */
         vertices;
+        /** Its size: what its points are multiplied by. */
         scale;
+        /** Where its points start from, from the entity's position. */
         offset;
+        /** How it is turned on the entity. */
         rotation;
+        /** How heavy it is for its size, in kilograms per cubic meter. Water is 1000. */
         density;
+        /** How much it holds what slides on it: 0 is ice. */
         friction;
+        /** How much it bounces: 0 is not at all, 1 is as high as it fell from. */
         bounce;
+        /** Bodies pass through it, and `Touched` and `Parted` say which are in it. */
         trigger;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight. */
         enabled;
         constructor(options = {}) {
             this.vertices = [...(options.vertices ?? [])];
@@ -179,13 +253,21 @@ export var Physics3D;
     /** A 3D static triangle mesh collider (`Box3D.MeshCollider`). */
     class MeshCollider {
         [PHYSICS_COMPONENT] = "Box3D.MeshCollider";
+        /** The points of the mesh. */
         vertices;
+        /** The triangles, as three indices into `vertices` each. */
         indices;
+        /** Its size: what its points are multiplied by. */
         scale;
+        /** Where its points start from, from the entity's position. */
         offset;
+        /** How it is turned on the entity. */
         rotation;
+        /** How much it holds what slides on it: 0 is ice. */
         friction;
+        /** How much it bounces: 0 is not at all, 1 is as high as it fell from. */
         bounce;
+        /** False: nothing collides with it, no query finds it and it adds nothing to its body's weight. */
         enabled;
         constructor(options = {}) {
             this.vertices = [...(options.vertices ?? [])];
@@ -202,16 +284,27 @@ export var Physics3D;
     /** A 3D kinematic character controller (`Box3D.CharacterController` + kinematic `Box3D.Body` + `Box3D.Capsule`). */
     class CharacterController {
         [PHYSICS_COMPONENT] = "Box3D.CharacterController";
+        /** Radius in meters. */
         radius;
+        /** Total height in meters, round ends included. */
         height;
+        /** Its capsule's center, from the entity's position. */
         offset;
+        /** Maximum walkable slope angle in degrees. */
         slopeLimit;
+        /** Maximum step height climbed automatically in meters. */
         stepOffset;
+        /** Distance kept from surfaces in meters. */
         skinWidth;
+        /** Motions shorter than this, in meters, are ignored. */
         minMoveDistance;
+        /** How fast the last `move` or `simpleMove` moved it, in meters/second. */
         velocity;
+        /** What the last move touched, as bits: 1 at its sides, 2 above, 4 below. */
         collisionFlags;
+        /** When off, `move` and `simpleMove` do nothing and nothing collides with it. */
         enabled;
+        /** When off, other bodies pass through it, but its own moves still collide. */
         detectCollisions;
         constructor(options = {}) {
             this.radius = options.radius ?? 0.5;
@@ -234,7 +327,7 @@ export var Physics3D;
         move(_motion) {
             throw simulatedOnly("Physics3D.CharacterController.move(...)");
         }
-        /** Moves horizontally at `speed` (m/s) with gravity. Returns whether it's on the ground. Only in simulated code. */
+        /** Moves horizontally at `speed` (m/s) with gravity; in the air at the speed it was last given on the ground. Returns whether it's on the ground. Only in simulated code. */
         simpleMove(_speed) {
             throw simulatedOnly("Physics3D.CharacterController.simpleMove(...)");
         }
@@ -246,18 +339,29 @@ export var Physics3D;
      */
     class WheelCollider {
         [PHYSICS_COMPONENT] = "Box3D.Wheel";
+        /** Top of the suspension from the entity's position, where the wheel is at its highest. */
         center;
+        /** Turns the wheel and its suspension on the car: forward is +Z, up is +Y. */
         rotation;
+        /** Radius in meters. */
         radius;
         /** The child of the model it moves. The page's: simulated code can't use it. */
         mesh;
+        /** Mass in kilograms: how hard the wheel is to spin. The car weighs what its Body weighs. */
         mass;
+        /** How fast a wheel left alone stops spinning. */
         wheelDampingRate;
+        /** How far the wheel travels down from `center`, in meters. */
         suspensionDistance;
+        /** The suspension's spring. */
         suspensionSpring;
+        /** Height over the wheel's bottom at which the tire's forces push the car, in meters. */
         forceAppPointDistance;
+        /** Grip along the wheel's roll. */
         forwardFriction;
+        /** Grip to the wheel's side. */
         sidewaysFriction;
+        /** The suspension never pushes the wheel down faster than its spring can. */
         suspensionExpansionLimited;
         /** Torque that drives the wheel, in newton meters. Stays until it's set again. */
         motorTorque;
@@ -265,8 +369,11 @@ export var Physics3D;
         brakeTorque;
         /** Steering in degrees about the wheel's up. Positive turns it to +x, the left of a car that faces +z. */
         steerAngle;
+        /** When off, the wheel holds nothing up and pushes nothing. */
         enabled;
+        /** The wheel's layer bits. */
         layer;
+        /** Layer bits the wheel stands on. */
         mask;
         /** Mass the suspension holds up, in kilograms: the wheel's share of the Body's, or what it was set to. */
         sprungMass;
@@ -341,15 +448,25 @@ export var Physics3D;
         brake;
         /** Locks the rear wheels, so the tail slides out. */
         handbrake;
+        /** Which wheels the motor turns. */
         drive;
+        /** Top speed forward, in meters/second. */
         topSpeed;
+        /** Top speed backward, in meters/second. */
         reverseSpeed;
+        /** How much speed it gains each second, in meters/second. The tires still have to hold. */
         acceleration;
+        /** How much speed full brakes take each second, in meters/second. */
         brakeForce;
+        /** How far the front wheels turn standing still, in degrees. */
         steerAngle;
+        /** How far the front wheels turn at top speed, in degrees. */
         steerAngleAtTopSpeed;
+        /** How quickly they turn there, in degrees/second. */
         steerSpeed;
+        /** How much the car resists leaning in a turn. `0` leaves it to the springs. */
         antiRoll;
+        /** What presses the car on the road at top speed. `1` is its own weight again. */
         downforce;
         /** How fast it goes forward, in meters/second, as the last step left it. Below 0 is backward. */
         speed;
@@ -416,7 +533,7 @@ export var Physics3D;
         throw simulatedOnly("Physics3D.sweep(...)");
     }
     Physics3D.sweep = sweep;
-    /** ...and all hits, nearest-first: one for each of the body's colliders that hits. Only in simulated code. */
+    /** What a body would hit if it moved along `way`, without moving it: all hits, nearest-first, one for each of the body's colliders that hits. Only in simulated code. */
     function sweepAll(_body, _way, _options) {
         throw simulatedOnly("Physics3D.sweepAll(...)");
     }

@@ -37,9 +37,9 @@ export async function buildDedicatedServer(options) {
         const lines = lowered.problems.map(p => saidAt(root, "error", p.file, p.line, p.column, p.message, p.code).text);
         throw new Error(`purr: the server can't build. Fix these errors:\n${lines.join("\n")}`);
     }
-    if (lowered.empty) {
+    if (lowered.empty && !shared.file) {
         throw new Error("purr: the server can't build because the project has no simulated classes. " +
-            "Add one, like export class Player extends Simulated { ... }, in a file that tsconfig.json includes.");
+            "Add one, like export class Player extends Simulated { ... }, in a file that tsconfig.json includes, or write the game in .purr files.");
     }
     mkdirSync(sourceDir, { recursive: true });
     // With a custom output under the Vite root, a later browser build must not discover
@@ -158,6 +158,9 @@ function validateBuildOptions(options) {
             throw new Error(`purr: a ${target.system} server can only be built on ${target.from.join(", ")}. Build it there, or choose one that ${here} can build: ${can}`);
         }
     }
+    if (options.pixels !== undefined && typeof options.pixels !== "boolean") {
+        throw new Error(`purr: pixels must be true or false, got ${JSON.stringify(options.pixels)}`);
+    }
     if (options.tickRate !== undefined && (!Number.isInteger(options.tickRate) || options.tickRate < 1)) {
         throw new Error(`purr: tickRate must be a whole number from 1, got ${JSON.stringify(options.tickRate)}`);
     }
@@ -175,6 +178,9 @@ function validateBuildOptions(options) {
     }
     if (options.predictionRange !== undefined && !isRange(options.predictionRange)) {
         throw new Error(`purr: predictionRange must be a number above 0, in world units, got ${JSON.stringify(options.predictionRange)}`);
+    }
+    if (options.earlyInputs !== undefined && typeof options.earlyInputs !== "boolean") {
+        throw new Error(`purr: earlyInputs must be true or false, got ${JSON.stringify(options.earlyInputs)}`);
     }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
         throw new Error(`purr: hostMigration must be true or false, got ${JSON.stringify(options.hostMigration)}`);

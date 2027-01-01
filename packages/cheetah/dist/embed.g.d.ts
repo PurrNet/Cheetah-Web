@@ -60,22 +60,24 @@ export declare const STATUS_AT: {
     readonly open: 57;
     readonly consensus: 58;
     readonly room: 60;
-    readonly message: 124;
-    readonly quit: 380;
-    readonly startHeld: 381;
-    readonly match: 382;
-    readonly disconnects: 384;
-    readonly againTicks: 388;
-    readonly sentRate: 392;
-    readonly receivedRate: 396;
-    readonly againRate: 400;
-    readonly aheadTicks: 404;
-    readonly joinProgress: 408;
+    readonly region: 124;
+    readonly message: 188;
+    readonly quit: 444;
+    readonly startHeld: 445;
+    readonly match: 446;
+    readonly disconnects: 448;
+    readonly againTicks: 452;
+    readonly sentRate: 456;
+    readonly receivedRate: 460;
+    readonly againRate: 464;
+    readonly aheadTicks: 468;
+    readonly joinProgress: 472;
 };
-export declare const STATUS_SIZE = 416;
+export declare const STATUS_SIZE = 480;
 /** How many each of its arrays holds. */
 export declare const STATUS_ROOM: {
     readonly room: 64;
+    readonly region: 64;
     readonly message: 256;
 };
 /** Where the fields of purr_embed_session_event are, in bytes. */
@@ -203,6 +205,7 @@ export declare const ConsoleMode: {
     readonly Local: 11;
     readonly ClearLocals: 12;
     readonly LocalOk: 13;
+    readonly Keys: 14;
 };
 export type ConsoleMode = (typeof ConsoleMode)[keyof typeof ConsoleMode];
 /** purr_embed_work_state. */
@@ -302,6 +305,14 @@ export declare const PACKET_SECTION = 24;
 export declare const PACKET_EVENT = 40;
 export declare const PACKET_EVENT_AGAIN = 4;
 export declare const PACKET_NONE = 4294967295;
+export declare const PACKET_BYTES = 512;
+export declare const PACKET_TYPES = 32;
+export declare const PACKET_SENT = 0;
+export declare const PACKET_NO_MATCH = 1;
+export declare const PACKET_TOO_BIG = 2;
+export declare const PACKET_TOO_OFTEN = 3;
+export declare const PACKET_TOO_MANY = 4;
+export declare const PACKET_NO_RELAY = 5;
 export declare const PACKET_IN_MATCH = 1;
 export declare const PACKET_ENTITY_OWNED_BY_ME = 1;
 export declare const PACKET_ENTITY_OWNED = 2;

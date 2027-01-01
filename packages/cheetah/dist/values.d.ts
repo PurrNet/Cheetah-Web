@@ -78,7 +78,7 @@ export interface ValuesOptions {
     readonly cloneMaps?: boolean;
     /** Converts a decoded match `PacketEntity` into its page object (e.g. a `Simulated` instance). */
     readonly resolveEntity?: (entity: PacketEntity) => unknown;
-    /** The build whose classes the match's values are of (bindFamilies). */
+    /** The build whose classes the match's values are of (bindStructs). */
     readonly game?: Game;
 }
 type FieldReader = (packet: FramePacket, view: DataView, at: number) => unknown;
@@ -122,16 +122,20 @@ export interface Family {
     readonly kinds: readonly (readonly [name: string, fields: readonly string[]])[];
 }
 type Families = Readonly<Record<string, Family>>;
-/** @internal What a game's module says of its families (@purrnet/vite). */
-export declare function bindFamilies(game: Game, families: Families): void;
+/** The fields TypeScript has as undefined where the match has no value (`aim?: Vec3`), by their type's name. The others are null then. */
+type Unset = Readonly<Record<string, readonly string[]>>;
+/** @internal What a game's module says of its types (@purrnet/vite). */
+export declare function bindStructs(game: Game, families: Families, unset: Unset): void;
 /** @internal A build put in a running one's place with none of its own, the host's edit built here, has that one's (keepAuthenticator). */
-export declare function keepFamilies(from: Game, to: Game): void;
+export declare function keepStructs(from: Game, to: Game): void;
 /** @internal What @purrnet/vite's build adds after a class whose objects the match keeps (`brain = new Machine()`): the page's have its methods. `family`: the struct of the one it is of. */
 export declare function bindPlain(type: {
     readonly prototype: object;
 }, name: string, family?: string): void;
 /** @internal Whether this page has every class of `game`'s families, for one put in a running one's place: a class written since isn't loaded. */
 export declare function hasClasses(game: Game): boolean;
+/** @internal An enum of a .purr file's that TypeScript has as its own: the page reads and sends its numbers. */
+export declare function numberEnum(name: string): void;
 /** @internal The game's values, read and written by the schema. */
 export declare class Values {
     private readonly types;
@@ -148,8 +152,9 @@ export declare class Values {
     /** What a record of a type with fields the page isn't given is made from: reading one of those says so. */
     private readonly holders;
     private readonly families;
+    private readonly unset;
     constructor(types: readonly SchemaType[], shapes: readonly SchemaShape[], enums: readonly SchemaEnum[], flags: readonly string[], options?: boolean | ValuesOptions);
-    /** User enums are top-level, and PathStatus is TypeScript's own. Other packages' types such as Box3D.BodyType keep their names. */
+    /** User enums are top-level or a .purr file's, and NUMBERED's others are TypeScript's own. Other packages' types such as Box3D.BodyType keep their names. */
     private typescriptEnum;
     /** The value of type `type` at `at` of the packet's view: an object of its fields. */
     read(packet: FramePacket, type: number, at: number): Record<string, unknown>;
@@ -168,6 +173,9 @@ export declare class Values {
     /** What an object of the family's class `kind` is made from: its prototype, and what says so of a field the page isn't given. */
     private kindHolder;
     private family;
+    /** Whether type `type`'s field `name` is undefined, not null, where it has no value. */
+    private isUnset;
+    private fieldReader;
     private structReader;
     private compileRecord;
     /** A record of any fields, a Map or a Set of its own copied at each read. */

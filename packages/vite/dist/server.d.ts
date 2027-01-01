@@ -7,6 +7,8 @@ export interface BuildServerOptions {
     readonly outDir?: string;
     /** The game's name. Default: the name in `package.json`, or `"game"`. */
     readonly title?: string;
+    /** The match counts in the page's pixels, y down. Default: false, which is in meters, y up. */
+    readonly pixels?: boolean;
     /** Match ticks per second. Default: 60. */
     readonly tickRate?: number;
     /** Most players in a match. Default: 16. */
@@ -19,6 +21,8 @@ export interface BuildServerOptions {
     readonly prediction?: "rollback" | "delay" | "owned";
     /** With `"rollback"`, how far from their own entities clients predict, in world units. Default: everything. */
     readonly predictionRange?: number;
+    /** With `"rollback"`, players hear each other's inputs a little before the tick they're for. Default: true. */
+    readonly earlyInputs?: boolean;
     /** Move the match to another player when the host leaves. */
     readonly hostMigration?: boolean;
     /** Give an entity's owner to its children too. Default: true. */
@@ -40,13 +44,18 @@ export interface BuildServerOptions {
     /** Only write `<outDir>/source/game.purr`, without building the server. */
     readonly dryRun?: boolean;
 }
+/** What `buildDedicatedServer` made. */
 export interface BuiltServer {
+    /** Path to the server program. Give it to `spawnDedicatedServer`. */
     readonly executable: string;
+    /** Path to the generated `game.purr`. */
     readonly purrFile: string;
+    /** The folder it was built in. */
     readonly outDir: string;
     /** The module the server checks who joins with, "" for none. */
     readonly authenticator: string;
 }
+/** How a built server runs. */
 export interface RunServerOptions {
     /** Path to the server built by `buildDedicatedServer`. */
     readonly executable: string;

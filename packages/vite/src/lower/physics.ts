@@ -64,6 +64,72 @@ export const TILES = [
     ...tilesSwitch("PurrTilesSwitch", "Box box"),
 ];
 
+/** ...and where code changes the tiles of one: each a map of the Tiles package, which makes its shapes of the cells as they are. */
+export const DUG_TILES = [
+    "/// A TilemapCollider the code names: its cells are the Tiles.Tilemap beside it",
+    "component PurrTiles { bool off; int columns; int rows; }",
+    "",
+    "data Tiles.Tile PurrSolid { collider = Tiles.TileCollider.Cell }",
+    "",
+    "[Stage(PhysicsStages.Step, 0)]",
+    `system PurrTilesSwitch(PurrTiles tiles, ${PACKAGE}Pieces pieces, mut World world)`,
+    "{",
+    "    if (pieces.off == tiles.off) return;",
+    `    world.Edit<${PACKAGE}Pieces>(this, its)`,
+    "    {",
+    "        its.off = tiles.off;",
+    "    }",
+    "}",
+    "",
+    "bool PurrIsSolid(Tiles.Tilemap map, int column, int row)",
+    "{",
+    "    return Tiles.HasTile(map, int3(column, row, 0));",
+    "}",
+    "",
+    "void PurrSetSolid(mut World world, Entity<PurrTiles> tiles, int column, int row, bool solid)",
+    "{",
+    "    if (!world.TryGet<PurrTiles>(tiles, out var its) || column < 0 || row < 0 || column >= its.columns || row >= its.rows) return;",
+    "    world.Edit<Tiles.Tilemap>(tiles, map)",
+    "    {",
+    "        Tiles.SetTile(map, int3(column, row, 0), solid ? Tiles.Tile.PurrSolid : default);",
+    "    }",
+    "}",
+];
+
+/** A chunk's cells along x and y (packages/tiles, SIDE). */
+const CHUNK = 16;
+
+/** The rows a map of the Tiles package is made of: where its cells are, and which are solid. */
+export function tilemapRows(name: string, columns: number, rows: number, size: readonly [number, number], solid: readonly boolean[], number: (n: number) => string): string[] {
+    const [x, y] = [number(size[0]), number(size[1])], half = `${number(size[0] / 2)}, ${number(size[1] / 2)}`;
+    const chunks: string[] = [], cells: string[] = [];
+    for (let j = 0; j * CHUNK < rows; j++) {
+        for (let i = 0; i * CHUNK < columns; i++) {
+            const its = Array.from({ length: CHUNK * CHUNK }, (_, at) => {
+                const col = i * CHUNK + at % CHUNK, row = j * CHUNK + Math.floor(at / CHUNK);
+                return col < columns && row < rows && solid[row * columns + col] ? "1" : "0";
+            });
+            if (!its.includes("1")) continue;
+            chunks.push(`int3(${i}, ${j}, 0)`);
+            cells.push(its.join(","));
+        }
+    }
+    return [
+        `data Tiles.Layout ${name}`,
+        "{",
+        `    stepX = float2(${x}, 0.0), stepY = float2(0.0, ${y}), outline = [float2(0.0, 0.0), float2(${x}, 0.0), float2(${x}, ${y}), float2(0.0, ${y})],`,
+        `    lattice = true, anchor = float2(${half}), middle = float3(${half}, 0.0), size = float3(${x}, ${y}, 0.0)`,
+        "}",
+        "",
+        `data Tiles.Cells ${name}`,
+        "{",
+        `    chunks = [${chunks.join(", ")}],`,
+        "    kinds = [Tiles.CellKind { tile = Tiles.Tile.PurrSolid }],",
+        `    cells = [${cells.join(",\n        ")}]`,
+        "}",
+    ];
+}
+
 /** ...and the outlines about them, where they have one. */
 export const TILE_OUTLINES = tilesSwitch("PurrTilesSwitchOutline", "Chain chain");
 
@@ -85,6 +151,14 @@ function tilesSwitch(system: string, shape: string): string[] {
 
 export function physicsComponentSpec(dim: PhysicsDim, tsName: string): PhysicsCompSpec | undefined {
     return (dim === 3 ? PHYSICS3D_COMPONENTS : PHYSICS2D_COMPONENTS)[tsName];
+}
+
+/** What's said of a name that isn't a component's. */
+export function noPhysicsMember(dim: PhysicsDim, tsName: string, what: "field" | "option", name: string): string {
+    if (dim === 2 && tsName === "Body" && (name === "maxSpin" || name === "maxAngularVelocity")) {
+        return "A 2D body has no spin limit of its own. Set Physics2D.maxSpin for all of them.";
+    }
+    return `Physics${dim}D.${tsName} has no ${what} ${name}`;
 }
 
 export function physicsComponentFromOwn(own: string | undefined): PhysicsCompSpec | undefined {

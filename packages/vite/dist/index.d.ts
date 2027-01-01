@@ -1,5 +1,6 @@
 import type { Plugin } from "vite";
 export { buildDedicatedServer, serverArgs, serverEnv, spawnDedicatedServer, type BuildServerOptions, type BuiltServer, type RunServerOptions, } from "./server.js";
+/** What the `purr(...)` plugin takes in vite.config. */
 export interface PurrOptions {
     /** Folder for the generated module the page imports, relative to the project root. Default: "src/game". */
     readonly out?: string;
@@ -12,6 +13,11 @@ export interface PurrOptions {
     readonly purr?: string;
     /** The game's name. Default: the name in package.json. */
     readonly title?: string;
+    /**
+     * The match counts in the page's pixels, y down, as Phaser and PixiJS do: a sprite's place on the page is its place in
+     * the match, and a meter is 100 pixels to `Physics2D`. For 2D games. Default: false, which is in meters, y up.
+     */
+    readonly pixels?: boolean;
     /** Match ticks per second. Default: 60. */
     readonly tickRate?: number;
     /** Most players in a match. Default: 16. */
@@ -40,6 +46,12 @@ export interface PurrOptions {
      * farther away show their last confirmed state. Default: everything is predicted.
      */
     readonly predictionRange?: number;
+    /**
+     * With `prediction: "rollback"`, players hear each other's inputs a little before the tick they're for, as they reach
+     * the host or the relay. Clients then guess less and other players look more up to date. `false` turns it off, for a
+     * game where a changed client that sees an input a moment early would be unfair. Default: true.
+     */
+    readonly earlyInputs?: boolean;
     /** Move the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state. */
     readonly hostMigration?: boolean;
     /** Give an entity's owner to its children too, and take it from them with it. `false` leaves each child's its own. Default: true. */
@@ -49,6 +61,12 @@ export interface PurrOptions {
      * Without it, anyone can join. Dedicated servers built with purr-server use the same one.
      */
     readonly authenticator?: string;
+    /**
+     * Sends PurrNet anonymous usage data, such as Cheetah's version and how many players a match has. Never names, room
+     * codes or anything a player types. The built game sends it too. Default: true.
+     */
+    readonly telemetry?: boolean;
 }
+/** The Vite plugin: builds the project's simulated classes into the game as you save, and for `vite build`. */
 export default function purr(options?: PurrOptions): Plugin;
 //# sourceMappingURL=index.d.ts.map

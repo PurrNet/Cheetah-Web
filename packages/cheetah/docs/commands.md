@@ -85,7 +85,7 @@ an error that says which command and why, like `Health.Refill wasn't sent: this 
 
 ## What a command can carry
 
-Numbers, `i32`, numeric enums (including `const enum`), booleans, `string`, `Vec2`, `Vec3`, `Quat`, a player, an entity, and lists of those (not `string[]`).
+Numbers, `i32`, enums (including `const enum`), booleans, `string` (and a union of texts), `Vec2`, `Vec3`, `Quat`, a player, an entity, and lists of those (not `string[]`).
 You can send a struct of those values or a list of structs. A struct inside a list can't contain text or another list.
 Use the enum type throughout. For example, pass `CellKind.Mirror` to a parameter of type `CellKind` and store it
 in a `CellKind` field or a `CellKind[]`. An `i32` takes an enum's value as its number, as in TypeScript.
@@ -93,6 +93,7 @@ A `Map` or a `Set` can't be sent.
 
 Use [input](input.md) for a held control such as throttle. The match samples it every tick.
 For a discrete action such as switching tracks, send one command when the player presses the button.
+For voice chat or a cursor, which no rule of the game depends on, send a [packet](packets.md).
 
 You can send many commands at once, like one for each object a player places from a blueprint. They all arrive, in
 the order you sent them: the match runs up to 16 of a player's commands in a channel each tick, and the rest wait

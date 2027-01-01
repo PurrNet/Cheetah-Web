@@ -1,16 +1,54 @@
 // A simulated method's body as Purr: its statements and expressions, and
 // what it reaches, which says the parameters of the system, handler, command or function it becomes.
 import ts from "@typescript/typescript6";
-import { AGENT_COMPONENT, AGENT_MEMBERS, AGENT_METHODS, AGENT_OPTIONS, AGENT_REFUSED, agentReferenced, agentText } from "./agents.js";
-import { ownName } from "./classes.js";
-import { AGENT, ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_GROUND, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, WHEEL, articled, CARRIED, heardByEach, holdsText, problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
+import { NAV_PARTS, navHeld, navNamed, navReferenced, navText } from "./agents.js";
+import { copyOf, ownName } from "./classes.js";
+import { isHarmless } from "./harmless.js";
+import { LINK_DATA_FIELDS, LINK_DATA_REFUSED, LINK_ENDS, LINK_PART, LINK_SUPPORT, linkFrom, linkInfo } from "./links.js";
+import { isAll } from "./literals.js";
+import { isShown } from "./asks.js";
+import { askedFirst, givenToCut, takesOne } from "./cuts.js";
+import { Effects, holdsChain, isAssignment, isEffect, readsState, skipOuter } from "./lost.js";
+import { ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BOOL, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, LINK_SETTINGS, NAV_GROUND, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, OBSTACLE_SETTINGS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID, WHEEL, articled, CARRIED, heardByEach, isEnum, isNav, isNavSlot, NAV, navSlot, OWN_ENUMS, ownEnum, ownEnumNamed, ownEnumNames, problemAt, purrLocal, purrType, purrWord, sameType, spoken, viewCallEvent, viewCallRoot, } from "./model.js";
+import { alwaysThere, startOf, unsetAt } from "./always.js";
+import { asks, namesNone, noneIn, nothing, orNone, valueOf } from "./maybe.js";
+import { whyNameless } from "./objects.js";
 import { Out } from "./out.js";
+import { eitherShown } from "./shown.js";
+import { handedOn } from "./handed.js";
+import { does, doIt, isCalmRead, isRead, runsAsRead } from "./accessors.js";
+import { goesNoFurther, isShort, lineOf } from "./rewritten.js";
+import { pairsOf } from "./filled.js";
+import { givenToAt, isConcat } from "./forms.js";
+import { setsField, setsOwnField, VALUES, writes, writesIn, WRITES_SUPPORT } from "./effects.js";
+import { isAsked, isKept, TRUTH_SUPPORT } from "./truth.js";
+import { callsThreeMath, THREE_MATHS, THREE_NUMBERS, THREE_SUPPORT, threeMath, threePurr } from "./three-math.js";
+import { isMarked, takenSaid } from "./taken.js";
+import { handedType, handsOf, leastGiven, neededBelow } from "./params.js";
 import { objects } from "../shared.js";
-import { isWordType, jointCommonFields, jointSpec, insideTilemapCells, mergeTilemapCells, outlineTilemapCells, PACKAGE, physicsComponentFromOwn, physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS, wordPurr, wordsOf, } from "./physics.js";
-import { runsAfter } from "./flow.js";
+import { isWordType, jointCommonFields, jointSpec, insideTilemapCells, mergeTilemapCells, noPhysicsMember, outlineTilemapCells, PACKAGE, physicsComponentFromOwn, tilemapRows, physicsComponentSpec, physicsEventFields, PHYSICS_WORLD_SETTINGS, wordPurr, wordsOf, } from "./physics.js";
+import { leaves, runsAfter } from "./flow.js";
 import { isConstant } from "./helpers.js";
-import { returnsOf } from "./sharing.js";
+import { instead, madeIn, notInMatch } from "./page-types.js";
+import { emptyUntilMade, makerOf, makersOf, setsPose, writerOf, writtenOf } from "./making.js";
+import { CARVING_OPTIONS, OBSTACLE_SIZES, OBSTACLE_SUPPORT } from "./obstacles.js";
+import { bare } from "./changes.js";
+import { pixelsDefaults } from "./pixels.js";
+import { EACH, givesOne, isNothing, mapCopied, orNothing, partsOf, pickedBy, pickOf, REORDERS, sourcesOf } from "./picks.js";
+import { isReplaced, returnsOf, written } from "./sharing.js";
+import { functionOf, LocalFunctions } from "./lifted.js";
+import { isSaidWhole, Whole } from "./whole.js";
 import { FRICTION_DEFAULTS, isWheel, SPRING_FIELDS, WHEEL_CHANGES, WHEEL_COMPONENT, WHEEL_HIT_FIELDS, WHEEL_MEMBERS, WHEEL_METHODS, WHEEL_REFUSED, WHEEL_SUPPORT, } from "./wheels.js";
+import { countOf } from "./loops.js";
+/**
+ * For measuring what the simulation's code shares (purrc's `--sharing`): PURR_SAY_COPIES=1 writes `[...a]` as the copy it
+ * is, which Purr says nothing of, as its values are copied wherever they are put. What is refused for sharing an object is
+ * then written as it is: which places share one is purrc's to work out.
+ */
+export const saysCopies = globalThis.process?.env?.PURR_SAY_COPIES === "1";
+const saidCopy = saysCopies ? ".Copy()" : "";
+/** The kinds a second name shares: an object of the game's own, a list, a Map, a Set. */
+const KEPT = new Set(["struct", "list", "map", "set"]);
 function localPose(name) {
     return name === "localPosition" || name === "localRotation" || name === "localScale";
 }
@@ -65,6 +103,13 @@ export class Needs {
         const mut = (access) => access === 2 ? "mut " : "";
         return [
             ...componentsOf(this, owner).map(([c, access]) => `${mut(access)}${c.name} ${componentName(c, owner)}`),
+            ...this.place(),
+        ];
+    }
+    /** Where that entity is, and what of its body the code reads: a static tick's too, by the components it takes. */
+    place() {
+        const mut = (access) => access === 2 ? "mut " : "";
+        return [
             ...this.transform ? [`${mut(this.transform)}Transform purrTransform`] : [],
             ...this.body ? [`${mut(this.body)}${PACKAGE}Body purrBody`] : [],
             ...this.capsule ? [`${mut(this.capsule)}${PACKAGE}Capsule purrCapsule`] : [],
@@ -119,11 +164,35 @@ export class Needs {
         this.attachParts.clear();
     }
 }
+/** What a list of the pairs of the Map `map`, which `e` makes, is refused with. */
+function noPairs(e, map) {
+    let isSorted = false;
+    for (let at = e.parent; ts.isExpression(at) || ts.isSpreadElement(at); at = at.parent)
+        isSorted ||= ts.isPropertyAccessExpression(at) && /^(sort|toSorted)$/.test(at.name.text);
+    const of = map.getText();
+    return `A list can't hold a Map's pairs. ${isSorted ? `Sort its keys: [...${of}.keys()].sort((a, b) => ${of}.get(a)! - ${of}.get(b)!)` : `Loop over them: for (const [key, value] of ${of})`}.`;
+}
+/** Which of TypeScript's two of nothing a value that may be missing is without one. */
+function noneOf(value) {
+    return value.missing ? value.missing.none ?? "undefined" : value.optional === "ray" ? "null" : typeof value.optional === "string" ? value.optional : "undefined";
+}
+/** ...one of two values, either of which may be missing. */
+function noneOfEither(a, b) {
+    const [first, second] = [a, b].filter(v => v.optional || v.missing).map(noneOf);
+    return !second || first === second ? first ?? "undefined" : "either";
+}
+/** A value that may be missing where it isn't: Purr's `x!`. */
+function found(value) {
+    const { optional, there, strength, ...is } = value;
+    return there ? { ...is, ...(strength === undefined ? {} : { strength }) } : { ...is, code: `${held(value, STRENGTH["."])}!` };
+}
 /** How tightly each operator holds what's beside it, in Purr as in JavaScript: the higher first. */
 const STRENGTH = {
     "?": 0, "??": 1, "||": 2, "&&": 3, "|": 4, "^": 5, "&": 6, "==": 7, "!=": 7, "<": 8, "<=": 8, ">": 8, ">=": 8,
     "<<": 9, ">>": 9, "+": 10, "-": 10, "*": 11, "/": 11, "%": 11, "!": 12, ".": 13,
 };
+/** What a call may give that finds the same place from a variable. */
+const ONCE = new Set(["int", "float", "text", "bool", "enum", "entity", "defined", "player"]);
 /** A value's code for a place that needs it at least this tight, in parentheses where it isn't. Everything written beside an operator or before a dot goes through it. */
 function held(value, least) {
     return (value.strength ?? STRENGTH["."]) < least ? `(${value.code})` : value.code;
@@ -137,9 +206,23 @@ function joined(left, op, right, type) {
 function beside(value, op, what) {
     return joined(value, op, { code: what, type: BOOL }, BOOL);
 }
+/** Whether all of `code` is in one pair of brackets: `(a ? b : null)`, and not `(a ? b : null) != null`. */
+function isHeld(code) {
+    let deep = 0;
+    for (let i = 0; i < code.length; i++) {
+        deep += code[i] === "(" ? 1 : code[i] === ")" ? -1 : 0;
+        if (!deep)
+            return i > 0 && i === code.length - 1;
+    }
+    return false;
+}
 /** Each of `tests`, in their order. */
 function allOf(tests) {
-    return tests.map((code) => ({ code, type: BOOL })).reduce((a, b) => joined(a, "&&", b, BOOL));
+    return tests.map((code) => ({ code, type: BOOL, ...(!isHeld(code) && / (!=|==|>=) /.test(code) ? { strength: STRENGTH["!="] } : {}) })).reduce((a, b) => joined(a, "&&", b, BOOL));
+}
+/** Whether `==` or `!=`, to which null and undefined are one. */
+function isEither(op) {
+    return op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
 }
 /** `!value`. */
 function not(value) {
@@ -149,12 +232,16 @@ function not(value) {
 function opposite(code) {
     return code === "true" ? "false" : code === "false" ? "true" : /^[\w.]+$/.test(code) ? `!${code}` : `!(${code})`;
 }
+/** ...where the code may say `!` already: the opposite of `!this.broken` is `purrSelf.broken`. */
+function turned(code) {
+    return /^!+[\w.]+$/.test(code) ? code.slice(1) : opposite(code);
+}
 /** A physics component's own field, read of `base`. */
 function fieldOf(base, field) {
     return field.not ? `(!${base}.${field.purr})` : `${base}.${field.purr}`;
 }
 function isWhole(value) {
-    return value.type.k === "int" || value.whole !== undefined || value.rounded === true;
+    return inmost(value.type).k === "int" || value.whole !== undefined || value.rounded === true;
 }
 /** The `divide` of one is what it is of two whole numbers divided, where Purr's own / isn't it. */
 const MATH = {
@@ -163,16 +250,22 @@ const MATH = {
     tan: { purr: "Math.Tan", args: 1 }, asin: { purr: "Math.Asin", args: 1 }, acos: { purr: "Math.Acos", args: 1 },
     atan: { purr: "Math.Atan", args: 1 }, atan2: { purr: "Math.Atan2", args: 2 }, exp: { purr: "Math.Exp", args: 1 },
     log: { purr: "Math.Log", args: 1 }, log2: { purr: "Math.Log2", args: 1 }, log10: { purr: "Math.Log10", args: 1 },
-    pow: { purr: "Math.Pow", args: 2 }, min: { purr: "Math.Min", args: 2 }, max: { purr: "Math.Max", args: 2 },
+    pow: { purr: "Math.Pow", args: 2 }, min: { purr: "Math.Min", args: 2, any: true }, max: { purr: "Math.Max", args: 2, any: true },
     floor: { purr: "Math.Floor", args: 1, whole: true, divide: "purrFloorDivide" }, ceil: { purr: "Math.Ceil", args: 1, whole: true, divide: "purrCeilDivide" },
     trunc: { purr: "Math.Trunc", args: 1, whole: true },
 };
-/** What to write for a remainder where the match's % has none. */
-const WHOLE_REMAINDER = "For fractional values, use a - Math.trunc(a / b) * b.";
 /** A component as a value: one with no option is written `Sphere { }`, as its name alone is only its type. */
 const componentValue = (made) => /^[\w.]+$/.test(made) ? `${made} { }` : made;
+/** A Map's or a Set's key `raw`, of `type`, as what it names. */
+const keyCode = (raw, type) => (type.k === "entity" || type.k === "defined") && type.of ? `Entity<${type.of.name}>(${raw})` : raw;
+/** A list's methods that give one of what it has, and those that give a list of some of it. */
+const PICKS = new Set(["find", "findLast", "at", "pop", "shift"]);
 /** A list's methods that change it, each a statement of its own. */
-const LIST_CHANGES = new Set(["push", "pop", "shift", "splice", "sort"]);
+const LIST_CHANGES = new Set(["push", "pop", "shift", "splice", "sort", "reverse", "fill"]);
+/** ...that put it in another order, and those that give a new one so. */
+const ORDERS = new Set(["sort", "reverse"]), ORDERED = new Set(["toSorted", "toReversed"]);
+/** ...that give a new one. */
+const NEW_LISTS = new Set([...ORDERED, "slice", "filter", "map", "concat", "flat", "flatMap", "splice"]);
 /** A list's methods that take a function, as they're written: each is a block of Purr's list. */
 const LIST_BLOCKS = {
     filter: "items.filter(x => x > 0)", some: "items.some(x => x > 0)", every: "items.every(x => x > 0)",
@@ -220,12 +313,10 @@ const DEVICE_CAMERA_READS = {
 /** Thrown where a construct is refused: the problem's been said, and the method goes no further. */
 class Refused extends Error {
 }
+/** The names that the generated Purr's own have. */
+const RESERVED = /^purr[A-Z0-9_]/;
+const ANOTHER_NAME = "it's another name for what the match already has";
 /** A component's class's depth, then name: the order a function takes components in. */
-/** Whether a method has to do with the entity it's called on: one with no `this` in it gives the same whenever it's called. */
-function usesItself(method) {
-    const uses = (n) => n.kind === ts.SyntaxKind.ThisKeyword || n.kind === ts.SyntaxKind.SuperKeyword || !!ts.forEachChild(n, uses);
-    return !!method.node.body && uses(method.node.body);
-}
 function depthOf(cls) {
     let n = 0;
     for (let at = cls.base; at; at = at.base)
@@ -255,8 +346,6 @@ export class Code {
     /** Its `View(() => ...)`s, as lowered. */
     shown = [];
     scopes = [new Map()];
-    /** The variables and the fields (`this.puck`) that name what this code has just spawned, until it waits. */
-    pendingSpawns = new Map();
     temps = 0;
     /** The call a statement is made of, which may change another entity's components (other.damage(2);). */
     statementCall = null;
@@ -269,6 +358,8 @@ export class Code {
     checker;
     classes;
     tree;
+    /** Which numbers are whole, by the variables that are in scope and by what the code says of the others. */
+    whole;
     /** The entities whose starting value was refused (`const car = Car.spawn({ wrong })`), of which nothing is known. */
     unknown = new Set();
     shownIndex;
@@ -298,6 +389,20 @@ export class Code {
     block = null;
     /** Calls that give a list's own struct (`cells.find(...)`), as a Map's `get` gives the Map's. */
     ownStructs = new Set();
+    /** The statements lowered so far, whatever came of each (told). */
+    reached = new Set();
+    /** Those that are no part of the match, for a reason said: nothing inside one is looked at. */
+    outside = new Set();
+    /** How many lines the statements inside the one being lowered wrote, which aren't its own. */
+    nested = 0;
+    /** The calls and changes of the body being lowered, each held to account. None outside one. */
+    effects = null;
+    /** Why the one being lowered writes no line, once said (because). */
+    reason = false;
+    /** What this code works out that's written beside its body: a parameter's value where none is given, a field's as it starts. */
+    workedOut = [];
+    /** The innermost statement that was refused. */
+    refusedAt = null;
     /** The `@worker` this code is, or is called by: it has only what it is passed, and nothing of the match. */
     worker;
     /** The plain class whose method this is: `this` is the value it's called on, `purrMe`. */
@@ -306,8 +411,20 @@ export class Code {
     line = null;
     /** The parameters it gives away (Helpers.keeps) and changes before, whose own copy it has: each one's name in Purr. */
     taken = new Map();
+    /** The parameters whose objects the method changes, which are its caller's: only with PURR_SAY_COPIES. */
+    handedBack = new Set();
+    /** The code being lowered, all that can name its variables: the method's body, or the start of a field that a constructor works out. */
+    root;
+    /** What a call hands each parameter, where other classes' methods stand in for this one: each's own type otherwise. */
+    hands;
     /** The calls that were done before their statement, and what each gave: an expression may be asked twice. */
     done = new Map();
+    /** Whether each call that was asked about only asks: onlyAsks. */
+    harmless = new Map();
+    /** What each expression was last made into: inTurn. */
+    made = new Map();
+    /** The expressions that are asked whether they have a value (asItIs). */
+    unsure = new Set();
     constructor(ctx, method, out, problems, as) {
         this.ctx = ctx;
         this.method = method;
@@ -316,6 +433,10 @@ export class Code {
         this.checker = ctx.checker;
         this.classes = ctx.classes;
         this.tree = ctx.tree;
+        this.whole = new Whole(ctx.checker, name => {
+            const local = this.find(name.text), list = local?.type.k === "list";
+            return local && { whole: inmost(local.type).k === "int" || !!local.rounded, list };
+        });
         this.shownIndex = ctx.shownIndex;
         this.support = ctx.support;
         this.customSupport = ctx.customSupport;
@@ -327,8 +448,10 @@ export class Code {
         this.plain = method.owner.kind === "plain" && !method.isStatic ? this.classes.structs.get(method.owner.node) ?? null : null;
         this.isInput = method.owner.kind === "input";
         this.hasMatchedEntity = !method.isStatic && !this.plain || method.params.some(p => p.component !== undefined);
+        this.root = method.node.body;
+        this.hands = method.kind === "helper" && !this.plain ? handsOf(this.tree, method) : null;
         for (const [i, p] of method.params.entries()) {
-            this.declare(p.name, p.type, p.node.name, false, true, p.component ? { tsName: p.name, kind: p.component, ...(p.part ? { part: p.part } : {}) } : undefined);
+            this.declare(p.name, p.type, p.node.name, isSaidWhole(p.node.type), true, p.component ? { tsName: p.name, kind: p.component, ...(p.part ? { part: p.part } : {}) } : undefined);
             if (p.component) {
                 this.needs.paramAccess.set(p.name, 0);
                 if (p.component === "physics" && p.type.k === "physicsComp" && p.type.name === "Body") {
@@ -338,11 +461,19 @@ export class Code {
                     this.capsuleParamName = p.name;
                 }
             }
-            if (p.type.k === "struct" && p.type.of.plain && this.ctx.helpers.keeps(method.node, i) && this.assigned(p.node.name)) {
+            if (method.begins && !method.begins.written)
+                continue; // It hands on what it's given
+            if (saysCopies ? !p.component && (this.replaced(p.node.name) || p.type.k === "maybe" && KEPT.has(p.type.of.k) && this.assigned(p.node.name))
+                : p.type.k === "struct" && p.type.of.plain && this.ctx.helpers.keeps(method.node, i) && this.assigned(p.node.name)) {
                 // changeState(next) { next.enter(this); this.state = next; }: its caller gave it up, so it's this method's to change
                 const local = this.find(p.name);
                 this.taken.set(p.name, local.purr);
                 this.scopes[0].set(p.name, { purr: `purrOwn_${p.name}`, type: p.type });
+            }
+            else if (p.given || this.opened(i) || this.setsOwn(p)) { // Its value once its default is given it (body), and one of its own to change
+                const { given, ...local } = this.find(p.name);
+                this.taken.set(p.name, local.purr);
+                this.scopes[0].set(p.name, { ...local, ...(given && !this.setsOwn(p) && !(saysCopies && KEPT.has(valueOf(p.type).k) && this.assigned(p.node.name)) ? { given } : {}), purr: `purrOwn_${p.name}` });
             }
         }
         if (method.sender)
@@ -352,9 +483,33 @@ export class Code {
     purrName(name) {
         return this.taken.get(name) ?? this.find(name)?.purr ?? name;
     }
+    /** Has nothing said of `name`, whose parameter is refused where it's declared. */
+    leaveOut(name) {
+        if (!ts.isIdentifier(name))
+            for (const e of name.elements) {
+                if (ts.isBindingElement(e))
+                    this.leaveOut(e.name);
+            }
+        else {
+            const symbol = this.checker.getSymbolAtLocation(name);
+            if (symbol)
+                this.unknown.add(symbol);
+        }
+    }
     /** The body's statements, each a line or more of `out`. False once something in it was refused. */
     body(indent) {
-        const body = this.method.node.body;
+        const { effects } = this.out;
+        this.effects = this.out.effects = new Effects();
+        try {
+            return this.bodyOf(indent);
+        }
+        finally {
+            this.effects = null;
+            this.out.effects = effects;
+        }
+    }
+    bodyOf(indent) {
+        const { begins, returns, node } = this.method, { body } = node;
         const chunk = this.form === "entry" && this.method.eventChunk && heardByEach(this.method)
             ? this.method.params.find(p => p.type.k === "chunk") : undefined;
         if (chunk)
@@ -372,23 +527,27 @@ export class Code {
                 this.out.line(indent, `${purrType(p1.type)} ${this.purrName(p1.name)} = purrChange.value;`, p1.node);
             }
         }
-        for (const p of this.method.params) {
-            if (this.taken.has(p.name))
-                this.out.line(indent, `mut ${purrType(p.type)} ${this.find(p.name).purr} = ${this.taken.get(p.name)};`, p.node);
-        }
-        if (this.method.inits && !this.method.inits.above)
-            this.keepGiven(indent);
         let ok = true;
-        const used = this.plain && !this.method.makes && !this.method.inits ? this.ctx.helpers.usedOnceReplaced(this.method.node) : null;
-        if (used) {
+        if (begins?.refused)
+            for (const p of begins.written.parameters)
+                if (!this.method.params.some(own => own.node === p))
+                    this.leaveOut(p.name);
+        for (const p of this.method.refused ?? [])
+            if (!this.method.params.some(own => own.node === p))
+                this.leaveOut(p.name);
+        const below = this.hands && neededBelow(this.tree, this.method);
+        if (below) {
             ok = false;
-            const text = used.by.getText().replace(/\s+/g, " "), { name } = this.plain;
-            this.refuse("PTS0002", used.use, `${text.length > 60 ? `${text.slice(0, 57)}...` : text} may have put another ${name} where this one was, and the match keeps one there: ` +
-                `this would be the new one. Return right after it, or do this before it.`);
+            this.refuse("PTS0002", below.needs.node, this.leftOutAbove(below.above, this.method, below.needs));
         }
-        for (const statement of body.statements) {
+        for (const [i, p] of this.method.params.entries()) {
+            const from = this.taken.get(p.name), own = this.find(p.name);
+            if (from === undefined)
+                continue;
             try {
-                this.statement(statement, indent);
+                this.line = { node: p.node, indent };
+                const value = p.given ? this.givenOr(p, from) : this.opened(i) ? `${from}!` : from;
+                this.out.line(indent, `${own.given ? "" : "mut "}${purrType(p.type)} ${own.purr} = ${value};`, p.node);
             }
             catch (e) {
                 if (!(e instanceof Refused))
@@ -396,16 +555,234 @@ export class Code {
                 ok = false;
             }
         }
+        if (this.method.makes || this.method.inits && !this.method.inits.above)
+            this.keepGiven(indent);
+        const used = this.plain && !this.method.makes && !this.method.inits ? this.ctx.helpers.usedOnceReplaced(this.method.node) : null;
+        if (used) {
+            ok = false;
+            const text = used.by.getText().replace(/\s+/g, " "), { name } = this.plain;
+            this.refuse("PTS0002", used.use, `${text.length > 60 ? `${text.slice(0, 57)}...` : text} may have put another ${name} where this one was, and the match keeps one there: ` +
+                `this would be the new one. Return right after it, or do this before it.`);
+        }
+        if (begins && !begins.written) {
+            try {
+                this.begin(null, indent);
+            }
+            catch (e) {
+                if (!(e instanceof Refused))
+                    throw e;
+                ok = false;
+            }
+        }
+        else
+            for (const statement of body.statements) {
+                this.refusedAt = null;
+                try {
+                    this.statement(statement, indent);
+                }
+                catch (e) {
+                    if (!(e instanceof Refused))
+                        throw e;
+                    ok = false;
+                    this.out.lost(this.refusedAt ?? statement); // Unless why was said, here or where what it uses is declared
+                }
+            }
+        if (ok) {
+            if (body)
+                this.neverReached(body);
+            for (const at of [...body ? [body] : [], ...this.workedOut])
+                this.effectsLost(at);
+        }
+        // One that may end with no return gives nothing then, which its type says
+        const last = body?.statements.at(-1);
+        // A switch of every value there is ends a method in TypeScript, where Purr wants a line for any other
+        const none = returns.k === "maybe" || namesNone(returns);
+        if (ok && !none && returns.k !== "void" && last && (ts.isSwitchStatement(last) || ts.isIfStatement(last)) && !leaves(last))
+            this.out.line(indent, `return ${zeroOf(returns)};`, null);
+        if (ok && none && node.flags & ts.NodeFlags.HasImplicitReturn)
+            this.out.line(indent, `return ${zeroOf(returns)};`, null);
         return ok;
+    }
+    /**
+     * Lowers `node` by `run`, and holds it to every front end's one rule: a statement ends as Purr, as an error, or as
+     * nothing for a reason given to because(). One that ends as none of them is marked, and purrc says so at its line.
+     */
+    told(node, run) {
+        const { out, nested, reason } = this, { own } = out, before = out.lines.length;
+        this.reached.add(node);
+        this.nested = 0;
+        this.reason = false;
+        out.own = [];
+        try {
+            run();
+            if (out.lines.length - before > this.nested)
+                this.effects?.wroteWith(node);
+            else if (!this.reason)
+                out.lost(node);
+            this.effects?.wroteByName(node, out.own);
+        }
+        catch (e) {
+            if (e instanceof Refused)
+                this.refusedAt ??= node;
+            throw e;
+        }
+        finally {
+            out.own = own;
+        }
+        this.nested = nested + out.lines.length - before;
+        this.reason = reason;
+    }
+    /** The statement being lowered writes no line of its own, and this is why. */
+    because(node, why) {
+        this.reason = true;
+        this.effects?.wroteWith(node);
+        this.out.nothing(node, why);
+    }
+    /** `node`, which is never lowered, and why. */
+    leftOut(node, why) {
+        this.outside.add(node);
+        this.effects?.excuse(node);
+        this.out.nothing(node, why);
+    }
+    /** `node`'s Purr by `make`, with its mark in it where it does something: Effects. */
+    effect(node, make) {
+        const { effects, out } = this;
+        if (!effects)
+            return make();
+        return effects.made(node, () => out.lines.length, make, (value, mark) => {
+            const { missing } = value;
+            const [code, found] = missing ? mark(value.code, missing.value.code) : mark(value.code);
+            return code === value.code ? value : { ...value, code: code, ...(missing ? { missing: { ...missing, value: { ...missing.value, code: found } } } : {}) };
+        });
+    }
+    /** Whether something in `node` that is still to be worked out does something. */
+    acts(node) {
+        return !this.done.has(node) && (isEffect(node) && !this.onlyAsks(node) || !!ts.forEachChild(node, n => this.acts(n) || undefined));
+    }
+    /** Whether a call is the engine's or TypeScript's own, and runs no method or constructor of the game's. */
+    givenCall(node) {
+        const of = this.checker.getResolvedSignature(node)?.declaration;
+        return !of || of.getSourceFile().isDeclarationFile;
+    }
+    /** Whether nothing is lost with `node`: a call that only works out a value or looks something up, a `new` that only makes one (harmless.ts). */
+    onlyAsks(node) {
+        if (!ts.isCallExpression(node) && !ts.isNewExpression(node))
+            return false;
+        let is = this.harmless.get(node);
+        if (is === undefined)
+            this.harmless.set(node, is = isHarmless(this.checker, node));
+        return is;
+    }
+    /** Marks each call or change in `body` that was dropped from the line it's in. */
+    effectsLost(body) {
+        for (const node of this.effects?.lost(body, n => this.onlyAsks(n) || ts.isCallExpression(n) && isCalmRead(n)) ?? [])
+            this.out.lost(node);
+    }
+    /** Marks each statement in `node` that the lowering never came to. A function's are the match's where one of them is. */
+    neverReached(node) {
+        ts.forEachChild(node, child => {
+            if (this.outside.has(child))
+                return;
+            if (ts.isFunctionLike(child)) {
+                const body = child.body;
+                if (!body || !ts.isBlock(body) || !body.statements.some(s => this.reached.has(s)))
+                    return;
+            }
+            else if (ts.isStatement(child) && !ts.isBlock(child) && !this.reached.has(child)) {
+                this.out.lost(child);
+                return;
+            }
+            this.neverReached(child);
+        });
+    }
+    /** Whether the method gives its parameter `p` another value: one that is copied wherever it goes, so what the caller has stays. */
+    setsOwn(p) {
+        if (p.component || !VALUES.has(valueOf(p.type).k))
+            return false;
+        const symbol = this.checker.getSymbolAtLocation(p.node.name);
+        const sets = (n) => {
+            const place = writes(n);
+            return !!place && this.checker.getSymbolAtLocation(skipOuter(place)) === symbol || !!ts.forEachChild(n, sets);
+        };
+        return !!symbol && sets(this.root);
+    }
+    /** Whether the `i`th parameter, which always has a value, is handed as one that may have none: a method that stands in for this one may be called without it. */
+    opened(i) {
+        return this.hands?.[i]?.type.k === "maybe" && this.method.params[i].type.k !== "maybe";
+    }
+    /** What the parameter `p` is, `from` what its call handed over: that, or its default where the call left it out. */
+    givenOr(p, from) {
+        this.workedOut.push(p.start);
+        const start = this.expression(p.start, p.type), type = handedType(p);
+        this.notShared(p.start, start);
+        const value = this.coerce(start, p.type, p.start);
+        if (type.k === "maybe")
+            return `${from} ?? ${start.strength === undefined ? value : `(${value})`}`;
+        const there = type.k === "struct" ? this.isThere({ code: from, type }, type.of, true).code : `${from}${type.k === "rayHit" ? ".entity" : ""} != default`;
+        return `${there} ? ${from} : ${start.strength === undefined ? value : `(${value})`}`;
+    }
+    /** What a call hands `method`: each value it gives, and none for each it leaves out. `bodies`: those it may run. */
+    handedTo(method, hands, node, bodies) {
+        if (method.refused)
+            throw new Refused(); // Said where it's declared
+        const given = this.args(node, [leastGiven(method.params), method.params.length]);
+        return hands.map(({ type }, i) => given[i] ? this.handed(given[i], type, bodies, i) : zeroOf(type));
     }
     // ---------------------------------------------------------------------------------------------------- statements
     statement(node, indent) {
         this.line = { node, indent };
+        for (const { name, scope } of this.takings.get(node) ?? [])
+            this.takeOut(name, scope);
         if (this.method.isAsync && !this.worker)
             this.readFirst(node, indent);
-        this.statementOf(node, indent);
+        try {
+            this.told(node, () => this.statementOf(node, indent));
+        }
+        catch (e) {
+            if (e instanceof Refused)
+                this.underRefused(node, indent);
+            throw e;
+        }
         if (this.worker)
             this.alone(node);
+        const back = this.stepsBack.get(node);
+        if (back)
+            this.out.line(indent, back, null);
+    }
+    /** Lowers statements of one block. What is refused in one is said, and then what is in the next ones. */
+    each(statements, indent) {
+        let refused = null;
+        for (const statement of statements) {
+            try {
+                this.statement(statement, indent);
+            }
+            catch (e) {
+                if (!(e instanceof Refused))
+                    throw e;
+                refused ??= e;
+            }
+        }
+        if (refused)
+            throw refused;
+    }
+    /** What is refused in the branches of `node` and in its loop, whose own line was refused before they were come to. */
+    underRefused(node, indent) {
+        const under = ts.isIfStatement(node) ? [node.thenStatement, ...node.elseStatement ? [node.elseStatement] : []]
+            : ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isWhileStatement(node) ? [node.statement]
+                : ts.isSwitchStatement(node) ? node.caseBlock.clauses.flatMap(c => [...c.statements]) : [];
+        if (under.some(s => this.reached.has(s) || ts.isBlock(s) && s.statements.some(own => this.reached.has(own))))
+            return;
+        if ((ts.isForStatement(node) || ts.isForOfStatement(node)) && node.initializer && ts.isVariableDeclarationList(node.initializer)) {
+            for (const d of node.initializer.declarations)
+                this.leaveOut(d.name);
+        }
+        try {
+            this.scoped(() => this.each(under, indent + 1));
+        }
+        catch (e) {
+            if (!(e instanceof Refused))
+                throw e;
+        }
     }
     /**
      * `this.hp + await this.damage()`: TypeScript reads this.hp before the wait, and Purr after it. What a wait in `node`
@@ -493,7 +870,7 @@ export class Code {
                     continue;
                 this.readBefore(read, node, indent, once);
                 const value = this.expression(read);
-                if (value.optional || value.missing || value.row || !["int", "float", "bool", "text", "enum", "vec2", "vec3", "quat", "player"].includes(value.type.k))
+                if (value.optional || value.missing || value.row || !isEnum(value.type) && !["int", "float", "bool", "text", "vec2", "vec3", "quat", "player"].includes(value.type.k))
                     throw this.keepFirst(read);
                 const name = `purrWas${++this.temps}`;
                 this.out.line(indent, `var ${name} = ${value.code};`, node);
@@ -585,15 +962,26 @@ export class Code {
     statementOf(node, indent) {
         if (ts.isBlock(node)) {
             this.out.line(indent, "{", node);
-            this.scoped(() => { for (const s of node.statements)
-                this.statement(s, indent + 1); });
+            this.scoped(() => this.each(node.statements, indent + 1));
             this.out.line(indent, "}", null);
             return;
         }
         if (ts.isVariableStatement(node)) {
             const isConst = (node.declarationList.flags & ts.NodeFlags.Const) !== 0;
-            for (const d of node.declarationList.declarations)
-                this.variable(d, isConst, indent);
+            let refused = null;
+            for (const d of node.declarationList.declarations) { // (One that is refused says nothing of the next)
+                try {
+                    this.told(d, () => this.variable(d, isConst, indent));
+                }
+                catch (err) {
+                    if (!(err instanceof Refused))
+                        throw err;
+                    refused = err;
+                }
+            }
+            if (refused)
+                throw refused;
+            this.reason = true; // Each says its own
             return;
         }
         if (ts.isExpressionStatement(node)) {
@@ -603,7 +991,10 @@ export class Code {
         if (ts.isIfStatement(node)) {
             const condClean = skipOuter(node.expression);
             if (ts.isIdentifier(condClean) && this.find(condClean.text)?.componentParam) {
+                this.because(node, `${condClean.text} is always there`);
                 this.statement(node.thenStatement, indent);
+                if (node.elseStatement)
+                    this.leftOut(node.elseStatement, "it never runs");
                 return;
             }
             const condition = this.condition(node.expression).code;
@@ -623,17 +1014,22 @@ export class Code {
         }
         if (ts.isReturnStatement(node)) {
             if (!node.expression) {
-                this.out.line(indent, this.method.makes ? "return purrMe;" : "return;", node);
+                const { makes, returns } = this.method;
+                this.out.line(indent, makes ? "return purrMe;" : returns.k === "void" ? "return;" : `return ${zeroOf(returns)};`, node);
+                return;
+            }
+            if (this.method.returns.k === "void" && nothing(node.expression) === "undefined") {
+                this.out.line(indent, "return;", node);
                 return;
             }
             if (this.method.returns.k === "void")
                 throw this.refuse("PTS0002", node, "This method can't return a value");
             const given = this.expression(node.expression, this.method.returns);
             // What a worker returns is the page's own copy, and the worker is over: nothing is shared. Nor is a variable
-            // this method made, which nothing else names and which is gone when it returns
-            const returned = skipOuter(node.expression);
+            // this method made, or took out of its place, which nothing else names and which is gone when it returns
+            const returned = skipOuter(node.expression), name = ts.isIdentifier(returned) ? this.checker.getSymbolAtLocation(returned)?.valueDeclaration : undefined;
             const made = ts.isIdentifier(returned) ? this.find(returned.text) : undefined;
-            if (this.method.kind !== "worker" && this.method.kind !== "native" && !(made && !made.given && !made.row && !made.optional)) {
+            if (this.method.kind !== "worker" && this.method.kind !== "native" && !(made && !made.given && !made.row && !made.optional) && !(name && this.ctx.helpers.naming.takenBefore(name, node))) {
                 this.notShared(node.expression, given);
             }
             const value = this.coerce(given, this.method.returns, node.expression);
@@ -660,58 +1056,116 @@ export class Code {
             return;
         }
         if (ts.isEmptyStatement(node))
-            return;
+            return this.because(node, "it says nothing");
         if (ts.isSwitchStatement(node)) {
             this.switchStatement(node, indent);
             return;
         }
+        if (functionOf(node))
+            throw this.notMade(node);
         const what = ts.isDoStatement(node) ? "do ... while isn't supported. Use while."
             : ts.isThrowStatement(node) || ts.isTryStatement(node) ? "throw and try aren't supported in simulated code. Use if and return."
                 : ts.isForInStatement(node) ? "for ... in isn't supported. Use for ... of or a counted for."
                     : ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) ? "Functions and classes can't be declared inside a simulated method. Use a class method."
-                        : "This statement isn't supported in simulated code";
+                        : ts.isLabeledStatement(node) ? "Only a loop can have a label. Put these lines in a method and leave it with return."
+                            : "This statement isn't supported in simulated code";
         throw this.refuse("PTS0002", node, what);
     }
-    /** A switch of an i32 or an enum, its cases constants, none falling into the next. */
-    switchStatement(node, indent) {
-        const selector = this.expression(node.expression, INT);
-        const of = selector.type;
-        if (of.k !== "int" && of.k !== "enum" || selector.optional) {
-            throw this.refuse("PTS0002", node.expression, `switch only works on an i32 or an enum here, and this is ${spoken(selector.type)}. Use if and else if.`);
+    /** Refuses a function made here that isn't one of the class's methods to the match (lifted.ts). */
+    notMade(made) {
+        const { at, said } = new LocalFunctions(this.checker).cannot(made) ?? { at: made, said: "Functions can't be used as values here. Write a method." };
+        const refused = said ? this.refuse("PTS0002", at, said) : new Refused();
+        this.stillNamed(made.name, null);
+        return refused;
+    }
+    /** The cases of a switch as Purr has them: of a whole number or an enum, each a constant, and no two the same. Null where one is not. */
+    constantCases(node, selector) {
+        const of = selector.type, own = ownEnum(of), cases = new Map();
+        if (of.k !== "int" && of.k !== "enum" && !own || selector.optional || selector.missing)
+            return null;
+        for (const clause of node.caseBlock.clauses) {
+            if (!ts.isCaseClause(clause))
+                continue;
+            const value = this.expression(clause.expression, of), named = this.classes.enumNumber(skipOuter(clause.expression));
+            const label = of.k === "enum" ? sameType(value.type, of) && value.code.startsWith(`${purrType(of)}.`) ? value.code : null
+                : own ? sameType(value.type, of) && value.code.startsWith(`${own.purr}.`) ? value.code : null
+                    : value.type.k === "enum" && named !== undefined ? `${named}` // case Walk.Run: of an i32
+                        : value.type.k !== "int" ? null : value.whole !== undefined ? intText(value.whole) : /^-?\d+$/.test(value.code) ? value.code : null;
+            if (label === null || [...cases.values()].includes(label))
+                return null;
+            cases.set(clause, label);
         }
-        this.out.line(indent, `switch (${selector.code})`, node);
-        this.out.line(indent, "{", null);
-        const clauses = node.caseBlock.clauses;
-        this.scoped(() => clauses.forEach((clause, i) => {
-            if (ts.isCaseClause(clause)) {
-                const value = this.expression(clause.expression, of), named = this.classes.enumNumber(skipOuter(clause.expression));
-                if (of.k === "enum") {
-                    if (!sameType(value.type, of) || !/^\w+\.\w+$/.test(value.code)) {
-                        throw this.refuse("PTS0002", clause.expression, `A case must be one of ${of.of.name.text}'s names, like case ${of.of.name.text}.${of.of.members[0]?.name.getText() ?? "Idle"}:`);
-                    }
-                    this.out.line(indent + 1, `case ${value.code}:`, clause);
+        return cases;
+    }
+    /** ...of any other value, and of cases that are worked out: which of them is the first that is equal, asked in their order, is what Purr's switch is of. */
+    askedCases(node, selector, indent) {
+        const { expression: on, caseBlock: { clauses } } = node, said = on.getText();
+        if (selector.missing)
+            selector = this.settled(selector, on, true);
+        const { type } = selector, may = selector.optional ? orNone(type, noneOf(selector)) : null;
+        if (!isAsked(type) && !["entity", "player"].includes(type.k) || selector.optional && !may)
+            throw this.refuse("PTS0002", on, `switch doesn't work on ${spoken(type)}. Use if and else if.`);
+        const sure = selector.code === "true", kept = `purrOf${++this.temps}`;
+        if (!sure)
+            this.out.line(indent, `${type.k === "entity" ? "var" : purrType(may ?? type)} ${kept} = ${may ? this.coerce(selector, may, on) : selector.code};`, node);
+        const it = { code: may ? `${kept}!` : kept, type }, cases = new Map(), asks = [];
+        for (const clause of clauses) {
+            if (!ts.isCaseClause(clause))
+                continue;
+            const { expression: e } = clause, none = nothing(e);
+            let is;
+            if (none && may) {
+                if (noneOf(selector) !== none) {
+                    throw this.refuse("PTS0002", e, noneOf(selector) === "either" ? `${said} can be null or undefined, and the match can't tell which. Use an if with == null.`
+                        : `${said} is ${noneOf(selector)} when empty, never ${none}. Use case ${noneOf(selector)}.`);
                 }
-                else if (value.type.k === "enum" && named !== undefined) {
-                    this.out.line(indent + 1, `case ${named}:`, clause); // case Walk.Run: of an i32
-                }
-                else if (value.type.k !== "int" || (value.whole === undefined && !/^-?\d+$/.test(value.code))) {
-                    throw this.refuse("PTS0002", clause.expression, "A case must be a literal whole number, like case 2:");
-                }
-                else
-                    this.out.line(indent + 1, `case ${value.whole === undefined ? value.code : intText(value.whole)}:`, clause);
+                is = { code: `${kept} == null`, type: BOOL, strength: STRENGTH["=="] };
             }
+            else if (none && type.k !== "entity")
+                throw this.neverNone(on, type, none, "===");
+            else if (sure)
+                is = this.truth(e, this.asItIs(e, BOOL), true);
+            else {
+                const value = this.present(this.expression(e, type), e), both = isNumber(counted(it).type) && isNumber(counted(value).type) && !sameType(type, value.type);
+                if (!both && !sameType(type, value.type) && !(type.k === "entity" && value.type.k === "entity"))
+                    throw this.refuse("PTS0002", e, `Can't compare ${spoken(type)} with ${spoken(value.type)}.`);
+                const as = both ? this.arith(counted(it), counted(value)) : type;
+                is = none ? this.namesOne(on, it, false) : { code: `${this.operand(it, as, on, STRENGTH["=="])} == ${this.operand(value, as, e, STRENGTH["=="] + 1)}`, type: BOOL, strength: STRENGTH["=="] };
+                if (may)
+                    is = { code: `${kept} != null && ${is.code}`, type: BOOL, strength: STRENGTH["&&"] };
+            }
+            asks.push(`${held(is, STRENGTH["?"] + 1)} ? ${asks.length}`);
+            cases.set(clause, `${asks.length - 1}`);
+        }
+        return { of: asks.length ? `${asks.join(" : ")} : -1` : "-1", cases };
+    }
+    /** A switch, none of whose cases falls into the next. */
+    switchStatement(node, indent) {
+        const selector = this.asItIs(node.expression, INT), { clauses } = node.caseBlock, constant = this.constantCases(node, selector);
+        const { of, cases } = constant ? { of: selector.code, cases: constant } : this.askedCases(node, selector, indent);
+        this.out.line(indent, `switch (${of})`, node);
+        this.out.line(indent, "{", null);
+        this.scoped(() => clauses.forEach((clause, i) => {
+            if (ts.isCaseClause(clause))
+                this.out.line(indent + 1, `case ${cases.get(clause)}:`, clause);
             else {
                 this.out.line(indent + 1, "default:", clause);
             }
             if (!clause.statements.length)
                 return; // A label of the next clause's code
-            this.apart(() => clause.statements.forEach(s => this.statement(s, indent + 2)));
-            if (!endsInJump(clause.statements)) {
-                if (i < clauses.length - 1) {
-                    throw this.refuse("PTS0002", clause, "This case falls through to the next. End it with break or return.");
-                }
-                this.out.line(indent + 2, "break;", null);
+            const names = this.scopes[this.scopes.length - 1], before = new Map(names);
+            this.each(clause.statements, indent + 2);
+            for (const [name, { taken }] of names) { // Its own in this clause alone (takeOut)
+                if (taken && before.has(name))
+                    names.set(name, before.get(name));
+                else if (taken)
+                    names.delete(name);
             }
+            if (i < clauses.length - 1 && !clause.statements.some(leaves)) {
+                throw this.refuse("PTS0002", clause, "This case falls through to the next. End it with break or return.");
+            }
+            if (!endsInJump(clause.statements))
+                this.out.line(indent + 2, "break;", null);
         }));
         this.out.line(indent, "}", null);
     }
@@ -727,57 +1181,75 @@ export class Code {
     scoped(run) {
         this.scopes.push(new Map());
         try {
-            this.apart(run);
+            run();
         }
         finally {
             this.scopes.pop();
         }
     }
-    /** Code that may not have run: what it spawned or waited for says nothing of the lines after it. */
-    apart(run) {
-        const pending = new Map(this.pendingSpawns);
-        try {
-            run();
-        }
-        finally {
-            this.pendingSpawns = pending;
-        }
-    }
-    /** What a variable or a field of this entity names from now on: `value`, which may be just spawned. */
-    nowNames(place, value) {
-        const key = ts.isIdentifier(place) ? this.find(place.text) : this.ownFieldKey(place);
-        if (!key)
-            return;
-        if (value.pendingSpawn)
-            this.pendingSpawns.set(key, value.pendingSpawn);
-        else
-            this.pendingSpawns.delete(key);
-    }
-    /** `this.puck`, as pendingSpawns has it. */
-    ownFieldKey(place) {
-        return ts.isPropertyAccessExpression(place) && skipOuter(place.expression).kind === ts.SyntaxKind.ThisKeyword ? "this." + place.name.text : undefined;
-    }
-    /** With what `place` names, where that is just spawned. */
-    named(place, value) {
-        const pendingSpawn = this.pendingSpawns.get(this.ownFieldKey(place) ?? "");
-        return pendingSpawn ? { ...value, pendingSpawn } : value;
-    }
-    /** What runs an entity's own code before its @on(Events.EarlySpawned) has: refused of one this code has just spawned. */
-    tooEarly(spawned, cls, name, node) {
-        return this.refuse("PTS0002", node, `This ${spawned} spawns at the end of the tick, and its @on(Events.EarlySpawned) runs then, so ${name}() can't be called on it yet. ` +
-            `Its fields, its place and its body can be read and set here. Call ${name}() in an @on(Events.EarlySpawned) method of ${cls.name}, or here after await Match.nextTick().`);
+    /** Keeps the name of a variable whose declaration was refused, so that later lines say nothing wrong of it. */
+    stillNamed(name, type) {
+        const tsType = this.checker.getTypeAtLocation(name), struct = this.classes.structOfType(tsType);
+        const { flags } = this.checker.getBaseTypeOfLiteralType(this.checker.getNonNullableType(tsType)), none = noneIn(tsType);
+        const value = struct ? { k: "struct", of: struct } : (flags & ts.TypeFlags.StringLike) !== 0 ? TEXT : (flags & ts.TypeFlags.BooleanLike) !== 0 ? BOOL : FLOAT;
+        const fallback = type ?? (none && !struct ? orNone(value, none) ?? value : value);
+        this.declare(name.text, fallback, name, fallback.k === "float", false, undefined, struct ? this.absentToo(name) : undefined);
+        const symbol = this.checker.getSymbolAtLocation(name);
+        const isPlain = struct || flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike);
+        if (symbol && !type && (this.classes.isReference(name) || !isPlain))
+            this.unknown.add(symbol);
     }
     variable(d, isConst, indent) {
-        if (!ts.isIdentifier(d.name))
-            throw this.refuse("PTS0002", d.name, "Destructuring isn't supported here. Declare each variable.");
+        try {
+            this.declared(d, isConst, indent);
+        }
+        catch (err) {
+            if (err instanceof Refused && ts.isIdentifier(d.name) && !this.find(d.name.text)) {
+                if (RESERVED.test(d.name.text))
+                    this.leaveOut(d.name);
+                else
+                    this.stillNamed(d.name, null);
+            }
+            throw err;
+        }
+    }
+    declared(d, isConst, indent) {
+        if (functionOf(d))
+            throw this.notMade(d);
+        if (!ts.isIdentifier(d.name)) {
+            const named = (name) => ts.isIdentifier(name) ? this.stillNamed(name, null)
+                : name.elements.forEach(e => { if (!ts.isOmittedExpression(e))
+                    named(e.name); });
+            const refused = this.refuse("PTS0002", d.name, "Destructuring isn't supported here. Declare each variable.");
+            named(d.name);
+            throw refused;
+        }
+        const place = this.named(d.name);
         if (!d.initializer) {
-            throw this.refuse("PTS0002", d.name, `${d.name.text} needs a starting value`);
+            if (place?.gets && this.nameObject(d.name, indent, d))
+                return;
+            // `let best: number | undefined;` is undefined, and one TypeScript has set before it's read starts as its zero
+            const type = d.type && this.classes.typeOfNode(d.type, d.name);
+            if (type === null)
+                throw new Refused();
+            if (!type)
+                throw this.refuse("PTS0002", d.name, `${d.name.text} needs a type or a value, like let ${d.name.text}: f32.`);
+            if (!CARRIED.includes(valueOf(type).k))
+                throw this.refuse("PTS0002", d.name, `${d.name.text} needs a starting value.`);
+            const purr = this.declare(d.name.text, type, d.name);
+            this.out.line(indent, `${this.assigned(d.name) ? "mut " : ""}${purrType(type)} ${purr} = ${zeroOf(type)};`, d);
+            return;
         }
         let type = null;
+        // const shape = { radius: 1 }; Navigation.setObstacle(this, shape);
+        const settings = d.type ? null : this.settingsNamed(d.name, skipOuter(d.initializer));
         if (d.type) {
             type = this.classes.typeOfNode(d.type, d.name);
             if (!type)
                 throw new Refused();
+        }
+        else if (settings) {
+            type = settings;
         }
         else {
             const container = this.classes.containerFromInit(d.initializer, d.name, false);
@@ -785,8 +1257,12 @@ export class Code {
                 throw new Refused();
             if (container)
                 type = container;
+            else if (isEmptyList(d.initializer))
+                type = this.putIn(d.name);
         }
         const init = skipOuter(d.initializer);
+        if (place && pickedBy(place.of) && this.nameObject(d.name, indent, d))
+            return; // (`[...this.ps].sort(...).pop()!` takes none of this.ps out)
         if (ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression)
             && (init.expression.name.text === "pop" || init.expression.name.text === "shift")
             && this.isList(init.expression.expression)) {
@@ -796,81 +1272,147 @@ export class Code {
             if (list.type.k !== "list")
                 throw this.refuse("PTS0002", init, `${op} only works on a list here`);
             const element = list.type.of;
-            if (type && !sameType(type, element)) {
+            if (type && !sameType(valueOf(type), element)) {
                 throw this.refuse("PTS0001", d.initializer, `Expected ${spoken(type)}, got ${spoken(element)}`);
             }
-            const purr = this.declare(d.name.text, element, d.name);
-            this.out.line(indent, `mut ${purrType(element)} ${purr} = ${zeroOf(element)};`, d);
+            // (undefined from an empty list, which TypeScript has it asked for where it isn't written `items.pop()!`)
+            const may = type?.k === "maybe" ? type : this.absentToo(d.name) && orNone(element, "undefined") || element;
+            const isWhole = inmost(element).k === "float" && !!list.rounded && (element.k === "list" ? this.whole.isListKept(d.name) : !this.assigned(d.name) || this.whole.isKept(d.name));
+            const purr = this.declare(d.name.text, may, d.name, isWhole), { name } = d;
+            this.notHalved(element, () => this.ctx.sharing.halvedIn(name, init));
+            this.notHadStill(init);
+            this.out.line(indent, `mut ${purrType(may)} ${purr} = ${zeroOf(may)};`, d);
             this.listChange(init, init.expression.expression, op, d, indent, purr);
+            this.effects?.wrote(init);
             return;
         }
         let value;
         let code;
+        const sorted = this.sortOfCopy(init), named = !!place && (!!this.classes.heldAt(init) || this.ctx.helpers.naming.plan(d.name).how !== "copy");
         try {
-            value = this.expression(d.initializer, type ?? undefined);
-            this.notShared(d.initializer, value, true);
+            if (this.nameObject(d.name, indent, d))
+                return;
+            const from = !type && this.asksOf(d.name) ? unsaid(d.initializer) : d.initializer;
+            if (!type && this.asksOf(d.name))
+                this.ask(from);
+            value = sorted ? this.receiver(sorted.list) : this.expression(from, type ?? undefined);
+            if (!named)
+                this.notShared(d.initializer, value, true);
             if (value.type.k === "void")
                 throw this.refuse("PTS0002", d.initializer, "This returns nothing, so it can't be stored");
             if (value.row)
                 throw this.refuse("PTS0002", d.initializer, "A loop's entity can't be stored in a variable. Use the loop variable directly.");
-            if (value.missing)
-                value = this.settled(value, d.initializer);
-            if (value.optional) {
+            if (value.missing && !type)
+                value = this.settled(value, d.initializer, value.type.k !== "bool" || this.asksOf(d.name, asksWhich));
+            if (value.optional && !type && saysCopies && KEPT.has(value.type.k) && this.assigned(d.name)) { // const l = this.map.get(1); if (l) l.push(4);
+                type = { k: "maybe", of: value.type, none: noneIn(this.checker.getTypeAtLocation(d.name)) ?? noneOf(value) };
+            }
+            else if (value.optional && !type && !isConst && !["list", "map", "set"].includes(value.type.k) && this.assigned(d.name)) {
+                type = orNone(value.type, noneIn(this.checker.getTypeAtLocation(d.name)) ?? noneOf(value)); // let best = this.best; best = 3;
+            }
+            if (value.optional && !(type && (type.k === "maybe" || namesNone(type)))) {
                 if (!isConst && this.assigned(d.name)) {
-                    throw this.refuse("PTS0002", d.name, `${d.name.text} may be ${value.optional === "null" ? "null" : "undefined"}. ` +
+                    throw this.refuse("PTS0002", d.name, `${d.name.text} may be ${noneOf(value) === "undefined" ? "undefined" : "null"}. ` +
                         `Use ${d.initializer.getText()} ?? fallback before reassigning it.`);
                 }
-                if (value.type.k === "struct")
-                    this.unchangedFrom(d.name, this.ownersOf(d.initializer), blockOf(d));
-                const purr = this.declare(d.name.text, value.type, d.name, false, value.type.k === "struct", undefined, value.optional);
-                this.out.line(indent, `var ${purr} = ${value.code};`, d);
+                if (value.type.k === "struct" || named && value.type.k === "list")
+                    this.unchangedFrom(d.name, this.holdersOf(d.initializer), blockOf(d));
+                if ((value.type.k === "list" || value.type.k === "struct") && this.listedIn(d.initializer))
+                    this.unchangedPick(d);
+                const purr = this.declare(d.name.text, value.type, d.name, value.rounded && (value.type.k === "float" ? !this.assigned(d.name) : value.type.k === "list" && this.whole.isListKept(d.name)), value.type.k === "struct", undefined, value.optional);
+                this.out.line(indent, `var ${purr} = ${value.there ? `${value.there} ? ${value.code} : null` : value.code};`, d);
                 return;
             }
             if (!type)
                 type = (value.whole !== undefined || value.number && !isConst) && value.type.k === "int" ? FLOAT : value.type;
             code = this.coerce(value, type, d.initializer);
+            if (sorted && !code.endsWith(saidCopy))
+                code += saidCopy; // (`this.scores.toSorted()` puts a list of its own in order)
             const init = d.initializer, name = d.name;
-            if (type.k === "struct")
+            if (!named)
                 this.notHalved(type, () => this.ctx.sharing.halvedIn(name, init));
         }
         catch (err) {
-            if (err instanceof Refused) {
-                // Keep the local name in scope so downstream lines don't cascade misleading PTS0003 errors.
-                const tsType = this.checker.getTypeAtLocation(d.name);
-                const struct = this.classes.structOfType(tsType);
-                const fallback = type ?? (struct ? { k: "struct", of: struct } : undefined)
-                    ?? ((tsType.flags & ts.TypeFlags.StringLike) !== 0 ? TEXT
-                        : (tsType.flags & ts.TypeFlags.BooleanLike) !== 0 ? BOOL : FLOAT);
-                this.declare(d.name.text, fallback, d.name);
-                const symbol = this.checker.getSymbolAtLocation(d.name);
-                if (symbol && !type && this.classes.isReference(d.name))
-                    this.unknown.add(symbol);
-            }
+            if (err instanceof Refused)
+                this.stillNamed(d.name, type);
             throw err;
         }
         // A const list, map, set, Geometry.Mesh, Navigation.NavMesh or Audience changed in place is mut in Purr too
-        const mutable = (!isConst || type.k === "shared" || type.k === "struct" || type.k === "list" || type.k === "map" || type.k === "set" || type.k === "geoMesh" || type.k === "navMesh" || type.k === "audience") && this.assigned(d.name);
+        const mutable = !!sorted || (!isConst || type.k === "maybe" || type.k === "shared" || type.k === "struct" || type.k === "list" || type.k === "map" || type.k === "set" || type.k === "geoMesh" || type.k === "navMesh" || type.k === "audience") && this.assigned(d.name);
         // A whole number kept whole (`let i = 0` counted up, `let cell = Math.floor(x)`): an i32's place takes it as it is
-        const whole = type.k === "float" && (!!value.rounded || value.whole !== undefined || !!value.number) && (!mutable || this.writesWhole(d.name));
+        const whole = type.k === "float" && (!!value.rounded || value.whole !== undefined || !!value.number) && (!mutable || this.whole.isKept(d.name))
+            || type.k === "list" && inmost(type).k === "float" && (!!value.rounded || isEmptyList(d.initializer)) && this.whole.isListKept(d.name);
         // A Map's struct named here is the Map's own in TypeScript and a copy in the match: read, never changed
-        const held = type.k === "struct" && this.holdsMapValue(d.initializer);
+        // (One picked with ?? or ? :, and put back once it's changed, is one of its own till then)
+        const held = type.k === "struct" && (named && !mutable || this.holdsMapValue(d.initializer) && (named || !mutable || !!this.ctx.helpers.naming.apart(d, this.picksOf(d.initializer))));
         const purr = this.declare(d.name.text, type, d.name, whole, held);
-        const from = held ? this.ownersOf(d.initializer) : type.k === "list" && type.of.k === "struct" ? this.listsOf(d.initializer) : [];
+        // const dead = this.bag.filter(s => s.count < 1); this.bag = this.bag.filter(s => s.count >= 1);
+        const parting = !held && hasObjects(type) && this.ctx.sharing.ownsThose(d), parted = parting === true;
+        const from = parted ? [] : held ? this.holdersOf(d.initializer) : hasObjects(type) ? this.listsOf(d.initializer) : named && type.k === "list" ? this.holdersOf(d.initializer) : [];
         this.unchangedFrom(d.name, from, blockOf(d));
-        const shares = type.k === "list" && type.of.k === "struct" ? this.sharedFrom(d.initializer) : null;
+        if ((type.k === "list" || type.k === "struct") && this.listedIn(d.initializer) || !named && (type.k === "list" || type.k === "map" || type.k === "set"))
+            this.unchangedPick(d);
+        const shares = !parted && hasObjects(type) ? this.sharedFrom(d.initializer) : null;
         if (shares) {
             const scope = this.scopes[this.scopes.length - 1];
-            scope.set(d.name.text, { ...scope.get(d.name.text), shares });
+            scope.set(d.name.text, { ...scope.get(d.name.text), shares, ...(typeof parting === "string" ? { had: parting } : {}) });
         }
-        this.nowNames(d.name, value);
         if ((type.k === "devices" || type.k === "camera" || type.k === "screen") && mutable) {
             throw this.refuse("PTS0002", d.name, "Devices are read-only");
         }
         // The camera and the screen are the one local singleton Sample takes: a name for it, with no line of its own
         if (type.k === "camera" || type.k === "screen")
-            return;
+            return this.because(d, ANOTHER_NAME);
         // A part of the devices is named by Purr's own type (Keyboard, Mouse): var says it
         this.out.line(indent, `${mutable ? "mut " : ""}${type.k === "devices" ? "var" : purrType(type)} ${purr} = ${code};`, d);
+        if (sorted) {
+            this.out.line(indent, this.sortLine(purr, type.of, sorted.call), d);
+            this.effects?.wrote(sorted.call);
+        }
+    }
+    /** `[...this.scores].sort(...)`, `this.scores.toSorted(...)`: a new list, put in order. Null for one that sorts a list where it's kept. */
+    sortOfCopy(node) {
+        const e = skipOuter(node);
+        if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || !this.isList(e.expression.expression))
+            return null;
+        const { name: { text }, expression: list } = e.expression, on = skipOuter(list);
+        const fresh = ts.isArrayLiteralExpression(on) || ts.isCallExpression(on) && !(ts.isPropertyAccessExpression(on.expression) && ORDERS.has(on.expression.name.text) && !this.sortOfCopy(on));
+        return ORDERED.has(text) || ORDERS.has(text) && fresh ? { call: e, list } : null;
+    }
+    /**
+     * What a variable names (Classes.named), where that is written by its place: with PURR_SAY_COPIES a second name shares the
+     * object as it is, and only one that a line looks up (`this.bag.indexOf(slot)`) needs to know where it is.
+     */
+    named(e) {
+        const named = this.classes.named(e);
+        return named && saysCopies && !this.ctx.helpers.naming.looksUp(e) ? null : named;
+    }
+    /** Whether `name` itself is assigned: `x = [1];`, not `x.push(1);`. */
+    replaced(name) {
+        const symbol = this.checker.getSymbolAtLocation(name);
+        let found = false;
+        const visit = (node) => {
+            const to = ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+                ? skipOuter(node.left) : ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node) ? skipOuter(node.operand) : null;
+            if (to && ts.isIdentifier(to) && this.checker.getSymbolAtLocation(to) === symbol
+                && !(ts.isPrefixUnaryExpression(node) && node.operator !== ts.SyntaxKind.PlusPlusToken && node.operator !== ts.SyntaxKind.MinusMinusToken))
+                found = true;
+            else if (!found)
+                node.forEachChild(visit);
+        };
+        visit(this.root);
+        return found;
+    }
+    /** Whether code asks if the variable `name` has a value, which TypeScript may be sure of and wrong: `const slot = this.slots[i]; if (slot)`. */
+    asksOf(name, asks = asksWhether) {
+        const symbol = this.checker.getSymbolAtLocation(name);
+        const visit = (n) => ts.isIdentifier(n) && n !== name && this.checker.getSymbolAtLocation(n) === symbol && (asks(n) || asks === asksWhether && (this.isForNone(n) || isShown(this.checker, n))) || !!ts.forEachChild(n, visit);
+        return visit(this.root);
+    }
+    /** Whether `node` is given to what may have nothing, and has that too then: `return slot;` of a method that gives `Slot | undefined`. */
+    isForNone(node) {
+        const type = this.checker.getContextualType(node);
+        return !!type && type.isUnion() && type.types.some(t => t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null));
     }
     /** Whether a variable is ever changed after it's declared: assigned, or a list/map/set of it changed in place. */
     assigned(name) {
@@ -878,29 +1420,35 @@ export class Code {
         let found = false;
         // What a write changes: items[i], items.length, and struct list fields like nav.vertices change their root.
         // runner.hp changes the runner, whatever names it: no variable
-        const root = (e) => {
+        const isOfIt = (e) => {
             e = skipOuter(e);
-            while (ts.isElementAccessExpression(e) || ts.isPropertyAccessExpression(e)) {
-                e = skipOuter(e.expression);
-                if (this.classes.isReference(e))
-                    return null;
-                // brains.get(key)!.go(): the Map's own value is changed
-                if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "get")
+            for (;;) {
+                // const slot = bag[0]!; slot.count += 1; and brains.get(key)!.go(): what has it is changed
+                const named = this.checker.getSymbolAtLocation(e) === symbol ? null : this.named(e), listed = named && sourcesOf(named.of);
+                if (listed)
+                    return listed.some(isOfIt);
+                if (named)
+                    e = skipOuter(named.of);
+                else if (ts.isElementAccessExpression(e) || ts.isPropertyAccessExpression(e)) {
+                    e = skipOuter(e.expression);
+                    if (this.classes.isReference(e))
+                        return false;
+                }
+                else if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ["get", "find", "values"].includes(e.expression.name.text))
                     e = skipOuter(e.expression.expression);
+                else
+                    return ts.isIdentifier(e) && this.checker.getSymbolAtLocation(e) === symbol;
             }
-            return e;
         };
         const visit = (node) => {
             if (found)
                 return;
             const changed = this.classes.changed(node, method => LIST_CHANGES.has(method) || MAP_CHANGES.has(method)
                 || SET_CHANGES.has(method) || GEO_MESH_CHANGES.has(method) || VALUE_CHANGES.has(method), plain => this.ctx.helpers.changesOwn(plain));
-            const target = changed ? root(changed) : null;
-            if (target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target) === symbol)
-                found = true;
+            found = !!changed && isOfIt(changed);
             node.forEachChild(visit);
         };
-        visit(this.method.node.body);
+        visit(this.root);
         return found;
     }
     forLoop(node, indent) {
@@ -921,11 +1469,11 @@ export class Code {
                 if (!type)
                     type = (value.whole !== undefined || value.number) && value.type.k === "int" ? FLOAT : value.type;
                 // A counter from a whole number by whole steps (i++, i += 2) is whole: an i32's place takes it
-                const whole = type.k === "float" && (!!value.rounded || value.whole !== undefined || !!value.number) && this.writesWhole(d.name);
+                const whole = type.k === "float" && (!!value.rounded || value.whole !== undefined || !!value.number) && this.whole.isKept(d.name);
                 const purr = this.declare(d.name.text, type, d.name, whole);
                 // Its step changes it; its body may too, and then it's mut
-                const changedInBody = this.changes(node.statement, d.name);
-                init = `${changedInBody ? "mut " : ""}${purrType(type)} ${purr} = ${this.coerce(value, type, d.initializer)}`;
+                const changed = this.changes(node.statement, d.name) || !!node.condition && this.changes(node.condition, d.name);
+                init = `${changed ? "mut " : ""}${purrType(type)} ${purr} = ${this.coerce(value, type, d.initializer)}`;
             }
             const condition = node.condition ? this.condition(node.condition).code : "";
             const step = node.incrementor ? this.step(node.incrementor) : "";
@@ -940,67 +1488,32 @@ export class Code {
         const call = node.getText();
         throw this.refuse("PTS0002", node, `An input's sample can't snap. Call ${call} in a @simulate, @on or @command method.`);
     }
-    /** Every write to a variable keeps it whole: ++, --, or =, +=, -=, *= of a whole value (wholeText). */
-    writesWhole(name) {
-        const symbol = this.checker.getSymbolAtLocation(name);
-        const kept = [ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.MinusEqualsToken,
-            ts.SyntaxKind.AsteriskEqualsToken];
-        let whole = true;
-        const visit = (node) => {
-            if (!whole)
-                return;
-            if (ts.isBinaryExpression(node) && isAssignment(node.operatorToken.kind)) {
-                const target = skipOuter(node.left);
-                if (ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target) === symbol
-                    && (!kept.includes(node.operatorToken.kind) || !this.wholeText(node.right, symbol)))
-                    whole = false;
-            }
-            node.forEachChild(visit);
+    /** What `const own = [];` holds, by what is put in it: `own.push(this.name)`, `own[0] = 1`. */
+    putIn(name) {
+        const symbol = this.checker.getSymbolAtLocation(name), found = [];
+        const put = (e) => {
+            const type = this.checker.getTypeAtLocation(ts.isSpreadElement(e) ? e.expression : e), of = ts.isSpreadElement(e) ? this.checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
+            const held = of && this.classes.typeOfType(this.checker.getBaseTypeOfLiteralType(of), e);
+            if (!held)
+                throw new Refused();
+            if (!found.some(t => sameType(t, held)))
+                found.push(held);
         };
-        visit(this.method.node.body);
-        return whole;
-    }
-    /** An expression that is a whole number by what it says: a whole literal, Math.floor/trunc/round/ceil, a length, a
-     *  whole local (or `self`, the variable being asked about), and +, -, *, % or ?: of those. */
-    wholeText(e, self) {
-        e = skipOuter(e);
-        if (ts.isNumericLiteral(e))
-            return Number.isInteger(Number(e.text));
-        if (ts.isPrefixUnaryExpression(e) && (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken)) {
-            return this.wholeText(e.operand, self);
-        }
-        if (ts.isBinaryExpression(e)) {
-            const op = e.operatorToken.kind;
-            return [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.PercentToken].includes(op)
-                && this.wholeText(e.left, self) && this.wholeText(e.right, self);
-        }
-        if (ts.isConditionalExpression(e))
-            return this.wholeText(e.whenTrue, self) && this.wholeText(e.whenFalse, self);
-        if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ts.isIdentifier(e.expression.expression)
-            && e.expression.expression.text === "Math" && ["floor", "trunc", "round", "ceil"].includes(e.expression.name.text))
-            return true;
-        if (ts.isPropertyAccessExpression(e)) {
-            // A list's or text's, and not a field of the game's own by the name
-            if (e.name.text === "length" && (this.isList(e.expression) || this.checker.getTypeAtLocation(e.expression).flags & ts.TypeFlags.StringLike))
-                return true;
-            // This scan runs before the loop variable is in scope. Resolve the actual field declaration:
-            // TypeScript's number alone no longer distinguishes a simulated i32 from a float.
-            const field = this.checker.getSymbolAtLocation(e.name)?.valueDeclaration;
-            if (!field || !ts.isPropertyDeclaration(field) || !ts.isClassDeclaration(field.parent))
-                return false;
-            const cls = this.classes.byNode.get(field.parent);
-            if (!cls)
-                return false;
-            const fields = ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Static ? cls.statics : cls.fields;
-            return fields.some(f => f.node === field && f.type.k === "int");
-        }
-        if (ts.isIdentifier(e)) {
-            if (self && this.checker.getSymbolAtLocation(e) === self)
-                return true;
-            const local = this.find(e.text);
-            return !!local && (local.type.k === "int" || !!local.rounded);
-        }
-        return false;
+        const visit = (n) => {
+            const by = ts.isIdentifier(n) && n !== name && this.checker.getSymbolAtLocation(n) === symbol ? n.parent : undefined, up = by?.parent;
+            if (by && ts.isPropertyAccessExpression(by) && ["push", "unshift"].includes(by.name.text) && ts.isCallExpression(up))
+                up.arguments.forEach(put);
+            else if (by && ts.isElementAccessExpression(by) && by.expression === n && ts.isBinaryExpression(up) && up.left === by && up.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+                put(up.right);
+            ts.forEachChild(n, visit);
+        };
+        visit(this.root);
+        const list = found.length === 1 ? this.classes.listOf(found[0], name, name) : undefined;
+        if (list)
+            return list;
+        if (list === null)
+            throw new Refused();
+        throw this.refuse("PTS0001", name, `Give this list a type, like const ${name.text}: i32[] = [];`);
     }
     changes(body, name) {
         const symbol = this.checker.getSymbolAtLocation(name);
@@ -1060,8 +1573,7 @@ export class Code {
                         purr: `${row}.entity`, type: { k: "defined", of: definedEnt },
                     });
                     if (ts.isBlock(node.statement)) {
-                        for (const s of node.statement.statements)
-                            this.statement(s, indent + 1);
+                        this.each(node.statement.statements, indent + 1);
                     }
                     else
                         this.statement(node.statement, indent + 1);
@@ -1074,37 +1586,58 @@ export class Code {
             return;
         }
         if (!cls) {
-            const container = this.iteratedContainer(iterated);
+            const pairs = mapCopied(iterated), container = pairs && this.isMap(pairs.target) ? { kind: "map", ...pairs, copied: true } : this.iteratedContainer(iterated);
             if (container) {
+                if (pairs && ts.isCallExpression(bare(iterated)))
+                    this.effects?.wrote(bare(iterated)); // Array.from(this.byId)
                 this.forOfContainer(node, container, indent);
                 return;
             }
         }
-        if (!cls && this.isList(iterated)) {
+        if (!cls && (this.isList(iterated) || this.isText(iterated))) {
             // A list's elements, each a copy, in order
-            if (!ts.isVariableDeclarationList(node.initializer) || node.initializer.declarations.length !== 1
-                || !ts.isIdentifier(node.initializer.declarations[0].name)) {
-                throw this.refuse("PTS0002", node.initializer, "for ... of needs one variable, like const score");
-            }
-            const name = node.initializer.declarations[0].name;
-            const changed = this.assigned(name);
-            if (changed && this.forOfPlain(node, name, indent))
+            const name = ts.isVariableDeclarationList(node.initializer) ? node.initializer.declarations[0]?.name : undefined;
+            if (!name || !ts.isIdentifier(name))
+                throw this.refuse("PTS0002", node.initializer, name ? this.notApart(name, iterated) : `for ... of makes its own variable. Write for (const ${node.initializer.getText()} of ${iterated.getText()}).`);
+            if (saysCopies && !this.named(name) && this.assigned(name) && this.forOfNamed(node, name, indent))
                 return;
-            if (changed)
+            if (this.named(name) && (this.ctx.helpers.naming.plan(name).how !== "copy" || this.ctx.helpers.naming.looksUp(name) || this.ctx.helpers.naming.givesPlace(name) || this.turnsStale(node, name))) {
+                const parts = this.named(name).copied ? null : partsOf(iterated, e => this.classes.heldAt(e));
+                if (parts)
+                    this.forOfListed(node, name, parts, indent);
+                else
+                    this.forOfPlace(node, name, indent);
+                return;
+            }
+            if (this.assigned(name))
                 throw this.refuse("PTS0002", name, `${name.text} can't be changed. Copy it to a new variable first.`);
-            const list = this.iterated(this.expression(iterated), iterated, node, indent);
+            // (By the number it had as the loop began, which is worked out once: `this.rows[this.next()]!.items.forEach(...)`)
+            if (this.keeps(iterated) && (callsIn(iterated) || this.ctx.helpers.naming.shifts(node.statement, iterated)))
+                this.holdStill(iterated);
+            let list = this.iterated(this.eachOf(this.expression(iterated)), iterated, node, indent);
             if (list.type.k !== "list")
                 throw this.refuse("PTS0002", iterated, "for ... of only works on a list, Map, Set or Runner.findAll()");
             const of = list.type.of;
-            if (of.k === "struct")
+            // (`(on ? this.k : this.list()).forEach(...)` may go over the match's own there, which the loop can make longer: found once, under a name)
+            if (saysCopies && callsIn(iterated) && !this.keeps(iterated) && !/^\w+$/.test(list.code) && goesNoFurther(node) && this.ctx.helpers.doing(node.statement, addsTo, []).length) {
+                const over = `purrOver${++this.temps}`;
+                this.out.line(indent, `${purrType(list.type)} ${over} = ${list.code};`, node);
+                list = { ...list, code: over, strength: undefined };
+            }
+            if (hasObjects(list.type)) {
                 this.unchangedFrom(name, this.listsOf(iterated), node.statement);
+                this.unchangedTurns(node.statement, name, iterated, "the loop");
+            }
             this.scoped(() => {
-                const purr = this.declare(name.text, of, name, list.rounded, true);
+                const purr = this.declare(name.text, of, name, list.rounded || this.isWholeConstant(name, of), true), upTo = this.noFurther(node, list.code, indent), turn = upTo?.replace("UpTo", "Turn");
+                if (turn)
+                    this.out.line(indent, `mut int ${turn} = 0;`, node);
                 this.out.line(indent, `foreach (var ${purr} in ${list.code})`, node);
                 this.out.line(indent, "{", null);
+                if (turn)
+                    this.out.line(indent + 1, `if (${turn}++ >= ${upTo}) break;`, node);
                 if (ts.isBlock(node.statement)) {
-                    for (const s of node.statement.statements)
-                        this.statement(s, indent + 1);
+                    this.each(node.statement.statements, indent + 1);
                 }
                 else
                     this.statement(node.statement, indent + 1);
@@ -1113,6 +1646,7 @@ export class Code {
             return;
         }
         if (!cls) {
+            this.expression(iterated); // (Where something else is wrong with it, that is said)
             throw this.refuse("PTS0002", iterated, "for ... of only works on a list, Map, Set or Runner.findAll()");
         }
         if (!ts.isVariableDeclarationList(node.initializer) || node.initializer.declarations.length !== 1
@@ -1132,8 +1666,7 @@ export class Code {
                     purr: `${row}.entity`, type: { k: "entity", of: cls }, row: binding,
                 });
                 if (ts.isBlock(node.statement)) {
-                    for (const s of node.statement.statements)
-                        this.statement(s, indent + 1);
+                    this.each(node.statement.statements, indent + 1);
                 }
                 else
                     this.statement(node.statement, indent + 1);
@@ -1144,62 +1677,267 @@ export class Code {
         }
         this.out.line(indent, "}", null);
     }
+    /** How many `list` has as the loop `node` begins, where its body may make a list longer and a `forEach` goes no further: null where nothing does. */
+    noFurther(node, list, indent) {
+        const kept = this.placeName(node.expression);
+        if (callsIn(node.expression) && !this.keeps(node.expression) && !(saysCopies && /^\w+$/.test(list)))
+            return null; // (A list made for the loop: nothing else has it)
+        if (!goesNoFurther(node) || !this.ctx.helpers.doing(node.statement, addsTo, kept ? [kept] : []).length)
+            return null;
+        const upTo = `purrUpTo${++this.temps}`;
+        this.out.line(indent, `int ${upTo} = ${list}.count;`, node);
+        return upTo;
+    }
+    /** Whether `e` is where a list is kept, and no list that is made there: `this.rows[0]!.items`, `this.byId.get(id)!`. */
+    keeps(e) {
+        const at = skipOuter(e);
+        return this.classes.isPlace(at) || this.classes.heldAt(at) === at;
+    }
     /**
      * What a loop goes over. JavaScript's goes on over the one it began with where the place it's from is given another
      * (`this.items = this.items.filter(...)`), and Purr's over what the place has, so that loop has a copy of its own.
      */
     iterated(value, from, node, indent) {
+        const of = copyOf(from);
+        if (of)
+            return this.iteratedCopy(value, of, node, indent);
+        const hold = () => this.heldOver(value, node, indent);
         const kept = this.placeName(from);
-        const given = kept && this.ctx.helpers.changesIn(node.statement, kept, 0)[0];
+        const given = (kept && this.ctx.helpers.changesIn(node.statement, kept, 0)[0]) ?? (kept || this.keeps(from) ? this.ctx.helpers.naming.movesIn(node.statement, from) : undefined);
         if (!given)
             return value;
-        const also = this.ctx.helpers.changesIn(node.statement, kept, 1).find(n => n !== given || ts.isAwaitExpression(n));
+        if (saysCopies)
+            return hold();
+        const also = kept ? this.ctx.helpers.changesIn(node.statement, kept, 1)[0] : this.ctx.helpers.naming.regroupsIn(node.statement, from);
         if (also) {
-            const by = (n, least) => fileLine(ts.isAwaitExpression(n) ? this.ctx.helpers.whileWaiting(kept, least) : n);
+            const by = (n, least) => fileLine(ts.isAwaitExpression(n) ? kept && this.ctx.helpers.whileWaiting(kept, least) || n : n);
             throw this.refuse("PTS0002", also, `This loop is over ${from.getText()}, which ${by(given, 0)} gives another and ${by(also, 1)} changes in place, so which one the loop goes on over ` +
                 `can't be told apart in the match. Loop over a copy, for (const x of [...${from.getText()}]), or do one of the two after the loop.`);
         }
+        return hold();
+    }
+    /** ...of a copy of what `of` has, `[...this.hand]`, which is written as `this.hand` where the loop leaves that as it is. */
+    iteratedCopy(value, of, node, indent) {
+        // (A copy only where it's kept: a local may be another name for any list)
+        const place = skipOuter(of), { helpers } = this.ctx, by = ts.isPropertyAccessExpression(place) ? this.placeName(place) : undefined;
+        return (by ? helpers.changesIn(node.statement, by, 0).length || helpers.changesIn(node.statement, by, 1).length || helpers.naming.movesIn(node.statement, place) || helpers.naming.shifts(node.statement, place) : !helpers.steady(node.statement)) ? this.heldOver(value, node, indent) : value;
+    }
+    heldOver(value, node, indent) {
         const over = `purrOver${++this.temps}`;
         this.out.line(indent, `${purrType(value.type)} ${over} = ${value.code};`, node);
         return { ...value, code: over, strength: undefined };
     }
-    /**
-     * `for (const brain of this.brains) brain.tick();`: the list's own objects of a plain class, each changed where it is
-     * in the list. False where the list isn't of those.
-     */
-    forOfPlain(node, name, indent) {
-        const struct = this.classes.structOfType(this.checker.getTypeAtLocation(name));
-        if (!struct?.plain || !this.classes.isPlace(node.expression))
+    /** A loop that changes its elements, as it's written with PURR_SAY_COPIES: by number, each a name for the list's own. */
+    forOfNamed(node, name, indent) {
+        const list = this.iterated(this.expression(node.expression), node.expression, node, indent);
+        if (list.type.k !== "list")
             return false;
-        const list = this.target(node.expression);
-        if (list.type.k !== "list" || list.kind !== "plain" || list.element) {
-            throw this.refuse("PTS0002", node.expression, `${node.expression.getText()} is another entity's, so its ${struct.name}s are changed in a method of its own. ` +
-                "Move this loop there and call it.");
-        }
-        const text = skipOuter(node.expression).getText();
-        const moves = (n) => {
-            const place = this.classes.changed(n, method => LIST_CHANGES.has(method));
-            return place && skipOuter(place).getText().replace(/\.length$/, "") === text ? n : ts.forEachChild(n, moves);
-        };
-        const kept = this.placeName(node.expression);
-        const moved = moves(node.statement) ?? (kept && this.ctx.helpers.changesIn(node.statement, kept, 0)[0]);
-        if (moved) {
-            throw this.refuse("PTS0002", moved, `This loop changes the ${struct.name}s of ${text}, so it can't change which are in it. ` +
-                `Loop over their places: for (let i = ${text}.length - 1; i >= 0; i--) { ${text}[i]!... }`);
-        }
-        const wait = awaitIn(node.statement), others = wait && kept && (this.ctx.helpers.whileWaiting(kept, 0) ?? this.ctx.helpers.whileWaiting(kept, 1, (n, deep) => deep === 1 && !isPush(n)));
-        if (others) {
-            throw this.refuse("PTS0002", wait, `This loop changes the ${struct.name}s of ${text}, and ${fileLine(others)} may change which are in it while this line waits. ` +
-                `Loop over their places, for (let i = 0; i < ${text}.length; i++) { ${text}[i]!... }, and look at ${text}[i] again after the wait.`);
-        }
-        const at = `purrAt${++this.temps}`;
+        const of = list.type.of, n = ++this.temps;
+        let from = list.code;
+        // (JavaScript's loop finds its list once)
+        if (!this.classes.isPlace(node.expression) || /[[(]/.test(from))
+            this.out.line(indent, `mut ${purrType(list.type)} ${from = `purrFrom${n}`} = ${list.code};`, node);
+        const upTo = this.noFurther(node, from, indent);
         this.scoped(() => {
-            this.checkName(name.text, name);
-            this.scopes[this.scopes.length - 1].set(name.text, { purr: `${list.code}[${at}]`, type: { k: "struct", of: struct }, element: node.expression });
-            this.out.line(indent, `for (mut int ${at} = 0; ${at} < ${list.code}.count; ${at}++)`, node);
-            this.branch(node.statement, indent);
+            const purr = this.declare(name.text, of, name, list.rounded);
+            this.out.line(indent, `for (mut int purrAt${n} = 0; purrAt${n} < ${upTo ? `Math.Min(${from}.count, ${upTo})` : `${from}.count`}; purrAt${n}++)`, node);
+            this.out.line(indent, "{", null);
+            this.out.line(indent + 1, `mut ${purrType(of)} ${purr} = ${from}[purrAt${n}];`, name);
+            if (ts.isBlock(node.statement)) {
+                this.each(node.statement.statements, indent + 1);
+            }
+            else
+                this.statement(node.statement, indent + 1);
+            this.out.line(indent, "}", null);
         });
         return true;
+    }
+    /** Whether a turn of the loop `node` over what is picked of a list changes what a later one reads: `for (const p of [...this.ps]) { sum += p.x; this.ps[1]!.x = 50; }`. */
+    turnsStale(node, name) {
+        const named = this.named(name), parts = named.copied ? [named] : partsOf(named.of, e => this.classes.heldAt(e)), symbol = this.checker.getSymbolAtLocation(name);
+        return !!parts?.some(({ of, each }) => this.ctx.helpers.staleTurn(node.statement, symbol, of, each));
+    }
+    /**
+     * `for (const brain of this.brains) brain.tick();`: the list's own objects, each changed where it is in the list, or read
+     * there once something else changed it. Of `this.brains.filter(...)` too, which goes over the places of the ones it picks.
+     */
+    forOfPlace(node, name, indent) {
+        const struct = this.classes.structAt(name), plan = this.ctx.helpers.naming.plan(name), said = struct?.said ?? "list", each = `${struct?.name ?? said}s`;
+        if (plan.how === "renamed")
+            throw this.refuse("PTS0002", plan.by, `${name.text} can't be given another ${said}. Copy it to a new variable first.`);
+        const { of: over, copied } = this.named(name), made = name.parent, naming = this.ctx.helpers.naming;
+        const picked = copied ? pickOf(node.expression) : null, picks = !!picked && (!copyOf(node.expression) || !naming.oneByOne(made));
+        if (!this.keeps(over)) {
+            const from = this.listsOf(node.expression)[0]?.getText(), listed = skipOuter(node.expression), copy = ts.isArrayLiteralExpression(listed) && listed.elements.find(e => !this.classes.heldAt(ts.isSpreadElement(e) ? e.expression : e));
+            if (copy)
+                throw this.refuse("PTS0002", copy, `${copy.getText()} gives the match a copy, so changing ${name.text} would be lost. Write where it's kept in its place, like this.items[0]!.`);
+            if (!from)
+                throw this.refuse("PTS0002", node.expression, `${node.expression.getText()} gives the match a copy, so changing ${name.text} would be lost. Keep it in a variable first, and loop over that: const all = ${node.expression.getText()};`);
+            throw this.refuse("PTS0002", name, `${name.text} is one of ${from}'s own in TypeScript, and a copy in ${node.expression.getText()}, so changing it here wouldn't change ${from}. ` +
+                `Loop over ${from} itself, and ask inside: for (const ${name.text} of ${from}) if (...) { ... }`);
+        }
+        if (plan.how !== "copy")
+            this.ownRoot(name, over, undefined);
+        // (By the number it had as the loop began: `for (const slot of this.rows[this.at]!.slots) this.at = 1;`)
+        if (naming.shifts(node.statement, over))
+            this.holdStill(over);
+        const list = this.target(over);
+        if (list.type.k !== "list" || list.kind !== "plain") {
+            throw this.refuse("PTS0002", node.expression, `${over.getText()} is another entity's, so its ${each} are changed in a method of its own. ` +
+                "Move this loop there and call it.");
+        }
+        const text = skipOuter(over).getText(), kept = this.placeName(over);
+        const regrouped = picks && (naming.movesIn(node.expression, over) ?? naming.regrouped(node, { of: over, each: true }));
+        if (regrouped)
+            throw this.refuse("PTS0002", regrouped, `This may move what ${text} has while the loop goes over it. Do it after the loop.`);
+        // (JavaScript's loop goes on over the one it began with)
+        const lines = naming.linesOut(made), leaves = lines.length > 0 && lines.every(l => ts.isExpressionStatement(l) && ts.isBinaryExpression(skipOuter(l.expression))); // this.ps = this.ps.filter(q => q !== p);
+        const asCopy = copied || leaves && naming.oneByOne(made), moved = naming.movesIn(node.statement, over, asCopy ? lines : []);
+        if (moved) {
+            throw this.refuse("PTS0002", moved, `This loop changes the ${each} of ${text}, so it can't give ${text} another list. ` +
+                `Loop over their places: for (let i = ${text}.length - 1; i >= 0; i--) { ${text}[i]!... }`);
+        }
+        if (plan.how === "moved")
+            throw this.movedOn(name.text, said, over, plan.by, plan.use);
+        const wait = awaitIn(node.statement), others = wait && kept && (this.ctx.helpers.whileWaiting(kept, 0) ?? this.ctx.helpers.whileWaiting(kept, 1, (n, deep) => deep === 1 && !isPush(n)));
+        if (others) {
+            throw this.refuse("PTS0002", wait, `This loop goes over the ${each} of ${text} themselves, and ${fileLine(others)} may change which are in it while this line waits. ` +
+                `Loop over their places, for (let i = 0; i < ${text}.length; i++) { ${text}[i]!... }, and look at ${text}[i] again after the wait.`);
+        }
+        const places = picks ? this.placesPicked(picked, list, over) : null, at = `purrAt${++this.temps}`;
+        this.scoped(() => {
+            this.checkName(name.text, name);
+            const code = `${list.code}[${at}]`, type = list.type.of, whole = this.staysWhole(name, type, over);
+            this.indexes.set(made, { at, there: "true" });
+            if (asCopy)
+                for (const line of lines) {
+                    if (places)
+                        this.support.add("purrShut");
+                    this.stepsBack.set(line, places ? `purrShut(${places}, ${at});` : `${at}--;`);
+                }
+            if (places) {
+                const turn = `purrTurn${this.temps}`;
+                this.out.line(indent, `for (mut int ${turn} = 0; ${turn} < ${places}.count; ${turn}++)`, node);
+                this.out.line(indent, "{", null);
+                this.out.line(indent + 1, `int ${at} = ${places}[${turn}];`, null);
+            }
+            else {
+                const upTo = this.noFurther(node, list.code, indent);
+                this.out.line(indent, `for (mut int ${at} = 0; ${at} < ${upTo ? `Math.Min(${list.code}.count, ${upTo})` : `${list.code}.count`}; ${at}++)`, node);
+            }
+            if (plan.how !== "copy") {
+                this.takenBy(name, plan);
+                this.scopes[this.scopes.length - 1].set(name.text, { purr: code, type, element: over, target: { ...list, code, type, element: "is" }, ...(whole ? { rounded: true } : {}) });
+                if (places) {
+                    this.each(ts.isBlock(node.statement) ? node.statement.statements : [node.statement], indent + 1);
+                    this.out.line(indent, "}", null);
+                }
+                else
+                    this.branch(node.statement, indent);
+                return;
+            }
+            if (!places)
+                this.out.line(indent, "{", null);
+            const copy = this.declare(name.text, type, name, whole, true);
+            if (!naming.onlySought(made))
+                this.out.line(indent + 1, `${purrType(type)} ${copy} = ${code};`, node);
+            this.each(ts.isBlock(node.statement) ? node.statement.statements : [node.statement], indent + 1);
+            this.out.line(indent, "}", null);
+        });
+    }
+    /**
+     * `for (const p of [this.a, ...this.ps]) p.hp = 3;`, over the objects of a list written there, where its lines change them or what a
+     * later turn reads. The loop has its lines once for each thing in the list, and there the variable is a name for where that is kept.
+     */
+    forOfListed(node, name, parts, indent) {
+        const { helpers } = this.ctx, { naming } = helpers, plan = naming.plan(name), said = this.classes.structAt(name)?.said ?? "list", body = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
+        if (plan.how === "renamed")
+            throw this.refuse("PTS0002", plan.by, `${name.text} can't be given another ${said}. Copy it to a new variable first.`);
+        for (const { of, each } of parts) {
+            const text = of.getText(), moved = each && naming.movesIn(node.statement, of) || naming.regrouped(node, { of, each });
+            if (moved)
+                throw this.refuse("PTS0002", moved, `This may ${each ? `move what ${text} has` : `give ${text} another ${said}`} while the loop goes over it. Do it after the loop.`);
+            if (plan.how !== "copy")
+                this.ownRoot(name, of, undefined);
+        }
+        if (plan.how === "moved")
+            throw this.movedOn(name.text, said, node.expression, plan.by, plan.use);
+        const { elements } = skipOuter(node.expression), by = elements.slice(1).find(e => this.acts(e));
+        if (by)
+            throw this.refuse("PTS0002", by, `${by.getText()} may change what is before it in this list. Do it on a line before: const last = ${by.getText()};`);
+        const n = ++this.temps, at = `purrAt${n}`, turns = [];
+        let count = 0, before = "";
+        const upTo = () => before ? count ? `${before} + ${count}` : before : String(count);
+        for (const { of, each } of parts) {
+            const from = upTo();
+            if (!each) {
+                const { code, target: { guard, ...target }, element } = this.keepPlace(of), { type } = target, whole = this.staysWhole(name, type, of);
+                count++;
+                turns.push({ from, until: upTo(), place: { purr: code, type, target: target, ...(element ? { element } : {}), ...(whole ? { rounded: true } : {}) } });
+                continue;
+            }
+            this.holdStill(of);
+            const list = this.target(of);
+            if (list.type.k !== "list" || list.kind !== "plain")
+                throw this.refuse("PTS0002", of, `${of.getText()} is another entity's. Loop over it in a method of its own, and call that.`);
+            const { of: type } = list.type, code = `${list.code}[${from === "0" ? at : `purrPlace${n}`}]`, whole = this.staysWhole(name, type, of), until = `purrUntil${++this.temps}`;
+            this.ahead(`int ${until} = ${from === "0" ? "" : `${from} + `}${list.code}.count;`);
+            before = until;
+            count = 0;
+            turns.push({ from, until, place: { purr: code, type, element: of, target: { ...list, code, type, element: "is" }, ...(whole ? { rounded: true } : {}) } });
+        }
+        this.out.line(indent, `for (mut int ${at} = 0; ${at} < ${upTo()}; ${at}++)`, node);
+        this.out.line(indent, "{", null);
+        turns.forEach(({ place, from, until }, i) => {
+            if (turns.length > 1)
+                this.out.line(indent + 1, `${i ? "else" : ""}${i && i < turns.length - 1 ? " " : ""}${i < turns.length - 1 ? `if (${at} < ${until})` : ""}`, node);
+            this.out.line(indent + 1, "{", null);
+            if (i)
+                this.afresh(node.statement);
+            this.scoped(() => {
+                this.checkName(name.text, name);
+                if (place.purr.includes(`[purrPlace${n}]`))
+                    this.out.line(indent + 2, `int purrPlace${n} = ${at} - ${/ /.test(from) ? `(${from})` : from};`, null);
+                if (plan.how !== "copy")
+                    this.scopes[this.scopes.length - 1].set(name.text, place);
+                else
+                    this.out.line(indent + 2, `${purrType(place.type)} ${this.declare(name.text, place.type, name, !!place.rounded, true)} = ${place.purr};`, node);
+                this.each(body, indent + 2);
+            });
+            this.out.line(indent + 1, "}", null);
+        });
+        this.out.line(indent, "}", null);
+    }
+    /** Forgets what was worked out of `node`'s lines, which are lowered again. */
+    afresh(node) {
+        for (const known of [this.done, this.made, this.places, this.takings, this.stepsBack, this.indexes]) {
+            for (const n of known.keys())
+                if (n.pos >= node.pos && n.end <= node.end && n.getSourceFile() === node.getSourceFile())
+                    known.delete(n);
+        }
+    }
+    /** The variable with the places in `list`, which is what `over` has, of those that `picked` picks: written on the lines before the loop over them. */
+    placesPicked({ steps }, list, over) {
+        const places = `purrPicks${++this.temps}`, type = list.type.of, whole = this.whole.list(over);
+        this.support.add("purrPlaces");
+        this.ahead(`mut List<int> ${places} = purrPlaces(${list.code}.count);`);
+        for (const step of steps) {
+            const name = step.expression.name.text;
+            this.effects?.wrote(step);
+            if (name === "filter") {
+                this.ahead(`${places} = ${places}.Where${this.listBlock(this.args(step, 1)[0], name, [{ type, given: true, rounded: whole, list: list.code }], e => this.condition(e).code)};`);
+            }
+            else if (name === "slice") {
+                const [start, end] = this.args(step, [0, 2]).map(e => this.index(e));
+                if (!start)
+                    continue;
+                this.support.add("purrSlice");
+                this.ahead(`${places} = purrSlice<int>(${start}, ${end ?? "2147483647"}, ${places});`);
+            }
+            else
+                this.ahead(this.sortLine(places, type, step, list.code));
+        }
+        return places;
     }
     /** Recognizes `map`, `map.entries()`, `map.keys()`, `map.values()`, `set`, `set.keys()`, `set.values()`. */
     iteratedContainer(node) {
@@ -1222,9 +1960,8 @@ export class Code {
     }
     /** Lowers `for ... of` over a Map or Set in insertion order. */
     forOfContainer(node, container, indent) {
-        const value = this.iterated(this.expression(container.target), container.target, node, indent);
-        const keyCode = (raw, keyType) => keyType.k === "entity" && keyType.of ? `Entity<${keyType.of.name}>(${raw})`
-            : keyType.k === "defined" ? `Entity<${keyType.of.name}>(${raw})` : raw;
+        const copied = container.kind === "map" && !!container.copied;
+        const value = (copied ? this.iteratedCopy : this.iterated).call(this, this.expression(container.target), container.target, node, indent);
         if (container.kind === "set") {
             if (value.type.k !== "set")
                 throw this.refuse("PTS0002", container.target, `${spoken(value.type)} isn't a Set`);
@@ -1246,8 +1983,7 @@ export class Code {
                 this.out.line(indent, `foreach (var ${raw} in ${value.code})`, node);
                 this.out.line(indent, "{", null);
                 if (ts.isBlock(node.statement)) {
-                    for (const s of node.statement.statements)
-                        this.statement(s, indent + 1);
+                    this.each(node.statement.statements, indent + 1);
                 }
                 else
                     this.statement(node.statement, indent + 1);
@@ -1276,9 +2012,11 @@ export class Code {
             }
             if (kId && this.assigned(kId))
                 throw this.refuse("PTS0002", kId, `${kId.text} can't be changed. Copy it to a new variable first.`);
-            if (vId && this.assigned(vId))
+            const own = vId && this.mapValueOf(vId, container.target, value, `${entry}.key`, valType, copied ? node : null, kId);
+            const shares = vId && this.changesValue(vId, valType);
+            if (vId && !own && !shares && this.assigned(vId))
                 throw this.refuse("PTS0002", vId, `${vId.text} can't be changed. Copy it to a new variable first.`);
-            if (vId && valType.k === "struct")
+            if (vId && !own && valType.k === "struct")
                 this.unchangedFrom(vId, this.listsOf(container.target), node.statement);
             this.out.line(indent, `foreach (var ${entry} in ${value.code})`, node);
             this.out.line(indent, "{", null);
@@ -1287,13 +2025,14 @@ export class Code {
                     this.checkName(kId.text, kId);
                     this.scopes[this.scopes.length - 1].set(kId.text, { purr: keyCode(`${entry}.key`, keyType), type: keyType, given: true });
                 }
-                if (vId) {
+                if (vId && shares)
+                    this.nameValue(vId, `${entry}.value`, valType, indent + 1);
+                else if (vId) {
                     this.checkName(vId.text, vId);
-                    this.scopes[this.scopes.length - 1].set(vId.text, { purr: `${entry}.value`, type: valType, given: true });
+                    this.scopes[this.scopes.length - 1].set(vId.text, own || { purr: `${entry}.value`, type: valType, given: true });
                 }
                 if (ts.isBlock(node.statement)) {
-                    for (const s of node.statement.statements)
-                        this.statement(s, indent + 1);
+                    this.each(node.statement.statements, indent + 1);
                 }
                 else
                     this.statement(node.statement, indent + 1);
@@ -1304,25 +2043,65 @@ export class Code {
         if (!ts.isIdentifier(declName)) {
             throw this.refuse("PTS0002", declName, `for ... of over ${container.mode}() needs one variable`);
         }
-        if (this.assigned(declName))
+        const own = container.mode === "values" ? this.mapValueOf(declName, container.target, value, `${entry}.key`, valType, copied ? node : null) : null;
+        const shares = container.mode === "values" && this.changesValue(declName, valType);
+        if (!own && !shares && this.assigned(declName))
             throw this.refuse("PTS0002", declName, `${declName.text} can't be changed. Copy it to a new variable first.`);
-        if (container.mode === "values" && valType.k === "struct")
+        if (!own && container.mode === "values" && valType.k === "struct")
             this.unchangedFrom(declName, this.listsOf(container.target), node.statement);
         this.out.line(indent, `foreach (var ${entry} in ${value.code})`, node);
         this.out.line(indent, "{", null);
         this.scoped(() => {
-            this.checkName(declName.text, declName);
             const itemType = container.mode === "keys" ? keyType : valType;
             const itemCode = container.mode === "keys" ? keyCode(`${entry}.key`, keyType) : `${entry}.value`;
-            this.scopes[this.scopes.length - 1].set(declName.text, { purr: itemCode, type: itemType, given: true });
+            if (shares)
+                this.nameValue(declName, itemCode, itemType, indent + 1);
+            else {
+                this.checkName(declName.text, declName);
+                this.scopes[this.scopes.length - 1].set(declName.text, own ?? { purr: itemCode, type: itemType, given: true });
+            }
             if (ts.isBlock(node.statement)) {
-                for (const s of node.statement.statements)
-                    this.statement(s, indent + 1);
+                this.each(node.statement.statements, indent + 1);
             }
             else
                 this.statement(node.statement, indent + 1);
         });
         this.out.line(indent, "}", null);
+    }
+    /** Whether a loop over a Map changes the object that `name` is a name for, which PURR_SAY_COPIES writes as one. */
+    changesValue(name, type) {
+        return saysCopies && KEPT.has(type.k) && this.assigned(name) && !this.replaced(name);
+    }
+    nameValue(name, value, type, indent) {
+        this.out.line(indent, `mut ${purrType(type)} ${this.declare(name.text, type, name)} = ${value};`, name);
+    }
+    /**
+     * A loop's value that is the Map's own, where the loop changes it, or something else does before it's last read. Null where the loop has a copy.
+     * `over`: the loop, where it goes over a copy of the pairs, `[...this.byId]`, each of which is then still to be there by the time of its turn. `by`: the key's name.
+     */
+    mapValueOf(name, map, value, key, type, over = null, by = null) {
+        if (!this.named(name))
+            return null;
+        const said = type.k === "struct" ? type.of.said : type.k === "list" ? "list" : "collection";
+        const { naming } = this.ctx.helpers, plan = naming.plan(name);
+        if (plan.how === "copy" && !(over && this.turnsStale(over, name)))
+            return null;
+        if (plan.how === "renamed")
+            throw this.refuse("PTS0002", plan.by, `${name.text} can't be given another ${said}. Copy it to a new variable first.`);
+        if (plan.how === "moved")
+            throw this.movedOn(name.text, said, map, plan.by, plan.use);
+        this.ownRoot(name, map, undefined);
+        const target = this.target(map);
+        if (target.kind !== "plain") {
+            throw this.refuse("PTS0002", map, `${map.getText()} is another entity's, so its ${type.k === "struct" ? type.of.name : said}s are changed in a method of its own. Move this loop there and call it.`);
+        }
+        const own = (n) => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "delete" && !!by && ts.isIdentifier(skipOuter(n.arguments[0]))
+            && written(n.expression.expression) === written(map) && this.checker.getSymbolAtLocation(skipOuter(n.arguments[0])) === this.checker.getSymbolAtLocation(by); // this.byId.delete(id);
+        const moved = over && (naming.movesIn(over.statement, map) ?? naming.regroupsIn(over.statement, map, own));
+        if (moved)
+            throw this.refuse("PTS0002", moved, `This may move what ${map.getText()} has while the loop goes over it. Do it after the loop.`);
+        const code = `${target.code}[${key}]`;
+        return { purr: over ? code : `${value.code}[${key}]`, type, element: map, target: { ...target, code, type, element: "is" } };
     }
     findAllOf(node) {
         if (!ts.isCallExpression(node) || node.arguments.length || !ts.isPropertyAccessExpression(node.expression)
@@ -1362,6 +2141,7 @@ export class Code {
         if (!arrow || !ts.isArrowFunction(arrow) || arrow.parameters.length) {
             throw this.refuse("PTS0002", arrow ?? node, "View needs an arrow function with no parameters: View(() => sound.play())");
         }
+        this.effects?.excuse(arrow); // The page's
         let verified = false;
         if (options) {
             const property = ts.isObjectLiteralExpression(options) && options.properties.length === 1
@@ -1388,23 +2168,31 @@ export class Code {
             return outside(symbol?.valueDeclaration ?? symbol?.declarations?.[0]) ? this.find(id.text) : undefined;
         };
         const capture = (expression, prefix = "") => {
-            const value = this.expression(expression);
-            const type = value.whole !== undefined && value.type.k === "int" ? FLOAT : value.type;
-            if (!CARRIED.includes(type.k)) {
-                const like = type.k === "wheel" ? `${expression.getText()}.rpm` : type.k === "agent" ? `${expression.getText()}.velocity` : type.k === "rayHit" ? `${expression.getText()}.point` : "hit.damage";
+            const value = this.asItIs(expression);
+            const plain = value.whole !== undefined && value.type.k === "int" ? FLOAT : value.type;
+            const type = (value.optional || value.missing && plain.k !== "entity") && orNone(plain, noneOf(value)) || plain;
+            if (!CARRIED.includes(plain.k)) {
+                const like = type.k === "wheel" ? `${expression.getText()}.rpm` : type.k === "link" ? `${expression.getText()}.occupied` : isNav(type) ? `${expression.getText()}.velocity`
+                    : type.k === "rayHit" ? `${expression.getText()}.point` : type.k === "linkData" ? `${expression.getText()}.endPos` : "hit.damage";
                 throw this.refuse("PTS0001", expression, `A View can't use ${expression.getText()} (${spoken(type)}). Read the value you need from it, like ${like}.`);
             }
-            let field = fields.get(value.code);
-            if (!field) {
-                field = { name: `a${fields.size}`, type };
-                fields.set(value.code, field);
-                values.push(`${field.name} = ${this.coerce(value, type, expression)}`);
-            }
-            reads.push({ start: expression.getStart(), end: expression.end, text: `${prefix}__purrV.${field.name}` });
+            const none = type.k === "maybe" ? value.type.k === "maybe" ? value.type.none : noneOf(value) : this.declaredNone(expression);
+            const { reached } = value;
+            const carried = (key, type, none, given) => {
+                let field = fields.get(key);
+                if (!field) {
+                    fields.set(key, field = { name: `a${fields.size}`, type, none });
+                    values.push(`${field.name} = ${given()}`);
+                }
+                return `__purrV.${field.name}`;
+            };
+            const its = carried(`${value.code}:${none}`, type, reached ? "null" : none, () => this.coerce(value, type, expression));
+            const read = reached ? `(${carried(reached, BOOL, null, () => reached)} ? ${its} : undefined)` : its;
+            reads.push({ start: expression.getStart(), end: expression.end, text: prefix + read });
         };
         const isMatchField = (name) => !this.method.isStatic
             && (!!this.tree.field(name, cls) || ["position", "rotation", "owner", "parent", "localPosition", "localRotation", "localScale"].includes(name));
-        const isStruct = (e) => !!this.classes.structOfType(this.checker.getTypeAtLocation(e));
+        const isStruct = (e) => !!this.classes.structAt(e);
         // Whether `e` is the match's or the method's own, read through a struct's fields: this.at, here, hit.from, this.piece.at
         const copied = (e) => {
             e = skipOuter(e);
@@ -1437,9 +2225,17 @@ export class Code {
             let type = outerLocal(listed)?.type;
             if (listed !== e)
                 type = type?.k === "list" ? type.of : undefined;
-            return !!type && ["physicsComp", "wheel", "agent", "animator", "rayHit", "defined"].includes(type.k);
+            return !!type && ["physicsComp", "wheel", "agent", "obstacle", "link", "linkData", "animator", "rayHit", "defined"].includes(type.k);
         };
         const visit = (n) => {
+            // this.hp of a getter: what it gives here, as a field's is
+            if (ts.isCallExpression(n) && isRead(n) && n.expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+                const getter = this.ctx.helpers.named(n.expression.name);
+                if (getter && !this.ctx.helpers.matchOf(getter) && !this.ctx.helpers.pageOf(getter)) {
+                    capture(n);
+                    return;
+                }
+            }
             // A write: of the match's, or of what's copied
             const target = ts.isBinaryExpression(n) && isAssignment(n.operatorToken.kind) ? n.left
                 : (ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n))
@@ -1458,7 +2254,7 @@ export class Code {
                 const name = n.name.text;
                 const helper = this.ctx.helpers.named(n.name), changing = helper?.kind === "helper" && this.ctx.helpers.matchOf(helper);
                 if (changing) {
-                    throw this.refuse("PTS0007", n, `View(() => ...) can't call ${name}: it ${this.ctx.helpers.changes(changing)}, which only the match can. Call it before View().`);
+                    throw this.refuse("PTS0007", n, `View(() => ...) can't ${does(helper)}: it ${this.ctx.helpers.changes(changing)}, which only the match can. ${doIt(helper)} before View().`);
                 }
                 if (ofComponent(root)) {
                     if (!ts.isCallExpression(n.parent) || n.parent.expression !== n) {
@@ -1538,6 +2334,8 @@ export class Code {
     expressionStatement(e, node, indent) {
         while (ts.isParenthesizedExpression(e))
             e = e.expression;
+        if (ts.isCallExpression(e) && this.guardedLine(e, node, indent))
+            return;
         if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken
             && ts.isPropertyAccessExpression(e.left) && e.left.name.text === "length" && this.isList(e.left.expression)) {
             if (!ts.isNumericLiteral(e.right) || Number(e.right.text) !== 0) {
@@ -1596,7 +2394,11 @@ export class Code {
             this.superConstruct(e, indent);
             return;
         }
-        const asked = ts.isCallExpression(e) ? this.askedOf(e, true) : [];
+        if (ts.isNewExpression(e) && (this.classes.classOf(this.checker.getSymbolAtLocation(e.expression))?.kind === "simulated" || this.ctx.helpers.doesMore(e))) {
+            this.out.line(indent, `${this.construct(e).code};`, node);
+            return;
+        }
+        const asked = ts.isCallExpression(e) && !this.guarding.has(e) ? this.askedOf(e, true) : [];
         if (asked.length) { // this.state?.exit(this)
             this.out.line(indent, `if (${asked.join(" && ")})`, node);
             this.out.line(indent, "{", null);
@@ -1605,55 +2407,110 @@ export class Code {
             this.out.line(indent, "}", null);
             return;
         }
-        if (ts.isCallExpression(e)) {
+        if (ts.isCallExpression(e) || ts.isPropertyAccessExpression(e) && isEffect(e)) {
             this.callStatement(e, node, indent);
             return;
         }
-        // ready && this.go();
-        const both = ts.isBinaryExpression(e) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(e.operatorToken.kind) ? e : null;
-        if (both && ts.isCallExpression(skipOuter(both.right))) {
-            const or = both.operatorToken.kind === ts.SyntaxKind.BarBarToken;
-            throw this.refuse("PTS0002", e, `Write this line as an if: if (${or ? `!(${both.left.getText()})` : both.left.getText()}) ${both.right.getText()};`);
+        // ready && this.go();   hit ? this.die() : this.run();   a++, b--;
+        const op = ts.isBinaryExpression(e) ? e.operatorToken.kind : undefined;
+        if (ts.isConditionalExpression(e) || op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+            const [asked, then, other] = ts.isConditionalExpression(e) ? [e.condition, e.whenTrue, e.whenFalse] : [e.left, e.right];
+            const is = this.condition(asked);
+            this.out.line(indent, `if (${(op === ts.SyntaxKind.BarBarToken ? not(is) : is).code})`, node);
+            this.lineOfOwn(then, node, indent);
+            if (!other)
+                return;
+            this.out.line(indent, "else", null);
+            this.lineOfOwn(other, node, indent);
+            return;
         }
-        if (ts.isConditionalExpression(e)) {
-            throw this.refuse("PTS0002", e, `Write this line as an if: if (${e.condition.getText()}) ${e.whenTrue.getText()}; else ${e.whenFalse.getText()};`);
+        if (op === ts.SyntaxKind.CommaToken) {
+            for (const part of [e.left, e.right]) {
+                this.ownLines.add(part);
+                this.partOfLine(part, node, indent);
+            }
+            return;
         }
         throw this.refuse("PTS0002", e, "This line has no effect. Do something with what it gives, or remove it.");
     }
-    /** Whether a call only works something out, and a line that is one does nothing: Math's, and those of a value's methods that don't change it. */
-    onlyGives(e) {
-        const callee = e.expression;
-        if (!ts.isPropertyAccessExpression(callee))
-            return ts.isIdentifier(callee) && callee.text === "String" && !this.find("String");
-        const object = skipOuter(callee.expression);
-        if (ts.isIdentifier(object) && object.text === "Math" && !this.find("Math"))
-            return true;
-        const type = this.checker.getTypeAtLocation(object);
-        return this.isList(object) || this.isMap(object) || this.isSet(object)
-            || (type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0
-            || ["Vec2", "Vec3", "Quat"].includes(ownName(this.checker, type.getSymbol()) ?? "");
+    /** `e`, a part of the line `node` that runs by itself, as a line in a block. */
+    lineOfOwn(e, node, indent) {
+        this.out.line(indent, "{", null);
+        this.line = { node, indent: indent + 1 };
+        this.ownLines.add(e);
+        this.scoped(() => this.partOfLine(e, node, indent + 1));
+        this.line = { node, indent };
+        this.out.line(indent, "}", null);
     }
+    ownLines = new Set();
+    /** `e`, one of the lines that the line `node` is: what it wrote is its own. */
+    partOfLine(e, node, indent) {
+        const before = this.out.lines.length;
+        this.expressionStatement(e, node, indent);
+        if (this.out.lines.length > before)
+            this.effects?.wroteWith(skipOuter(e));
+    }
+    /** `this.target?.hurt(this.next());`, whose next runs only where there is a target: the line is an if's. Whether it is one. */
+    guardedLine(e, node, indent) {
+        if (this.guarding.has(e))
+            return false;
+        const on = ts.isPropertyAccessExpression(e.expression) && e.expression.questionDotToken ? skipOuter(e.expression.expression) : null;
+        const struct = on ? this.classes.structAt(on) : undefined, hands = this.handsOn(e);
+        // this.bag.find(...)?.hit(2): changePlain finds it, and asks. What is before another ?. is asked first
+        // (this.near?.rows[this.next()]?.push(2): next runs only where there is a near)
+        let inner = null;
+        for (let at = e; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at) || ts.isElementAccessExpression(at); at = skipOuter(at.expression)) {
+            if ((ts.isElementAccessExpression(at) || this.isGotten(at)) && !this.guarding.has(at) && this.leavesOut(at))
+                inner = at;
+        }
+        const before = inner ?? (on && struct && !struct.family ? on : null), asks = before ?? e;
+        if (before && (this.guarding.has(before) || !ts.isOptionalChain(before) || !hands)) {
+            if (ts.isElementAccessExpression(before) && !this.placed(before))
+                this.holdStill(before); // this.bag[this.next()]?.hit(2)
+            return false;
+        }
+        if (!hands)
+            return false;
+        this.onceEach(asks);
+        const { tests, once } = this.guards(asks);
+        if (once && hands === "runs")
+            throw this.inConstFirst(once);
+        if (once || !tests.length)
+            return false;
+        this.out.line(indent, `if (${allOf(tests).code})`, node);
+        this.out.line(indent, "{", null);
+        this.line = { node, indent: indent + 1 };
+        this.guarding.add(asks);
+        this.expressionStatement(e, node, indent + 1);
+        this.guarding.delete(asks);
+        this.out.line(indent, "}", null);
+        return true;
+    }
+    guarding = new Set();
     /** A line that is a call. */
     callStatement(e, node, indent) {
         {
             this.statementCall = e;
             this.edits = [];
+            const acts = ts.isCallExpression(e) && this.givenCall(e) && e.arguments.some(a => this.acts(a));
             let value;
             try {
-                value = this.call(e);
+                value = ts.isCallExpression(e) ? this.inTurn(e) : this.expression(e);
             }
             finally {
                 this.statementCall = null;
             }
             if (!value.code)
                 return; // Done before it (changePlain)
-            if (value.type.k !== "void" && this.onlyGives(e)) {
+            if (value.type.k !== "void" && ts.isCallExpression(e) && isHarmless(this.checker, e)) {
                 const name = e.expression.name?.text ?? "String";
                 throw this.refuse("PTS0002", e, name in LIST_BLOCKS ? `${name}(...) gives a value, and this line leaves it. To do something for each item, write for (const x of ${e.expression.expression.getText()}) { ... }.`
                     : `${name}(...) only gives a value, and this line leaves it. Store what it gives, or remove the line.`);
             }
             if (!this.edits.length) {
-                this.out.line(indent, `${value.code};`, node);
+                // `animator.getBool(this.next());`: what it's given does something, and nothing takes what it gives
+                // ...and a number that's rolled is the match's next one
+                this.out.line(indent, `${(acts || value.code.startsWith("Random.")) && !["void", "entity", "defined"].includes(value.type.k) ? "_ = " : ""}${value.code};`, node);
                 return;
             }
             // Another entity's method that changes it: run where it's edited
@@ -1666,7 +2523,6 @@ export class Code {
     }
     /** `await Match.wait(s)`, `await Match.nextTick()`, or `await this.asyncHelper(...)` as a statement. */
     awaitStatement(e, node, indent) {
-        this.pendingSpawns.clear();
         if (!this.method.isAsync) {
             throw this.refuse("PTS0002", e, "await needs an async method, like async reload() { await Match.wait(1.5); }");
         }
@@ -1674,9 +2530,9 @@ export class Code {
             throw this.refuse("PTS0002", e, "await can't be used inside a findAll() loop. Collect the entities in a list, then loop over the list.");
         }
         const awaited = skipOuter(e.expression);
-        if (ts.isCallExpression(awaited) && ts.isPropertyAccessExpression(awaited.expression)) {
-            const obj = awaited.expression.expression;
-            const name = awaited.expression.name.text;
+        if (ts.isCallExpression(awaited)) {
+            const { expression: callee } = awaited, obj = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
+            const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
             const own = ts.isIdentifier(obj) ? ownName(this.checker, this.checker.getSymbolAtLocation(obj)) : undefined;
             if (own === "Match" && name === "wait") {
                 const [secExpr] = this.args(awaited, 1);
@@ -1699,6 +2555,9 @@ export class Code {
     }
     /** Recognizes `this.asyncHelper(...)`, `super.asyncHelper(...)`, or `Class.asyncStatic(...)` under `await`. */
     tryAwaitHelper(node) {
+        const outer = this.ctx.helpers.outerAt(node.expression);
+        if (outer?.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword))
+            return this.outerCall(node.expression, node, true);
         if (!ts.isPropertyAccessExpression(node.expression))
             return null;
         const name = node.expression.name.text;
@@ -1730,9 +2589,107 @@ export class Code {
         }
         return null;
     }
+    /** Whether `call` may put another where `on` is, or where what has it is. */
+    movedBy(call, on) {
+        for (let e = skipOuter(on);; e = skipOuter(e.expression)) {
+            if (this.done.has(e) || ts.isIdentifier(e) || e.kind === ts.SyntaxKind.ThisKeyword)
+                return false;
+            if (ts.isElementAccessExpression(e)) {
+                if (this.ctx.helpers.naming.movesIn(call, e))
+                    return true;
+            }
+            else if (ts.isPropertyAccessExpression(e)) {
+                const field = this.checker.getSymbolAtLocation(e.name);
+                if (!field || this.ctx.helpers.changesIn(call, field, 0).length > 0)
+                    return true;
+            }
+            else
+                return true;
+        }
+    }
+    /** Works out on a line before the calls that find the place `left`, which is looked at and then written: `this.bags[this.next()]!.n ??= 7`. */
+    placeOnce(left, indent, node) {
+        const calls = [], moved = placesIn(left).filter((p, i, all) => this.mayMove(p, all.slice(i + 1)));
+        const visit = (n) => {
+            if (this.done.has(n))
+                return;
+            if (moved.includes(n)) { // `this.rows[this.n]![this.next()] ||= 2`
+                calls.push(n);
+                return;
+            }
+            // (`(armed ? this.pick() : this.next()).n **= 2`: only one of them runs)
+            const either = ts.isConditionalExpression(n) || ts.isBinaryExpression(n) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(n.operatorToken.kind);
+            if (either && this.acts(n)) {
+                calls.push(n);
+                return;
+            }
+            const own = ts.isCallExpression(n) && !this.isGotten(n);
+            if (own || ts.isNewExpression(n) || writes(n) || n !== left && ts.isPropertyAccessExpression(n) && runsAsRead(n))
+                calls.push(n);
+            else
+                ts.forEachChild(n, visit);
+        };
+        visit(left);
+        for (const call of calls) {
+            for (let at = call; at !== left; at = at.parent) {
+                // (What is before it is found before it runs)
+                const { parent: up } = at, on = ts.isElementAccessExpression(up) && up.argumentExpression === at ? up.expression
+                    : ts.isCallExpression(up) && ts.isPropertyAccessExpression(up.expression) && up.expression !== at ? up.expression.expression : null;
+                if (on && this.movedBy(call, on))
+                    throw this.inConstFirst(call);
+            }
+            const value = this.expression(call);
+            if (value.optional || !ONCE.has(value.type.k))
+                throw this.inConstFirst(call);
+            const once = `purrOnce${++this.temps}`;
+            this.out.line(indent, `var ${once} = ${value.code};`, node);
+            this.done.set(call, { ...value, code: once, strength: undefined });
+        }
+    }
+    /** `left = right` in a block, which runs where `left ||= right` sets it: all that `right` does is on lines there. */
+    setWithin(left, right, node, indent) {
+        this.out.line(indent, "{", null);
+        if (!callsIn(left))
+            this.ownLines.add(right);
+        this.assignment(left, "=", right, node, indent + 1);
+        this.out.line(indent, "}", null);
+    }
     assignment(left, operator, right, node, indent) {
-        if (!["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="].includes(operator)) {
+        const local = operator === "=" && ts.isIdentifier(left) ? this.find(left.text) : undefined, made = local?.type.k === "maybe" ? this.checker.getSymbolAtLocation(left)?.valueDeclaration : undefined;
+        if (made && ts.isVariableDeclaration(made) && !made.type)
+            this.ask(right = unsaid(right)); // t = this.words[9]!; where a line asks if t is there
+        // (Read, and then written: Purr's own += finds its place once)
+        if (["??=", "||=", "&&=", "**="].includes(operator) || operator !== "=" && this.declaredNone(left))
+            this.placeOnce(left, indent, node);
+        if (operator === "??=") {
+            const value = this.asItIs(left), family = value.type.k === "struct" && value.type.of.family ? value.type.of : null;
+            if (!value.optional && !family && value.type.k !== "entity") {
+                if (!this.always(left, value.type))
+                    throw this.neverOther(left, value.type, "??=");
+                if (!this.placed(left))
+                    this.out.line(indent, `var purrOnce${++this.temps} = ${value.code};`, node); // (What finds its place runs)
+                else
+                    this.because(node, `${left.getText()} is always there`);
+                this.leftOut(right, "it never runs");
+                return;
+            }
+            const none = value.optional ? this.isNone(value, true) : family ? this.isThere(value, family, false) : this.namesOne(left, value, false);
+            this.out.line(indent, `if (${none.code})`, node);
+            this.setWithin(left, right, node, indent);
+            return;
+        }
+        if (operator === "||=" || operator === "&&=") {
+            this.out.line(indent, `if (${this.truth(left, this.asItIs(left), operator === "&&=").code})`, node);
+            this.setWithin(left, right, node, indent);
+            return;
+        }
+        if (!["=", "+=", "-=", "*=", "/=", "%=", "**=", "&=", "|=", "^=", "<<=", ">>="].includes(operator)) {
             throw this.refuse("PTS0002", node, `${operator} isn't supported in simulated code`);
+        }
+        const named = bare(left), names = ts.isIdentifier(named) ? this.find(named.text) : undefined;
+        if (names?.at) { // best = p;
+            this.out.line(indent, `${names.at} = ${this.placeOf(right, this.receiver(names.element))};`, node);
+            return;
         }
         // Match.timeScale = ... (and compound assignments on it)
         const cleanLeft = skipOuter(left);
@@ -1762,49 +2719,85 @@ export class Code {
             this.out.line(indent, `Time.SetScale(purrTimeScale, ${wanted}, "Match.timeScale");`, node);
             return;
         }
-        // A method's parameter is the caller's value: Purr's are read-only, so a change is made to a copy
-        if (ts.isIdentifier(cleanLeft) && this.method.params.some(p => p.name === cleanLeft.text) && this.find(cleanLeft.text)?.given) {
-            throw this.refuse("PTS0002", cleanLeft, `Parameters are read-only in simulated code. Copy ${cleanLeft.text} into a let ` +
-                `and change that: let ${cleanLeft.text}2 = ${cleanLeft.text};`);
-        }
+        this.ownParameter(cleanLeft);
         if (this.wheelAssignment(cleanLeft, operator, right, node, indent))
             return;
-        if (this.agentAssignment(cleanLeft, operator, right, node, indent))
+        if (ts.isPropertyAccessExpression(cleanLeft) || ts.isElementAccessExpression(cleanLeft))
+            this.staysDuring(cleanLeft.expression, [right], true);
+        if (this.navAssignment(cleanLeft, operator, right, node, indent))
             return;
-        const target = this.target(left);
+        this.placeFirst(left, right, node, indent);
+        let place = this.place(left), target = operator === "=" ? place : this.within(place);
+        const on = ts.isPropertyAccessExpression(cleanLeft) || ts.isElementAccessExpression(cleanLeft) ? cleanLeft.expression : null;
+        const runs = target.kind === "edit" && (writesIn(right) || this.ctx.helpers.leaves(right));
+        if (runs && operator !== "=" && target.kind === "edit" && target.field.includes("(")) { // this.target.bag[this.next()]! += this.next()
+            this.placeOnce(left, indent, node);
+            target = this.within(place = this.place(left));
+        }
+        if (target.kind === "edit" && runs && (writesIn(right) || !(on && this.steady(on))) && !/^purrOnce\d+$/.test(target.entity)) { // this.target.hp = this.next(), which may put another there
+            const kept = `purrOn${++this.temps}`;
+            this.out.line(indent, `var ${kept} = ${target.entity};`, node);
+            target.entity = kept;
+        }
+        // A number or text that may be missing is changed whole: `best = best! + 1`
+        const whole = target !== place;
         // `this.gold += await ...`: added to what it was before the wait, as in TypeScript
-        let was = null;
-        if (operator !== "=" && awaitIn(right) && !(ts.isIdentifier(cleanLeft) || this.steady(left))) {
+        let was = null, open = false;
+        // `this.target.best! += this.drop()`: whether there is one is asked before that runs
+        if (runs && operator !== "=" && target.guard && !(awaitIn(right) && !this.steady(left))) {
+            this.out.line(indent, `if (${target.guard})`, node);
+            this.out.line(indent++, "{", null);
+            if (place.guard)
+                target.guard = place.guard;
+            else
+                delete target.guard;
+            open = true;
+        }
+        // `this.gold += this.next()?.gold ?? 0`: what is asked with ?. is found on a line before, which may change it
+        const changed = target.kind === "plain" && operator !== "=" && this.changedBy(cleanLeft, right), asked = changed && holdsChain(right);
+        if (operator !== "=" && (asked || !ts.isIdentifier(cleanLeft) && (awaitIn(right) && !this.steady(left) || target.kind === "edit" && this.changesMatch(right)))) {
             const value = this.expression(left);
             was = { ...value, code: `purrWas${++this.temps}`, strength: undefined };
             this.out.line(indent, `var ${was.code} = ${value.code};`, node);
         }
-        if (target.element === "in" && holdsText(target.type, this.classes.shared.fields))
-            throw this.elementWhole(left, target.type);
-        const value = this.expression(right, target.type);
+        // `this.target.hp -= this.hit()`: what it was is read before that runs, so in the value and not in the Edit
+        let before = was?.code ?? null;
+        if (runs && !was && operator !== "=" && target.kind === "edit")
+            before = `purrWorld.Get<${target.component}>(${target.entity}).${target.field}`;
+        const moved = target.kind === "plain" && this.acts(right) ? placesIn(left).filter(p => !this.done.has(p) && this.mayMove(p, [right])) : [], from = this.out.at;
+        const value = operator === "+=" && target.type.k === "text" ? this.joinedOn(right, target.type) : this.expression(right, target.type);
+        if ((moved.length || changed && !was) && this.out.at[0] > from[0]) {
+            // `this.marks[this.n] = { ...this.next() }.a`: what the value is made of is on lines before, so what the place is, and had, is on lines before those
+            const ahead = this.out.cut(from);
+            for (const part of moved)
+                this.keptFirst(part, node, indent);
+            if (moved.length)
+                target = operator === "=" ? this.place(left) : this.within(this.place(left));
+            if (changed && !was) {
+                const had = this.expression(left);
+                before = `purrWas${++this.temps}`;
+                this.out.line(indent, `var ${before} = ${had.code};`, node);
+            }
+            this.out.put(ahead);
+        }
         if (operator === "=") {
             this.notShared(right, value);
-            this.nowNames(cleanLeft, value);
             this.notHalved(value.type, () => this.ctx.sharing.halvedBy(right.parent, right));
         }
-        if (operator === "+=" && target.type.k === "text" && !was) {
+        if (operator === "+=" && target.type.k === "text" && before === null) {
             // Text joined on: what it shows
             const joined = this.asText(value, right).code;
-            if (target.kind === "plain") {
-                this.out.line(indent, `${target.code} += ${joined};`, node);
-                return;
-            }
-            const n = ++this.temps;
-            this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), node);
-            this.out.line(indent, "{", null);
-            this.out.line(indent + 1, `purrEdit${n}.${target.field} += ${joined};`, node);
-            this.out.line(indent, "}", null);
+            this.changeAt(target, target.kind === "plain" ? 0 : ++this.temps, indent, node, place => [whole ? `${place.slice(0, -1)} = ${place} + (${joined});` : `${place} += ${joined};`]);
             return;
         }
         let code = operator === "=" ? this.coerce(value, target.type, right)
             : operator === "+=" && target.type.k === "text" ? held(this.asText(value, right), STRENGTH["+"] + 1) : this.changeBy(left, operator, right, target.type, value, node);
-        if (was) {
-            code = `${was.code} ${operator.slice(0, -1)} ${value.strength === undefined ? code : `(${code})`}`;
+        if (operator === "**=") { // Purr has no ** of its own
+            code = `Math.Pow(${before ?? this.expression(left).code}, ${code})`;
+            operator = "=";
+        }
+        else if (before !== null) {
+            code = `${before} ${operator.slice(0, -1)} ${value.strength === undefined ? code : `(${code})`}`;
             operator = "=";
         }
         let finalCode = target.asLong && !/^-?\d+$/.test(code) ? `long(${code})` : target.not ? opposite(code) : code;
@@ -1818,12 +2811,15 @@ export class Code {
             const entity = target.kind === "plain" ? this.self() : target.entity;
             finalCode = `(Math.Inverse(${this.rotationChain(entity)}) * ${this.coerce(value, target.type, right, STRENGTH["*"] + 1)})`;
         }
+        const set = (place, given) => whole ? `${place.slice(0, -1)} = ${operator === "=" ? given : `${place} ${operator.slice(0, -1)} (${given})`};` : `${place} ${operator} ${given};`;
         if (target.kind === "plain") {
-            this.out.line(indent, `${target.code} ${operator} ${finalCode};`, node);
+            this.changeAt(target, 0, indent, node, place => [set(place, finalCode)]);
             return;
         }
         if (target.set) {
             this.out.line(indent, `${target.set}(purrWorld, ${target.entity}, ${finalCode});`, node);
+            if (open)
+                this.out.line(indent - 1, "}", null);
             return;
         }
         // Another entity's: its component is changed through the World, the value worked out before
@@ -1834,10 +2830,95 @@ export class Code {
             const declType = target.asLong ? "long" : purrType(target.type);
             this.out.line(indent, `${declType} ${given} = ${finalCode};`, node);
         }
-        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), node);
-        this.out.line(indent, "{", null);
-        this.out.line(indent + 1, `purrEdit${n}.${target.field} ${operator} ${given};`, node);
-        this.out.line(indent, "}", null);
+        this.changeAt(target, n, indent, node, place => [set(place, given)]);
+        if (open)
+            this.out.line(indent - 1, "}", null);
+    }
+    /** Refuses a change of a method's parameter, which is the caller's value: Purr's are read-only, so one is made to a copy. */
+    ownParameter(node) {
+        if (!ts.isIdentifier(node) || !this.method.params.some(p => p.name === node.text) || !this.find(node.text)?.given)
+            return;
+        throw this.refuse("PTS0002", node, `Parameters are read-only in simulated code. Copy ${node.text} into a let ` +
+            `and change that: let ${node.text}2 = ${node.text};`);
+    }
+    /** The lines that change what is at `target`, each written of the place: another entity's in an Edit of its component, a Map's value where it has one. */
+    changeAt(target, n, indent, node, lines) {
+        const { guard } = target;
+        if (guard) {
+            this.out.line(indent, `if (${guard})`, node);
+            this.out.line(indent++, "{", null);
+        }
+        if (target.kind === "plain")
+            for (const line of lines(target.code))
+                this.out.line(indent, line, node);
+        else {
+            this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), node);
+            this.out.line(indent, "{", null);
+            // `other.hits[other.at]!++`, `other.items.push(other.items.length)`: what it reads of the same entity is the Edit's
+            const read = /^[\w.]+$/.test(target.entity) ? `purrWorld.Get<${target.component}>(${target.entity})` : null;
+            for (const line of lines(`purrEdit${n}.${target.field}`))
+                this.out.line(indent + 1, read ? line.replaceAll(read, `purrEdit${n}`) : line, node);
+            this.out.line(indent, "}", null);
+        }
+        if (guard)
+            this.out.line(indent - 1, "}", null);
+    }
+    /**
+     * `this.nearest().hp = this.roll()`, `this.at(1).items[this.next()] = 2`: whose place it is comes first in TypeScript,
+     * then each index, then the value. Another entity's is changed once its value is known, so those are kept before it.
+     */
+    placeFirst(left, right, node, indent) {
+        const parts = [];
+        let at = skipOuter(left), another = false;
+        while (!another && (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at) || this.isGotten(at))) {
+            if (ts.isElementAccessExpression(at))
+                parts.unshift(at.argumentExpression);
+            else if (this.isGotten(at))
+                parts.unshift(at.arguments[0]);
+            at = skipOuter(this.isGotten(at) ? at.expression.expression : at.expression);
+            another = this.classes.isReference(at) && !this.ownReceiver(at);
+        }
+        another ||= ts.isIdentifier(at) && this.find(at.text)?.target?.kind === "edit";
+        if (!another && !this.acts(at)) {
+            // Its own list's: what the value finds with `?.` is asked for on a line before, which may change the index
+            if (!this.acts(right) || !holdsChain(right))
+                return;
+            for (const part of parts.filter(p => this.acts(p) || readsState(p) || this.setsVariableOf(p, right)))
+                this.keptFirst(part, node, indent);
+            return;
+        }
+        parts.unshift(at);
+        // (a value that only reads, `(this.hp)` too, is worked out before the Edit: what it reads is what the place left)
+        const last = this.acts(right) || readsState(right) ? parts.length : parts.map(p => this.acts(p)).lastIndexOf(true);
+        for (const [i, part] of parts.slice(0, last).entries()) {
+            // (the 1 of `this.at(1).hits++` is no code of the file's)
+            const later = right.pos < 0 ? parts.slice(i + 1) : [...parts.slice(i + 1), right];
+            // (`this.other.hp = this.roll()`: whose it is stays, but for a roll that may put another there)
+            const named = part === at && /^[\w.!]+$/.test(at.getText());
+            if (named ? later.some(l => this.ctx.helpers.naming.movesIn(l, at)) : !this.placed(part) || this.mayMove(part, later))
+                this.keptFirst(part, node, indent);
+        }
+    }
+    /** Whether what `part` gives may be another once `later` is worked out. */
+    mayMove(part, later) {
+        return (this.acts(part) || readsState(part)) && later.some(l => this.acts(l)) || later.some(l => this.setsVariableOf(part, l));
+    }
+    /** Whether `by` gives a variable that `part` reads another value: `marks[at] = at++`. */
+    setsVariableOf(part, by) {
+        const to = writes(by), name = to && skipOuter(to), set = name && ts.isIdentifier(name) ? this.checker.getSymbolAtLocation(name) : undefined;
+        const reads = (n) => ts.isIdentifier(n) && this.checker.getSymbolAtLocation(n) === set || !!ts.forEachChild(n, reads);
+        return !!set && reads(part) || !!ts.forEachChild(by, n => this.setsVariableOf(part, n));
+    }
+    /** Whether what `place` has may be another once `by` is worked out. */
+    changedBy(place, by) {
+        const field = ts.isPropertyAccessExpression(place) ? this.checker.getSymbolAtLocation(place.name) : undefined;
+        return this.mayMove(place, [by]) && (!field || this.ctx.helpers.changesIn(by, field, 0).length > 0);
+    }
+    /** Works `part` out on a line before the one it's in. */
+    keptFirst(part, node, indent) {
+        const value = this.expression(part), name = `purrOnce${++this.temps}`;
+        this.out.line(indent, `var ${name} = ${value.code};`, node);
+        this.done.set(part, { ...value, code: name, strength: undefined });
     }
     /** What `left op= right` changes a number by, refused where the place can't have what JavaScript gives: `this.hp *= 1.5` of an i32. */
     changeBy(left, operator, right, type, value, node) {
@@ -1847,23 +2928,52 @@ export class Code {
         if (!isNumber(type)) {
             throw this.refuse("PTS0002", node, `${operator} only works on numbers. For ${spoken(type)}, assign the result, like this.position = this.position.add(step).`);
         }
-        if (type.k === "int" && (op === "/" || isNumber(value.type) && !value.optional && !value.missing && !isWhole(value))) {
+        if (type.k === "int" && (op === "/" || op === "**" || isNumber(value.type) && !value.optional && !value.missing && !isWhole(value))) {
             const by = ts.isBinaryExpression(right) || ts.isConditionalExpression(right) ? `(${right.getText()})` : right.getText();
             throw this.refuse("PTS0005", node, `${operator} can give a fraction, and ${left.getText()} is an i32. Use ` +
                 `${left.getText()} = Math.trunc(${left.getText()} ${op} ${by}).`);
         }
-        if (type.k !== "int" && !["+", "-", "*", "/"].includes(op)) {
-            throw this.refuse("PTS0002", node, op === "%" ? `% needs two i32 values, and ${left.getText()} isn't one. ${WHOLE_REMAINDER}`
-                : `${op} needs whole numbers, and ${left.getText()} isn't one. Declare it as i32, like hp: i32.`);
+        if (type.k !== "int" && !["+", "-", "*", "/", "%", "**"].includes(op)) {
+            throw this.refuse("PTS0002", node, `${op} needs whole numbers, and ${left.getText()} isn't one. Declare it as i32, like hp: i32.`);
         }
         return this.coerce(value, type, right);
     }
-    /** What an assignment changes: a local, a field of this entity or of the statics, or another entity's. */
+    /** What a change of what is at `node` changes: the value there, of a place that may have none. */
     target(node, keep) {
+        return this.within(this.place(node, keep));
+    }
+    /** The value in a place that may have none, which is changed where there is one: `slot!.count = 2`. */
+    within(place) {
+        if (place.type.k !== "maybe")
+            return place;
+        const { of: type } = place.type, read = place.kind === "plain" ? place.code : `purrWorld.Get<${place.component}>(${place.entity}).${place.field}`;
+        const guard = `${place.guard ? `${place.guard} && ` : ""}${read} != null`;
+        return place.kind === "plain" ? { ...place, code: `${place.code}!`, type, guard } : { ...place, field: `${place.field}!`, type, guard };
+    }
+    /** The lines to write for a `set` or an `add` on what another gave, `node` one of them: `m.set(1, a); m.set(2, b);` for `m.set(1, a).set(2, b)`. */
+    chainOf(node) {
+        const puts = (n) => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)
+            && (n.expression.name.text === "set" || n.expression.name.text === "add")
+            && /^(Map|Set)$/.test(this.checker.getTypeAtLocation(n.expression.expression).getSymbol()?.getName() ?? "");
+        if (!puts(node))
+            return null;
+        let base = node;
+        for (let up = node.parent.parent; puts(up); up = up.parent.parent)
+            base = up;
+        const calls = [];
+        for (; puts(base); base = skipOuter(base.expression.expression))
+            calls.unshift(`${base.expression.name.text}(${base.arguments.map(a => a.getText()).join(", ")});`);
+        const made = ts.isNewExpression(base) ? "made" : base.getText();
+        return `${made === "made" ? `const made = ${base.getText()}; ` : ""}${calls.map(call => `${made}.${call}`).join(" ")}`;
+    }
+    /** What an assignment changes: a local, a field of this entity or of the statics, or another entity's. */
+    place(node, keep) {
         while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
             node = node.expression;
         if (this.plain && node.kind === ts.SyntaxKind.ThisKeyword)
             return { kind: "plain", code: "purrMe", type: { k: "struct", of: this.plain } };
+        if (ts.isCallExpression(node) && this.classes.heldAt(node) === node)
+            return this.foundPlace(node).target; // this.bag.find(...)!.count += 1
         if (ts.isElementAccessExpression(node)) {
             // A list's element: written where it is, nothing past the end
             const list = this.target(node.expression);
@@ -1871,14 +2981,13 @@ export class Code {
                 throw this.refuse("PTS0002", node, list.type.k === "text" ? "A string's characters can't be changed. Build a new one: text.slice(0, i) + c + text.slice(i + 1)"
                     : `${spoken(list.type)} has no elements to set`);
             }
-            if (list.element === "in")
-                throw this.elementWhole(node.expression, list.type);
             const base = skipOuter(node.expression);
-            if (this.method.kind !== "native" && list.kind === "plain" && ts.isIdentifier(base) && this.find(base.text)?.given) {
+            if (this.method.kind !== "native" && list.kind === "plain" && ts.isIdentifier(base) && this.find(base.text)?.given && !this.givesBack(base)) {
                 throw this.refuse("PTS0002", node, `List parameters are copies. Set the field directly, or copy ${base.text} with [...${base.text}].`);
             }
-            const index = `[${keep ? keep(this.index(node.argumentExpression), INT) : this.index(node.argumentExpression)}]`;
-            return list.kind === "plain" ? { kind: "plain", code: list.code + index, type: list.type.of, element: "is" }
+            this.inOwn(node, base);
+            const at = keep ? keep(this.index(node.argumentExpression), INT) : this.index(node.argumentExpression), index = `[${at}]`;
+            return list.kind === "plain" ? { kind: "plain", code: list.code + index, type: list.type.of, element: "is", in: { list: list.code, at } }
                 : { ...list, field: list.field + index, type: list.type.of, element: "is" };
         }
         if (ts.isIdentifier(node)) {
@@ -1891,10 +3000,33 @@ export class Code {
             if (local.componentParam) {
                 throw this.refuse("PTS0002", node, `${node.text} is a component. Set its fields, like ${node.text}.velocity = ...`);
             }
-            return { kind: "plain", code: local.purr, type: local.type, ...(local.element ? { element: "is" } : {}) };
+            return local.target ?? { kind: "plain", code: local.purr, type: local.type, ...(local.element ? { element: "is" } : {}) };
         }
         if (!ts.isPropertyAccessExpression(node)) {
-            throw this.refuse("PTS0002", node, "Only variables and fields can be assigned, like this.speed = 2");
+            if (saysCopies && this.classes.isKept(this.checker.getTypeAtLocation(node))) { // this.best().hp = 3; (this.a || this.b).push(4);
+                if (!this.first(node))
+                    throw this.inConstFirst(node);
+                const { code, type, optional } = this.expression(node), of = `purrOf${++this.temps}`, is = optional && type.k !== "maybe" ? { k: "maybe", of: type, none: "either" } : type;
+                this.ahead(`mut ${purrType(is)} ${of} = ${code};`);
+                return { kind: "plain", code: of, type: is };
+            }
+            if (this.classes.isKept(this.checker.getTypeAtLocation(node))) {
+                // this.byId.set(1, a).set(2, b); and what `this.shelves()` gives, which no place has
+                const puts = this.chainOf(node);
+                if (puts)
+                    throw this.refuse("PTS0002", node, `Put each on a line of its own: ${puts}`);
+                if (ts.isCallExpression(node) && isRead(node))
+                    throw this.refuse("PTS0002", node, `${node.getText()} is a getter, which gives the match a copy. Change the field itself.`);
+                const asked = ts.isCallExpression(node) ? this.checker.getResolvedSignature(node)?.declaration : undefined;
+                if (asked && !asked.getSourceFile().isDeclarationFile) {
+                    throw this.refuse("PTS0002", node, `Keep what ${node.getText()} gives in a variable first, and use that.`);
+                }
+                const from = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "filter" ? node.expression.expression : null;
+                throw this.refuse("PTS0002", node, `${node.getText()} gives the match a copy, so changing that would change nothing the match keeps. ` +
+                    (from ? `Name the one in the list itself: ${from.getText()}.find(${node.arguments.map(a => a.getText()).join(", ")})!` : "Change it where it's kept, like this.items."));
+            }
+            throw this.refuse("PTS0002", node, ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node) ? "This sets too much at once. Set each on a line of its own, like this.speed = other.speed."
+                : "Only variables and fields can be assigned, like this.speed = 2");
         }
         const name = node.name.text;
         const object = skipOuter(node.expression);
@@ -1908,7 +3040,7 @@ export class Code {
             }
         }
         // A field of a struct declared in TypeScript: of a local, a field, a list's element
-        const struct = this.classes.structOfType(this.checker.getTypeAtLocation(object));
+        const struct = this.classes.structAt(object);
         if (struct)
             return this.structTarget(node, object, struct);
         // Physics3D.gravity = ... / Physics2D.gravity = ...
@@ -1971,7 +3103,7 @@ export class Code {
                     const spec = physicsComponentSpec(local.type.dim, local.type.name);
                     const field = spec?.fields[name];
                     if (!field) {
-                        throw this.refuse("PTS0002", node.name, `Physics${local.type.dim}D.${local.type.name} has no field ${name}`);
+                        throw this.refuse("PTS0002", node.name, noPhysicsMember(local.type.dim, local.type.name, "field", name));
                     }
                     if (field.read)
                         throw this.leftByStep(node, local.type.dim, local.type.name);
@@ -2000,7 +3132,7 @@ export class Code {
                 if (local.componentParam.kind === "simulated" && local.type.k === "entity" && local.type.of) {
                     const cls = local.type.of;
                     if (name === "position" || name === "rotation") {
-                        return this.selfPoseTarget(name, node);
+                        return this.selfPoseTarget(name, node, this.method.isStatic ? cls : this.owner);
                     }
                     const { field, owner } = this.instanceField(cls, name, node);
                     if (owner === cls) {
@@ -2023,8 +3155,8 @@ export class Code {
                 if (!slot)
                     throw this.refuse("PTS0002", object.name, `${ent.name} has no component ${slotKey}`);
                 this.needs.world = 2;
-                if (slot.kind === "agent") {
-                    // (its members are agentAssignment's)
+                if (isNavSlot(slot)) {
+                    // (its members are navAssignment's)
                     throw this.refuse("PTS0002", node, `Can't set a field of ${object.getText()}.${name}. Assign a whole new value.`);
                 }
                 if (slot.kind === "animator") {
@@ -2046,7 +3178,7 @@ export class Code {
                 const spec = physicsComponentSpec(slot.dim, slot.tsName);
                 const field = spec?.fields[name];
                 if (!field)
-                    throw this.refuse("PTS0002", node.name, `Physics${slot.dim}D.${slot.tsName} has no field ${name}`);
+                    throw this.refuse("PTS0002", node.name, noPhysicsMember(slot.dim, slot.tsName, "field", name));
                 if (field.read)
                     throw this.leftByStep(node, slot.dim, slot.tsName);
                 return {
@@ -2125,6 +3257,12 @@ export class Code {
                 ? `Return the value from ${this.method.name}, and set ${name} in the @simulate or @on method that asks for the ${spoken(entity.type).replace(/^an? /, "")} as a parameter.`
                 : `Set it on the entity's own, like car.body.${name} = ...`));
         }
+        if (entity.type.k === "linkData") {
+            throw this.refuse("PTS0002", node, `${node.getText()} is read-only: it's what the agent is told of the link. Set it on the link itself, the PurrNavMeshLink of the entity in ${object.getText()}.owner.`);
+        }
+        if (entity.type.k === "linkSettings") {
+            throw this.refuse("PTS0002", node, `Can't set one of a link's settings here. Assign them whole: ${object.getText()} = { ...${object.getText()}, ${name}: ... }.`);
+        }
         if (entity.type.k !== "entity") {
             throw this.refuse("PTS0002", node, `Can't set a field of ${object.getText()} (${spoken(entity.type)}). Assign a whole new value.`);
         }
@@ -2162,74 +3300,454 @@ export class Code {
         if (!field) {
             if (struct.broken)
                 throw new Refused(); // Said where the struct is declared
+            const method = struct.plain && this.classes.plainMethod(node.name);
+            if (method && ts.isGetAccessor(method.node))
+                throw this.refuse("PTS0002", node, `${node.getText()} is a getter, which gives the match a copy. Change the field itself.`);
             throw this.refuse("PTS0002", node.name, `${struct.said} has no field ${name}. It has ${struct.fields.map(f => f.name).join(", ")}.`);
         }
+        const runs = struct.plain ? this.classes.plainRuns(node.name) : undefined;
+        if (runs?.cases.length && runs.fields.length)
+            throw this.refuse("PTS0002", node.name, `${name} has no setter. Add set ${name}(v).`); // (In some of its classes)
         const within = base.element ? { element: "in" } : {};
-        return base.kind === "plain" ? { ...base, code: `${base.code}.${name}`, type: field.type, ...within }
+        return base.kind === "plain" ? { ...base, code: `${base.code}.${name}`, type: field.type, in: undefined, ...within }
             : { ...base, field: `${base.field}.${name}`, type: field.type, ...within };
     }
     /** Refuses a change of a struct's field, or a plain class's method that changes it, where `object` is a copy the match made. */
     ownObject(node, object, struct) {
-        const name = node.name.text;
-        if (struct.plain) {
-            const root = ts.isIdentifier(object) ? this.find(object.text) : undefined;
-            const copy = ts.isCallExpression(object) || ts.isNewExpression(object) || root?.given || root?.shares;
-            if (copy) {
-                throw this.refuse("PTS0002", node, `${object.getText()} is a copy the match made of ${articled(struct.said)}, so ${name} would change nothing ` +
-                    (root?.given ? `where it came from. Call ${name} where the match keeps it, like this.brain.${name}, or pass its place in a list.`
-                        : root?.shares ? `in ${root.shares}. Use its place in ${root.shares}, like ${root.shares}[i]!.${name}.`
-                            : `it keeps. Keep it in a variable first: const item = ${object.getText()};`));
-            }
+        if (saysCopies) {
+            this.givesBack(object);
+            return;
         }
-        if (ts.isCallExpression(object)) {
-            // A Map's value, or what a method returned: a copy, in the match
-            const from = ts.isPropertyAccessExpression(object.expression) && object.expression.name.text === "get"
-                && this.isMap(object.expression.expression) ? object.expression.expression.getText() : null;
-            if (ts.isPropertyAccessExpression(object.expression) && object.expression.name.text === "find"
-                && this.isList(object.expression.expression)) {
-                const list = object.expression.expression.getText();
-                throw this.refuse("PTS0002", node, `${object.getText()} is a copy of ${articled(struct.said)}. Change the one in the list: ` +
-                    `const at = ${list}.findIndex(...); if (at >= 0) ${list}[at]!.${name} = ...;`);
-            }
-            throw this.refuse("PTS0002", node, from
-                ? `A Map's value is changed by setting it again. Copy it, change it, and set it: const item = { ...${object.getText()}! }; ` +
-                    `item.${name} = ...; ${from}.set(key, item);`
-                : `${object.getText()} is a copy of ${articled(struct.said)}, so changing its ${name} changes nothing. Keep it in a variable: ` +
-                    `const item = ${object.getText()}; item.${name} = ...;`);
+        const name = node.name.text, found = ts.isCallExpression(object) && this.classes.heldAt(object) === object;
+        if ((ts.isCallExpression(object) || ts.isNewExpression(object)) && !found) {
+            throw this.refuse("PTS0002", node, struct.plain ? `${object.getText()} is a copy the match made of ${articled(struct.said)}, so ${name} would change nothing it keeps. ` +
+                `Keep it in a variable first: const item = ${object.getText()};`
+                : `${object.getText()} is a copy of ${articled(struct.said)}, so changing its ${name} changes nothing. Keep it in a variable: const item = ${object.getText()}; item.${name} = ...;`);
         }
-        if (ts.isIdentifier(object)) {
-            const local = this.find(object.text);
-            if (local?.given && local.type.k === "struct") {
-                throw this.refuse("PTS0002", node, `${object.text} is a copy the match made of ${articled(struct.said)}, so changing it changes nothing where it came ` +
-                    `from. Copy it to a variable and change that: const mine = { ...${object.text} }; mine.${name} = ...;`);
-            }
+        this.ownRoot(node, object, struct, name);
+    }
+    /** ...of a list, a Map or a Set in another: `copy[0]!.push(1)` of `const copy = [...this.rows]`. */
+    inOwn(node, of) {
+        const place = skipOuter(of);
+        if (!ts.isIdentifier(place))
+            this.ownRoot(node, place, undefined);
+    }
+    /** ...where what `object` is in is a parameter's, or a list whose objects another has too. `name`: what of it is changed, where the line says. */
+    ownRoot(node, object, struct, name = "a field") {
+        const root = this.rootLocal(object);
+        if (!root)
+            return;
+        const { local, at } = root;
+        if (local.given && ["struct", "list", "map", "set"].includes(valueOf(local.type).k)) {
+            const way = node.getStart() === at.getStart() ? node.getText().slice(at.text.length) : "", called = ts.isCallExpression(node.parent) && node.parent.expression === node;
+            throw this.refuse("PTS0002", node, `${at.text} is a copy here, so this change would be lost. ` +
+                `Change it where it's kept, like this.${valueOf(local.type).k === "struct" ? "items[i]" : at.text}${way}${called ? "(...)" : ""}.`);
         }
-        let root = object;
-        while (ts.isElementAccessExpression(root) || ts.isPropertyAccessExpression(root))
-            root = skipOuter(root.expression);
-        const from = ts.isIdentifier(root) ? this.find(root.text)?.shares : undefined;
-        if (from) {
-            throw this.refuse("PTS0002", node, `${object.getText()} is ${from}'s own ${struct.said} in TypeScript and a copy in the match, so changing ` +
-                `it wouldn't change ${from}. Change it there, or put a copy back: const item = { ...${object.getText()} }; item.${name} = ...;`);
+        if (local.shares) {
+            if (local.had)
+                throw this.refuse("PTS0002", node, local.had);
+            if (!struct && ts.isIdentifier(node) && node !== at) {
+                throw this.refuse("PTS0002", node, `${node.text} is one of ${local.shares}'s own in TypeScript, and a copy in ${object.getText()}, so changing it here wouldn't change ${local.shares}. ` +
+                    `Loop over ${local.shares} itself, and ask inside: for (const ${node.text} of ${local.shares}) if (...) { ... }`);
+            }
+            throw this.refuse("PTS0002", node, `${object.getText()} is ${local.shares}'s own ${struct?.said ?? "list"} in TypeScript and a copy in the match, so changing ` +
+                `it wouldn't change ${local.shares}. Change it there${!struct || struct.plain ? "" : `, or put a copy back: const item = { ...${object.getText()} }; item.${name === "a field" ? struct.fields[0]?.name ?? "field" : name} = ...;`}`);
         }
     }
-    /**
-     * What purr refuses in a list's element (`items[i]`), which it changes one plain field at a time: its text and
-     * containers, set or changed where they are.
-     */
-    elementWhole(place, type) {
-        let element = skipOuter(place);
-        while (!ts.isElementAccessExpression(element) && (ts.isPropertyAccessExpression(element)))
-            element = skipOuter(element.expression);
-        const of = element.getText();
-        const plain = ts.isExpression(element) ? this.classes.structOfType(this.checker.getTypeAtLocation(element)) : undefined;
-        if (plain?.plain) {
-            return this.refuse("PTS0002", place, `${of} is a list's element, where only a number, boolean or vector field is changed in place, and ` +
-                `${place.getText()} is ${spoken(type)}. Change it in a method of ${plain.name}, and call that: ${of}.add(...);`);
+    /** The variable that what `e` is in is: `low` of `low[0]!.at`. Null for what a field has. */
+    rootLocal(e) {
+        for (let at = skipOuter(e);;) {
+            if (ts.isIdentifier(at)) {
+                const local = this.find(at.text);
+                return local && !local.target ? { at, local } : null;
+            }
+            if (ts.isPropertyAccessExpression(at) && this.classes.isReference(at.expression))
+                return null;
+            if (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at))
+                at = skipOuter(at.expression);
+            else if (ts.isCallExpression(at) && this.classes.heldAt(at) === at)
+                at = skipOuter(at.expression.expression);
+            else
+                return null;
         }
-        return this.refuse("PTS0002", place, `${of} is a list's element, where only a number, boolean or vector field is changed in place, and ` +
-            `${place.getText()} is ${spoken(type)}. Copy the element, change it, and put it back: const item = { ...${of} }; ` +
-            `item${place.getText().slice(of.length).replace(/^!/, "")} = ...; ${of} = item;`);
+    }
+    places = new Map();
+    /**
+     * Where the match keeps the object that `e` gives (Classes.heldAt), which stays that one: what finds it is worked out on
+     * a line before, where it could be another later (`this.cells[this.at]`, `this.bag.find(...)`).
+     */
+    keepPlace(e) {
+        e = skipOuter(e);
+        while (ts.isAsExpression(e) || ts.isSatisfiesExpression(e))
+            e = skipOuter(e.expression);
+        if (ts.isCallExpression(e))
+            return this.foundPlace(e);
+        if (pickedBy(e))
+            return this.pickedPlace(e);
+        this.holdStill(e);
+        const value = this.asItIs(e), element = this.elementOf(e), there = value.optional && this.isNone(value, false).code;
+        return { code: there ? found(value).code : value.code, target: this.target(e), ...(there ? { there } : {}), ...(element ? { element } : {}) };
+    }
+    /** `this.bag.find(...)` or `this.byId.get(id)` as the place it finds. */
+    foundPlace(node) {
+        const known = this.places.get(node);
+        if (known)
+            return known;
+        const { expression: on, name } = node.expression;
+        this.holdStill(on);
+        const list = this.receiver(on), target = this.target(on), n = ++this.temps;
+        let index, there, type, guard;
+        if (name.text === "find") {
+            if (list.type.k !== "list")
+                throw this.refuse("PTS0002", on, `${spoken(list.type)} isn't a list`);
+            type = list.type.of;
+            this.ahead(`int purrAt${n} = ${this.listFunction(list, "findIndex", node).code};`);
+            index = `purrAt${n}`;
+            there = `purrAt${n} >= 0`;
+        }
+        else {
+            if (list.type.k !== "map")
+                throw this.refuse("PTS0002", on, `${spoken(list.type)} isn't a Map`);
+            type = list.type.value;
+            index = this.keptKey(node.arguments[0], list.type.key);
+            guard = there = `${list.code}.Has(${index})`;
+        }
+        const code = `${list.code}[${index}]`, more = { type, element: "is", ...(guard ? { guard } : {}) };
+        const kept = { code, there, element: on, ...(name.text === "find" ? { at: index } : {}), target: target.kind === "plain" ? { ...target, code: `${target.code}[${index}]`, ...more } : { ...target, field: `${target.field}[${index}]`, ...more } };
+        this.places.set(node, kept);
+        this.done.set(node, { code, type });
+        return kept;
+    }
+    /** The place of what `[...this.ps].sort(...)[0]` picks (pickedBy): which one of the list's it is is worked out on a line before. */
+    pickedPlace(place) {
+        const known = this.places.get(place);
+        if (known)
+            return known;
+        const on = place.expression, by = pickedBy(place);
+        this.holdStill(on);
+        const list = this.receiver(on), target = this.target(on);
+        if (list.type.k !== "list")
+            throw this.refuse("PTS0002", on, `${spoken(list.type)} isn't a list`);
+        const at = this.placeBy(by, target.kind === "plain" ? { ...list, code: target.code } : list, on), more = { type: list.type.of, element: "is" };
+        const kept = { code: `${target.kind === "plain" ? target.code : list.code}[${at}]`, there: `${at} >= 0`, element: on, at, target: target.kind === "plain" ? { ...target, code: `${target.code}[${at}]`, ...more } : { ...target, field: `${target.field}[${at}]`, ...more } };
+        this.places.set(place, kept);
+        return kept;
+    }
+    /** The variable with which one of `list`, which is what `on` has, `by` picks (listPicked), worked out on the lines before. Under 0 where it picks none. */
+    placeBy(by, list, on, picks) {
+        const from = ts.isElementAccessExpression(by) ? by.expression : by.expression.expression;
+        const places = this.placesPicked(picks ?? pickOf(from) ?? { of: on, steps: [] }, list, on), { of: type } = list.type, whole = this.whole.list(on), at = `purrAt${++this.temps}`;
+        const inIt = (place) => `${/^\d+$/.test(place) ? "" : `${place} >= 0 && `}${place} < ${places}.count ? ${places}[${place}] : -1`;
+        if (ts.isElementAccessExpression(by)) {
+            let place = this.index(by.argumentExpression);
+            if (!/^\w+$/.test(place)) {
+                this.ahead(`int purrPlace${this.temps} = ${place};`);
+                place = `purrPlace${this.temps}`;
+            }
+            this.ahead(`int ${at} = ${inIt(place)};`);
+            return at;
+        }
+        const call = by, { text } = call.expression.name, item = { type, rounded: whole, list: list.code };
+        this.effects?.wrote(call);
+        if (text === "pop" || text === "shift")
+            this.ahead(`int ${at} = ${places}.count > 0 ? ${places}[${text === "pop" ? `${places}.count - 1` : "0"}] : -1;`);
+        else if (text === "find") {
+            this.ahead(`int purrPlace${at.slice(6)} = ${places}.FindIndex${this.listBlock(this.args(call, 1)[0], text, [{ ...item, given: true }], e => this.condition(e).code)};`);
+            this.ahead(`int ${at} = ${inIt(`purrPlace${at.slice(6)}`)};`);
+        }
+        else {
+            const [f, start] = this.args(call, [1, 2]), first = start && this.placeOf(start, list);
+            this.ahead(`int ${at} = ${places}.${first ? "Fold<int>" : "Reduce"}${this.listBlock(f, text, [{ ...item, given: true, ...(start && this.absentToo(start) ? { none: true } : {}) }, { ...item, given: true }], e => this.placeOf(e, list), first ?? "")};`);
+        }
+        return at;
+    }
+    /** Which one of `list`, which `e` gives one of, that is: `e` is given to a variable that keeps the place of what it has (NamedPlace.gets). Under 0 where it gives none. */
+    placeOf(e, list) {
+        e = bare(orNothing(e));
+        if (isNothing(e))
+            return "-1";
+        if (ts.isConditionalExpression(e))
+            return `(${this.condition(e.condition).code} ? ${this.placeOf(e.whenTrue, list)} : ${this.placeOf(e.whenFalse, list)})`;
+        if (ts.isBinaryExpression(e)) {
+            const first = this.placeOf(e.left, list);
+            return `(${first} >= 0 ? ${first} : ${this.placeOf(e.right, list)})`;
+        }
+        if (ts.isIdentifier(e)) {
+            const known = this.indexes.get(this.ctx.helpers.naming.madeBy(e) ?? this.checker.getSymbolAtLocation(e).valueDeclaration);
+            if (!known)
+                throw new Refused(); // (What is wrong with it was said where it's made)
+            return known.at;
+        }
+        if (!ts.isElementAccessExpression(e) || pickOf(e.expression)) {
+            const held = this.classes.pickAt(e);
+            return this.keepPlace(held).at;
+        }
+        return this.inListAt(this.index(e.argumentExpression), list);
+    }
+    /** `at`, or -1 where `list` has none there. */
+    inListAt(at, list) {
+        if (!/^\w+$/.test(at)) {
+            const n = ++this.temps;
+            this.ahead(`int purrPlace${n} = ${at};`);
+            at = `purrPlace${n}`;
+        }
+        return `(${/^\d+$/.test(at) ? "" : `${at} >= 0 && `}${at} < ${list.code}.count ? ${at} : -1)`;
+    }
+    /** The key `key` of a Map, of the type `type`, worked out on a line before where it may be another later. */
+    keptKey(key, type) {
+        const code = this.typed(key, type);
+        if (this.done.has(key) || this.stays(key))
+            return code;
+        const kept = `purrKey${++this.temps}`;
+        this.ahead(`${purrType(type)} ${kept} = ${code};`);
+        this.done.set(key, { code: kept, type });
+        return kept;
+    }
+    /** `this.byId.get(id)`: what a Map has. */
+    isGotten(e) {
+        return ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "get" && e.arguments.length === 1 && this.isMap(e.expression.expression);
+    }
+    /** Works out on a line before what `e` finds its place by, where it may be another later: its indexes and keys, the entity it's of. */
+    holdStill(e) {
+        const at = skipOuter(e);
+        if (ts.isElementAccessExpression(at)) {
+            const index = at.argumentExpression;
+            this.holdStill(at.expression); // (What it's in comes first)
+            if (this.done.has(index) || this.stays(index))
+                return;
+            const kept = `purrAt${++this.temps}`, type = this.ctx.helpers.wholes.tables.keyAt(at) ?? INT;
+            this.ahead(`${purrType(type)} ${kept} = ${this.typed(index, type)};`);
+            this.done.set(index, { code: kept, type });
+        }
+        else if (ts.isPropertyAccessExpression(at)) {
+            const on = skipOuter(at.expression);
+            if (!this.classes.isReference(on))
+                return this.holdStill(on);
+            if (this.stays(on) || this.done.has(on))
+                return;
+            const value = this.expression(on), kept = `purrOf${++this.temps}`;
+            this.ahead(`var ${kept} = ${value.code};`);
+            for (let of = at.expression;; of = of.expression) {
+                this.done.set(of, { ...value, code: kept, strength: undefined });
+                if (of === on)
+                    return;
+            }
+        }
+        else if (this.isGotten(at)) {
+            this.holdStill(at.expression.expression);
+            const map = this.receiver(at.expression.expression).type;
+            if (map.k === "map")
+                this.keptKey(at.arguments[0], map.key);
+        }
+        else if (ts.isCallExpression(at) && this.classes.heldAt(at) === at)
+            this.foundPlace(at);
+    }
+    /** Whether what `e` gives is the same for as long as this method can name it: a constant, `this`, a const. */
+    stays(e) {
+        const at = skipOuter(e);
+        if (isConstant(this.classes, at) || at.kind === ts.SyntaxKind.ThisKeyword || this.staticsAt(at))
+            return true;
+        const made = ts.isIdentifier(at) ? this.checker.getSymbolAtLocation(at)?.valueDeclaration : undefined;
+        if (ts.isIdentifier(at) && at.text === "Math" && !this.find("Math"))
+            return true;
+        return !!made && (ts.isParameter(made) || ts.isBindingElement(made) || ts.isVariableDeclaration(made) && !!(ts.getCombinedNodeFlags(made) & ts.NodeFlags.Const));
+    }
+    /** Whether `e` is the same number, text or truth whatever runs before it's read: `2`, a parameter, a const. */
+    keepsValue(e) {
+        return this.stays(e) && isAll(this.checker.getTypeAtLocation(e), ts.TypeFlags.NumberLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike);
+    }
+    /** A line before the statement being written. */
+    ahead(code) {
+        this.out.line(this.line.indent, code, this.line.node);
+    }
+    /** The list or the Map that what `e` is is in, itself or in one of its elements. */
+    elementOf(e) {
+        for (let at = skipOuter(e);;) {
+            if (ts.isIdentifier(at))
+                return this.find(at.text)?.element;
+            if (ts.isElementAccessExpression(at))
+                return at.expression;
+            if (ts.isCallExpression(at) && this.classes.heldAt(at) === at)
+                return at.expression.expression;
+            if (!ts.isPropertyAccessExpression(at) || this.classes.isReference(at.expression))
+                return undefined;
+            at = skipOuter(at.expression);
+        }
+    }
+    /** Whether a change of what `place` is of is written as a change of the caller's own: only where the Purr says each copy (PURR_SAY_COPIES). */
+    givesBack(place) {
+        if (!saysCopies)
+            return false;
+        let root = skipOuter(place);
+        while (ts.isElementAccessExpression(root) || ts.isPropertyAccessExpression(root))
+            root = skipOuter(root.expression);
+        const symbol = ts.isIdentifier(root) ? this.checker.getSymbolAtLocation(root) : undefined;
+        const param = symbol && this.method.params.find(p => ["list", "map", "set", "struct"].includes(p.type.k) && this.checker.getSymbolAtLocation(p.node.name) === symbol);
+        if (param && !this.taken.has(param.name))
+            this.handedBack.add(param.name); // (One of its own is a name for the same object)
+        return !!param;
+    }
+    /**
+     * `const slot = this.bag.find(...)`, which names an object that a place keeps (Names). False where the match's variable is
+     * a copy, which is written as any other.
+     */
+    nameObject(name, indent, node) {
+        const named = this.named(name);
+        if (!named)
+            return false;
+        const plan = this.ctx.helpers.naming.plan(name), found = this.lookedUp(name);
+        if (plan.how === "copy" && !found)
+            return false;
+        const type = this.checker.getTypeAtLocation(name), struct = this.classes.structOfType(type);
+        const one = struct?.said ?? (this.checker.isArrayType(this.checker.getNonNullableType(type)) ? "list" : "collection");
+        if (plan.how === "renamed") {
+            const key = /^(.*)\.get\((.*)\)$/s.exec(named.of.getText());
+            throw this.refuse("PTS0002", plan.use, `${name.text} names one ${one} and then another (line ${lineOf(plan.by)}), and this line changes the one it names, which the match can't follow. ` +
+                (key ? `Put one there first, and name it after: if (!${key[1]}.has(${key[2]})) ${key[1]}.set(${key[2]}, ...); const ${name.text} = ${named.of.getText()}!;` : `Keep its place in the list in a variable instead, and change it there: let at = 0; ... list[at]!${plan.use.getText().slice(name.text.length)};`));
+        }
+        if (plan.how === "moved")
+            throw this.movedOn(name.text, one, named.of, plan.by, plan.use);
+        if (named.gets)
+            return this.nameGiven(name, named, plan, indent, node);
+        const changes = this.ctx.helpers.naming.changes(name);
+        if (!changes && plan.how === "place" && this.rootLocal(named.of)?.local.given) {
+            // const items = bag.items; of a parameter's, which only reads it: a copy only where it has to be looked for
+            if (callsIn(named.of))
+                return false;
+            this.holdStill(named.of);
+            const value = this.asItIs(named.of);
+            if (value.optional || value.missing)
+                return false;
+            this.checkName(name.text, name);
+            this.scopes[this.scopes.length - 1].set(name.text, { purr: value.code, type: value.type, given: true, ...(value.rounded ? { rounded: true } : {}) });
+            this.because(node, ANOTHER_NAME);
+            return true;
+        }
+        // (const best = sorted[0]!; that only reads the list is right for as long as nothing changes what `sorted` is of)
+        if (!struct && !changes && this.rootLocal(named.of)?.local.shares)
+            this.unchangedFrom(name, this.holdersOf(named.of), blockOf(name));
+        else if (!struct || changes)
+            this.ownRoot(named.of, named.of, struct);
+        const kept = this.keepPlace(named.of), optional = !!kept.there && (this.absentToo(name) || this.asksOf(name)) && (noneIn(type) ?? true), { target: { type: of } } = kept;
+        const whole = this.staysWhole(name, of, named.of);
+        if (plan.how === "own" || plan.how === "copy") {
+            const purr = this.declare(name.text, of, name, whole, false, undefined, optional);
+            if (optional) {
+                const scope = this.scopes[this.scopes.length - 1];
+                // (Asked of what was found, whatever the place has by then)
+                const there = /^\w+ >= 0$/.test(kept.there) ? kept.there : `purrThere${++this.temps}`;
+                if (there !== kept.there)
+                    this.ahead(`bool ${there} = ${kept.there};`);
+                scope.set(name.text, { ...scope.get(name.text), there });
+            }
+            this.out.line(indent, `${plan.how === "own" ? "mut " : ""}${purrType(of)} ${purr} = ${kept.code};`, node);
+            return true;
+        }
+        this.checkName(name.text, name);
+        this.takenBy(name, plan);
+        const { guard, ...target } = kept.target;
+        this.scopes[this.scopes.length - 1].set(name.text, {
+            purr: kept.code, type: of, target: optional || !guard ? target : kept.target, ...(whole ? { rounded: true } : {}),
+            ...(kept.element ? { element: kept.element } : {}), ...(optional ? { optional, there: kept.there } : {}),
+        });
+        this.because(node, ANOTHER_NAME);
+        return true;
+    }
+    /** `let best = this.ps[0]!;`, which names one of a list's objects and then another (NamedPlace.gets), by a variable with the place of the one it has. */
+    nameGiven(name, named, plan, indent, node) {
+        const { expression: on } = named.of, { initializer } = name.parent, at = `purrAt${++this.temps}`;
+        this.ownRoot(named.of, on, undefined);
+        this.holdStill(on);
+        const list = this.receiver(on), target = this.target(on);
+        if (list.type.k !== "list")
+            throw this.refuse("PTS0002", on, `${spoken(list.type)} isn't a list`);
+        this.out.line(indent, `mut int ${at} = ${initializer ? this.placeOf(initializer, list) : "-1"};`, node);
+        this.checkName(name.text, name);
+        this.takenBy(name, plan);
+        const { of: type } = list.type, code = `${target.kind === "plain" ? target.code : list.code}[${at}]`, more = { type, element: "is" };
+        this.scopes[this.scopes.length - 1].set(name.text, {
+            purr: code, type, element: on, at, target: target.kind === "plain" ? { ...target, code: `${target.code}[${at}]`, ...more } : { ...target, field: `${target.field}[${at}]`, ...more },
+            ...(this.absentToo(name) || this.asksOf(name) ? { optional: noneIn(this.checker.getTypeAtLocation(name)) ?? "undefined", there: `${at} >= 0` } : {}),
+        });
+        this.indexes.set(name.parent, { at, there: `${at} >= 0` });
+        return true;
+    }
+    /** Whether the list `name`, one of what `from` has, has whole numbers alone, and gets no other. */
+    staysWhole(name, type, from) {
+        return type.k === "list" && inmost(type).k === "float" && this.whole.list(from) && this.whole.isListKept(name);
+    }
+    /** The variables whose object a statement takes out of the place they name (`taken` of Names). */
+    takings = new Map();
+    /** The line that says where the loop over a copy of a list goes on, after one that takes the one it's at out of that. */
+    stepsBack = new Map();
+    takenBy(name, plan) {
+        if (plan.how === "taken")
+            for (const out of plan.out)
+                this.takings.set(out, [...this.takings.get(out) ?? [], { name: name.text, scope: this.scopes[this.scopes.length - 1] }]);
+    }
+    /** Gives the variable `name` its object on the line before one that takes that out of the place it named until then. */
+    takeOut(name, scope) {
+        const inner = this.scopes.slice(this.scopes.indexOf(scope) + 1).find(s => s.has(name));
+        if (inner && !inner.get(name).taken)
+            throw this.twice(name, this.line.node); // (Another variable has the name here)
+        const { purr: place, type, optional, there } = this.find(name), purr = `purrTaken${++this.temps}`;
+        let had = there;
+        if (had && !/^\w+ >= 0$/.test(had)) {
+            had = `purrThere${this.temps}`;
+            this.ahead(`bool ${had} = ${there};`);
+        }
+        this.ahead(`mut ${purrType(type)} ${purr} = ${place};`);
+        this.scopes[this.scopes.length - 1].set(name, { purr, type, taken: true, ...(optional ? { optional } : {}), ...(had ? { there: had } : {}) });
+    }
+    /** Where in their lists the objects are that a line looks up by a variable (Names.sought), by the variable. */
+    indexes = new Map();
+    /** Keeps where in its list the object is that `name` names, for the lines that look it up: `this.bag.indexOf(slot)`. True where that is what a `find` gives. */
+    lookedUp(name) {
+        const sought = this.ctx.helpers.naming.looksUp(name) ?? this.ctx.helpers.naming.givesPlace(name);
+        if (!sought || this.classes.named(name).gets)
+            return false;
+        if (ts.isCallExpression(sought.of) || pickedBy(sought.of)) {
+            const { at, there } = this.keepPlace(sought.of);
+            this.indexes.set(sought.made, { at: at, there: there });
+            return true;
+        }
+        this.holdStill(sought.of);
+        const { expression: on, argumentExpression } = sought.of, index = this.index(argumentExpression);
+        if (this.ctx.helpers.naming.looksUp(name) || !this.absentToo(name) && !this.asksOf(name))
+            this.indexes.set(sought.made, { at: index, there: "true" });
+        else {
+            const at = `purrAt${++this.temps}`;
+            this.ahead(`int ${at} = ${this.inListAt(index, this.receiver(on))};`);
+            this.indexes.set(sought.made, { at, there: `${at} >= 0` });
+        }
+        return false;
+    }
+    /** `p !== best` of two of one list's objects (Names.same), by where each is there. Null for any other two. */
+    samePlace(node, equal) {
+        const two = this.ctx.helpers.naming.same(node);
+        if (!two)
+            return null;
+        const nones = [node.left, node.right].map(e => noneIn(this.checker.getTypeAtLocation(e)));
+        if (nones[0] && nones[1] && (nones[0] !== nones[1] || nones[0] === "either"))
+            return null; // (null is never undefined)
+        const at = two.map(({ list, made, index }) => made ? this.indexes.get(made)?.at : this.inListAt(this.index(index), this.receiver(list)));
+        return at[0] && at[1] ? beside({ code: at[0], type: INT }, equal ? "==" : "!=", at[1]) : null;
+    }
+    /** What a variable that names an object is refused with where its place may have another before it's last used. */
+    movedOn(name, one, place, by, use) {
+        const list = this.elementOf(place)?.getText() ?? place.getText(), e = skipOuter(place), whole = !this.classes.structAt(use);
+        const again = whole && (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e)) ? `name ${place.getText()} again after it` : `look in ${list} again after it`;
+        return this.refuse("PTS0002", use, `${name} is the ${one} in ${list} itself in TypeScript, and line ${lineOf(by)} ${ts.isAwaitExpression(by) ? "waits, while which other code may move it or take it out" : "may move it or take it out"}, ` +
+            `so the match can't tell which one this line means. Do this before line ${lineOf(by)}, or ${again}.`);
+    }
+    /** Refuses `this.bag.pop()` where a variable has a copy of what it gives, and reads that once it was changed (Havings.changedSince). */
+    notHadStill(out) {
+        const list = out.expression.expression, kept = this.ctx.helpers.naming.holders({ of: list, each: false })[0]?.kept;
+        const had = kept && this.ctx.helpers.having.changedSince(out, kept);
+        if (!had)
+            return;
+        const said = this.classes.structOfType(this.checker.getTypeAtLocation(out))?.said ?? "object";
+        throw this.refuse("PTS0002", had.use, `${had.name.name} may ${had.copied ? "have" : "be"} a copy of the ${said} that ${out.getText()} gives. Use ${had.to ? had.to.name : "what that gives"} instead.`);
     }
     ownReceiver(object) {
         return !this.isInput && (object.kind === ts.SyntaxKind.ThisKeyword && !this.method.isStatic && !this.plain
@@ -2387,17 +3905,17 @@ export class Code {
         return { code: `${this.anyPose(name, "Read", node)}(purrWorld, ${entity})`, type: name === "position" ? VEC3 : QUAT };
     }
     /** Pose target (`this.position` / `this.rotation`) on the current entity: Body when 3D physics-backed, else Transform. */
-    selfPoseTarget(name, node) {
+    selfPoseTarget(name, node, of = this.owner) {
         const type = name === "position" ? VEC3 : QUAT;
-        if (!this.bodyParamName && this.classes.bodyOnSome(this.owner))
-            return this.eitherPose(name, this.self(), node, this.owner);
-        if (this.classes.bodyDimFor(this.owner) === 2)
+        if (!this.bodyParamName && this.classes.bodyOnSome(of))
+            return this.eitherPose(name, this.self(), node, of);
+        if (this.classes.bodyDimFor(of) === 2)
             throw this.body2dPose(node, "Set");
         if (this.bodyParamName && this.classes.physics === 3) {
             this.needs.param(this.bodyParamName, 2);
             return { kind: "plain", code: `${this.purrName(this.bodyParamName)}.${name}`, type };
         }
-        if (this.classes.bodyDimFor(this.owner) === 3) {
+        if (this.classes.bodyDimFor(of) === 3) {
             this.needs.body = 2;
             return { kind: "plain", code: `purrBody.${name}`, type };
         }
@@ -2406,11 +3924,11 @@ export class Code {
                 : this.classes.parenting ? "purrTransform.position" : "purrTransform.localPosition", type };
     }
     /** Pose read (`this.position` / `this.rotation`) on the current entity: Body when physics-backed, else Transform. */
-    selfPoseRead(name, node) {
+    selfPoseRead(name, node, of = this.owner) {
         const type = name === "position" ? VEC3 : QUAT;
-        if (!this.bodyParamName && this.classes.bodyOnSome(this.owner))
-            return this.eitherPoseRead(name, this.self(), node, this.owner);
-        if (this.classes.bodyDimFor(this.owner) === 2) {
+        if (!this.bodyParamName && this.classes.bodyOnSome(of))
+            return this.eitherPoseRead(name, this.self(), node, of);
+        if (this.classes.bodyDimFor(of) === 2) {
             if (name === "rotation")
                 throw this.body2dPose(node, "Read");
             let body = "purrBody";
@@ -2426,7 +3944,7 @@ export class Code {
             this.needs.param(this.bodyParamName, 1);
             return { code: `${this.purrName(this.bodyParamName)}.${name}`, type };
         }
-        if (this.classes.bodyDimFor(this.owner) === 3) {
+        if (this.classes.bodyDimFor(of) === 3) {
             this.needs.body = Math.max(this.needs.body, 1);
             return { code: `purrBody.${name}`, type };
         }
@@ -2490,7 +4008,7 @@ export class Code {
     wheelType(member, node) {
         if (typeof member.type !== "string")
             return member.type;
-        return { k: "struct", of: this.classes.structOfType(this.checker.getTypeAtLocation(node)) };
+        return { k: "struct", of: this.classes.structAt(node) };
     }
     /** `wheel.rpm`, `car.frontLeft.steerAngle`: read of the wheel, as the last step and the code before left it. */
     wheelProperty(wheel, node) {
@@ -2542,7 +4060,7 @@ export class Code {
         const wheel = this.receiver(object);
         const value = this.expression(right, type);
         if (operator === "=")
-            this.notShared(right, value);
+            this.notShared(right, value, false, false);
         else if (!isNumber(type)) {
             throw this.refuse("PTS0002", node, `${operator} only works on numbers. For ${spoken(type)}, assign the result.`);
         }
@@ -2587,7 +4105,7 @@ export class Code {
             this.args(node, 0);
             this.support.add("purrWheelPose");
             return { code: `purrWheelPose(${this.wheelRead(wheel)}, ${this.wheelBody(wheel)})`,
-                type: { k: "struct", of: this.classes.structOfType(this.checker.getTypeAtLocation(node)) } };
+                type: { k: "struct", of: this.classes.structAt(node) } };
         }
         throw this.refuse("PTS0002", callee.name, `Physics3D.WheelCollider has no method ${name}. It has ${WHEEL_METHODS.map(m => `${m}()`).join(", ")}.`);
     }
@@ -2611,84 +4129,137 @@ export class Code {
         this.needs.world = Math.max(this.needs.world, 1);
         return `purrWorld.Get<${PACKAGE}Body>(${this.self()})`;
     }
-    // ------------------------------------------------------------------------------------------------------ agents
-    /** Whether TypeScript has `node` as an agent. */
-    isAgent(node) {
-        if (!this.classes.usesAgent)
-            return false;
+    // ------------------------------------------------------------------------------------------------------ agents, obstacles and links
+    /** Whether TypeScript has `node` as an agent, an obstacle or a link, and which. */
+    navOf(node) {
+        if (!this.classes.usesNav.size)
+            return undefined;
         const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
-        return ownName(this.checker, type.getSymbol()) === "PurrNavMeshAgent";
+        return navNamed(ownName(this.checker, type.getSymbol()));
     }
-    agentMember(name, node) {
-        const member = Object.hasOwn(AGENT_MEMBERS, name) ? AGENT_MEMBERS[name] : undefined;
+    navMember(kind, name, node) {
+        const part = NAV_PARTS[kind], member = Object.hasOwn(part.members, name) ? part.members[name] : undefined;
         if (member)
             return member;
-        if (Object.hasOwn(AGENT_REFUSED, name))
-            throw this.refuse("PTS0002", node.name, `PurrNavMeshAgent.${name} ${AGENT_REFUSED[name]}`);
-        throw this.refuse("PTS0002", node.name, Object.hasOwn(AGENT_METHODS, name) ? `${name} is a method. Call it: ${node.getText()}(${AGENT_METHODS[name].takes?.[0] ?? ""})`
-            : `PurrNavMeshAgent has no field ${name}. It has ${Object.keys(AGENT_MEMBERS).join(", ")}.`);
+        if (Object.hasOwn(part.refused, name))
+            throw this.refuse("PTS0002", node.name, `${part.name}.${name} ${part.refused[name]}`);
+        throw this.refuse("PTS0002", node.name, Object.hasOwn(part.methods, name) ? `${name} is a method. Call it: ${node.getText()}(${part.methods[name].takes?.[0] ?? ""})`
+            : `${part.name} has no field ${name}. It has ${Object.keys(part.members).join(", ")}.`);
     }
-    /** What asks or changes the agent of the entity `code` names, in a function of its own. */
-    agentFunction(name, text, gives, changes, takes) {
-        const [fn, lines] = agentReferenced(name, text, gives, changes, takes);
+    navReadOnly(kind, name, node) {
+        const { name: said, members } = NAV_PARTS[kind], why = members[name].why;
+        return this.refuse("PTS0002", node, `${said}.${name} is read-only.${why ? ` ${why}` : ""}`);
+    }
+    /** What asks or changes the agent, the obstacle or the link of the entity `code` names, in a function of its own. */
+    navFunction(kind, name, text, gives, changes, takes, reads = false) {
+        const [fn, lines] = navReferenced(kind, name, text, gives, changes, takes, reads);
         this.customSupport.set(fn, lines);
         this.needs.world = Math.max(this.needs.world, changes ? 2 : 1);
         return fn;
     }
     /** `agent.speed`, `dog.agent.remainingDistance`: read of this entity's own, which the method has in hand (`Local`), or another's. */
-    agentProperty(agent, node) {
+    navProperty(kind, of, node) {
         if (this.isInput)
             throw this.refuse("PTS0002", node, "An input's sample can only read devices");
-        const name = node.name.text, member = this.agentMember(name, node);
+        const name = node.name.text, member = this.navMember(kind, name, node);
         const text = member.read ?? `{0}.${member.field}`;
-        if ("purr" in agent) {
+        const read = (code) => member.opposite ? not({ code, type: BOOL }) : { code, type: member.type };
+        if (member.support)
+            this.support.add(member.support);
+        if ("purr" in of) {
             if (text.includes("{0}"))
-                this.needs.param(agent.componentParam.tsName, 1);
-            return { code: agentText(text, agent.purr, text.includes("{1}") ? this.self() : ""), type: member.type };
+                this.needs.param(of.componentParam.tsName, 1);
+            return read(navText(text, of.purr, text.includes("{1}") ? this.self() : ""));
         }
         if (text.includes("{1}"))
-            return { code: `${this.agentFunction(name, text, member.type, false)}(purrWorld, ${agent.code})`, type: member.type };
+            return read(`${this.navFunction(kind, name, text, member.type, false)}(purrWorld, ${of.code})`);
         if (text.includes("{0}"))
             this.needs.world = Math.max(this.needs.world, 1);
-        return { code: agentText(text, `purrWorld.Get<${AGENT_COMPONENT}>(${agent.code})`, ""), type: member.type };
+        return read(navText(text, `purrWorld.Get<${NAV_PARTS[kind].component}>(${of.code})`, ""));
     }
-    /** `agent.speed = 5`, `dog.agent.destination = home`, `agent.areaMask |= 1 << 3`. False for what is no agent's. */
-    agentAssignment(left, operator, right, node, indent) {
+    /** Whether every value `given` can have is known here and in `member`'s range. One that's known and isn't is refused, and so is a size of nothing. */
+    navKnown(kind, name, member, given) {
+        if (!member.range && !member.large)
+            return true;
+        const value = this.unwrapConst(given);
+        if (ts.isConditionalExpression(value)) {
+            const yes = this.navKnown(kind, name, member, value.whenTrue);
+            return this.navKnown(kind, name, member, value.whenFalse) && yes;
+        }
+        if (!member.range) {
+            if (this.isNothing(value)) {
+                throw this.refuse("PTS0002", given, `${NAV_PARTS[kind].name}.${name} is ${value.getText()}, so it's in nobody's way. Give it one above 0` +
+                    `${member.type.k === "vec3" ? " each way" : ""}, or turn it off with enabled.`);
+            }
+            return true;
+        }
+        const known = this.classes.enumNumber(value) ?? this.constNumber(value);
+        if (known === null)
+            return false;
+        const { least, most, said } = member.range;
+        if (known < least || known > most) {
+            throw this.refuse("PTS0002", given, `${NAV_PARTS[kind].name}.${name} goes ${said}, and this is ${known}. Use ${known < least ? least : most}.`);
+        }
+        return true;
+    }
+    /** Whether a size is known to be none: a number that isn't above 0, or a Vec3 that's 0 some way. */
+    isNothing(value) {
+        if (value.getText() === "Vec3.zero")
+            return true;
+        if (!ts.isNewExpression(value) || value.expression.getText() !== "Vec3")
+            return (this.constNumber(value) ?? 1) <= 0;
+        return [0, 1, 2].some(i => { const side = value.arguments?.[i]; return !side || this.constNumber(side) === 0; });
+    }
+    /** What sets a member that's a field, at `place`: kept in its range where it isn't `known` to be. */
+    navField(member, place, operator, given, known) {
+        if (!member.range || member.range.asGiven || known)
+            return `${place} ${operator} ${given};`;
+        return `${place} = ${navHeld(member, operator === "=" ? given : `${place} ${operator.slice(0, -1)} (${given})`)};`;
+    }
+    /** `agent.speed = 5`, `dog.agent.destination = home`, `door.obstacle.enabled = false`, `link.activated = open`. False for what is of none of them. */
+    navAssignment(left, operator, right, node, indent) {
         if (!ts.isPropertyAccessExpression(left))
             return false;
         const object = skipOuter(left.expression);
-        if (!this.isAgent(object))
+        const kind = this.navOf(object);
+        if (!kind)
             return false;
         const local = ts.isIdentifier(object) ? this.find(object.text) : undefined;
-        const own = local?.componentParam?.kind === "agent" ? local : undefined;
-        const name = left.name.text, member = this.agentMember(name, left);
+        const own = local?.componentParam?.kind === kind ? local : undefined;
+        const name = left.name.text, member = this.navMember(kind, name, left), { component } = NAV_PARTS[kind];
         if (!member.field && !member.set)
-            throw this.refuse("PTS0002", left.name, `PurrNavMeshAgent.${name} is read-only.`);
-        const agent = own ? null : this.receiver(object);
+            throw this.navReadOnly(kind, name, left.name);
+        if (kind === "obstacle" && name === "carving")
+            this.classes.setsCarving = true;
+        if (kind === "link")
+            this.classes.setsLink.add(name);
+        const other = own ? null : this.receiver(object);
         const value = this.expression(right, member.type);
         if (operator !== "=" && !isNumber(member.type)) {
             throw this.refuse("PTS0002", node, `${operator} only works on numbers. For ${spoken(member.type)}, assign the result.`);
         }
-        const whole = operator === "=" ? this.coerce(value, member.type, right) : this.changeBy(left, operator, right, member.type, value, node);
-        const change = operator.slice(0, -1);
+        let whole = operator === "=" ? this.coerce(value, member.type, right) : this.changeBy(left, operator, right, member.type, value, node);
+        if (member.opposite)
+            whole = turned(whole);
+        const change = operator.slice(0, -1), known = operator === "=" && this.navKnown(kind, name, member, right);
         if (own)
             this.needs.param(own.componentParam.tsName, 2);
         if (own && member.field) {
-            this.out.line(indent, `${own.purr}.${member.field} ${operator} ${whole};`, node);
+            this.out.line(indent, this.navField(member, `${own.purr}.${member.field}`, operator, whole, known), node);
             return true;
         }
         if (own) {
-            const given = change ? `${agentText(member.read, own.purr, this.self())} ${change} (${whole})` : whole;
-            this.out.line(indent, `${agentText(member.set, own.purr, this.self(), given)};`, node);
+            const given = change ? `${navText(member.read, own.purr, this.self())} ${change} (${whole})` : whole;
+            this.out.line(indent, `${navText(member.set, own.purr, this.self(), given)};`, node);
             return true;
         }
         if (member.set) {
-            const given = change ? `purrWorld.Get<${AGENT_COMPONENT}>(${agent.code}).${member.read.replace("{0}.", "")} ${change} (${whole})` : whole;
-            const fn = this.agentFunction(`set_${name}`, member.set, VOID, true, ["to", member.type]);
-            this.out.line(indent, `${fn}(purrWorld, ${agent.code}, ${given});`, node);
+            const given = change ? `${navText(member.read, `purrWorld.Get<${component}>(${other.code})`, "")} ${change} (${whole})` : whole;
+            const fn = this.navFunction(kind, `set_${name}`, member.set, VOID, true, ["to", member.type]);
+            this.out.line(indent, `${fn}(purrWorld, ${other.code}, ${given});`, node);
             return true;
         }
-        // Worked out before the Edit, which has the agent to itself
+        // Worked out before the Edit, which has the component to itself
         const n = ++this.temps;
         let given = whole;
         if (!/^-?[\w.]+$/.test(given)) {
@@ -2696,29 +4267,191 @@ export class Code {
             given = `purrValue${n}`;
         }
         this.needs.world = 2;
-        this.out.line(indent, this.edit(AGENT_COMPONENT, agent.code, `purrEdit${n}`), node);
+        this.out.line(indent, this.edit(component, other.code, `purrEdit${n}`), node);
         this.out.line(indent, "{", null);
-        this.out.line(indent + 1, `purrEdit${n}.${member.field} ${operator} ${given};`, node);
+        this.out.line(indent + 1, this.navField(member, `purrEdit${n}.${member.field}`, operator, given, known), node);
         this.out.line(indent, "}", null);
         return true;
     }
     /** `agent.setDestination(goal)`, `dog.agent.warp(home)`. */
-    agentMethod(agent, name, node, callee) {
-        const method = Object.hasOwn(AGENT_METHODS, name) ? AGENT_METHODS[name] : undefined;
+    navMethod(kind, of, name, node, callee) {
+        const { name: said, members, methods, refused } = NAV_PARTS[kind];
+        const method = Object.hasOwn(methods, name) ? methods[name] : undefined;
         if (!method) {
-            throw this.refuse("PTS0002", callee.name, Object.hasOwn(AGENT_REFUSED, name) ? `PurrNavMeshAgent.${name} ${AGENT_REFUSED[name]}`
-                : Object.hasOwn(AGENT_MEMBERS, name) ? `PurrNavMeshAgent.${name} is no method. Read it: ${callee.getText()}`
-                    : `PurrNavMeshAgent has no method ${name}. It has ${Object.keys(AGENT_METHODS).join(", ")}.`);
+            throw this.refuse("PTS0002", callee.name, Object.hasOwn(refused, name) ? `${said}.${name} ${refused[name]}`
+                : Object.hasOwn(members, name) ? `${said}.${name} is no method. Read it: ${callee.getText()}`
+                    : `${said} has no method ${name}. ${Object.keys(methods).length ? `It has ${Object.keys(methods).join(", ")}.` : `Set its fields: ${Object.keys(members).filter(m => !members[m].why).join(", ")}.`}`);
         }
         if (this.isInput)
             throw this.refuse("PTS0002", node, "An input's sample can only read devices");
         const [given] = this.args(node, method.takes ? 1 : 0).map(a => this.typed(a, method.takes[1]));
-        if ("purr" in agent) {
-            this.needs.param(agent.componentParam.tsName, 2);
-            return { code: agentText(method.call, agent.purr, method.call.includes("{1}") ? this.self() : "", given), type: method.gives };
+        if ("purr" in of) {
+            this.needs.param(of.componentParam.tsName, method.reads ? 1 : 2);
+            return { code: navText(method.call, of.purr, method.call.includes("{1}") ? this.self() : "", given), type: method.gives };
         }
-        const fn = this.agentFunction(name, method.call, method.gives, true, method.takes);
-        return { code: `${fn}(${["purrWorld", agent.code, ...given === undefined ? [] : [given]].join(", ")})`, type: method.gives };
+        const fn = this.navFunction(kind, name, method.call, method.gives, true, method.takes, method.reads);
+        return { code: `${fn}(${["purrWorld", of.code, ...given === undefined ? [] : [given]].join(", ")})`, type: method.gives };
+    }
+    /**
+     * A new obstacle, `Navigation.Obstacle { ... }`: what its options say, and `over` them what a spawn's do. Its size is said one
+     * way, and one that says no shape is round where that is by a radius, and else a box.
+     */
+    obstacleMade(options, over = new Map()) {
+        const { component, members } = NAV_PARTS.obstacle;
+        const merged = new Map([...options, ...over]), sizes = new Map();
+        for (const given of [options, over]) {
+            const twice = given.has("size") ? given.get("radius") ?? given.get("height") : undefined;
+            if (twice)
+                throw this.refuse("PTS0002", twice, "This obstacle is given its size twice. Give it size for a box, or radius and height for a round one.");
+            if (given.has("size"))
+                sizes.clear(); // All of what it was
+            for (const by of ["size", "radius", "height"])
+                if (given.has(by))
+                    sizes.set(by, given.get(by));
+        }
+        const fields = [];
+        if (!merged.has("shape") && (over.has("size") || over.has("radius") ? over : options).has("radius"))
+            fields.push("shape = Navigation.ObstacleShape.Round");
+        for (const [name, expr] of merged) {
+            const { type, field } = this.navOption("obstacle", name, expr);
+            if (field)
+                fields.push(`${field} = ${this.typed(expr, type)}`);
+        }
+        let made = fields.length ? `${component} { ${fields.join(", ")} }` : component;
+        for (const [name, expr] of sizes) {
+            const [fn] = OBSTACLE_SIZES[name];
+            this.support.add(fn);
+            this.navKnown("obstacle", name, members[name], expr);
+            made = `${fn}(${componentValue(made)}, ${this.typed(expr, members[name].type)})`;
+        }
+        return made;
+    }
+    /** The member that a new obstacle or link is given by the option `name`. */
+    navOption(kind, name, expr) {
+        const { name: said, members, options, refused } = NAV_PARTS[kind];
+        if (options.includes(name)) {
+            const member = members[name], value = namesNone(member.type) || !noneIn(this.checker.getTypeAtLocation(expr)) ? null : this.expression(expr, member.type);
+            if (value?.optional || value?.missing) {
+                throw this.refuse("PTS0002", expr, `${expr.getText()} can be ${noneOf(value) === "undefined" ? "undefined" : "null"}. Say what ${name} is then, like ${expr.getText()} ?? ${member.type.k === "vec3" ? "Vec3.zero" : member.type.k === "bool" ? "true" : "1"}.`);
+            }
+            return member;
+        }
+        if (Object.hasOwn(members, name))
+            throw this.navReadOnly(kind, name, expr);
+        throw this.refuse("PTS0002", expr, Object.hasOwn(refused, name) ? `${said}.${name} ${refused[name]}` : `${said} has no option ${name}. It has ${options.join(", ")}.`);
+    }
+    /** What a new link is like, `Navigation.LinkInfo { ... }`. `later`: it's one of defineEntity's, whose ends the game's code may set after it's spawned. */
+    linkMade({ options: merged, whole }, given, later = false) {
+        const said = [...merged].map(([name, expr]) => {
+            const member = this.navOption("link", name, expr);
+            this.navKnown("link", name, member, expr);
+            return { name, expr, member };
+        });
+        if (whole) {
+            if (!said.length)
+                return whole;
+            const [fn, lines] = linkFrom(said);
+            this.customSupport.set(fn, lines);
+            return `${fn}(${[whole, ...said.map(({ expr, member }) => this.typed(expr, member.type))].join(", ")})`;
+        }
+        const fields = said.filter(({ member }) => member.field).map(({ expr, member }) => {
+            const value = this.typed(expr, member.type);
+            return `${member.field.replace("info.", "")} = ${member.opposite ? turned(value) : value}`;
+        });
+        const area = merged.get("area"), cost = merged.get("costModifier");
+        const wrong = (at, why, unless) => {
+            if (!later)
+                throw this.refuse("PTS0004", at, why);
+            this.classes.linkAsks.set(at, { why, unless });
+        };
+        for (const [point, transform, does] of LINK_ENDS) {
+            const at = merged.get(point), other = merged.get(transform);
+            if (!at || at.parent.parent !== other?.parent.parent)
+                continue; // (A spawn's own goes before what defineEntity has, or a const)
+            const type = this.checker.getTypeAtLocation(other);
+            if (type === this.checker.getNonNullableType(type))
+                wrong(at, `${point} does nothing here: the link ${does} at the ${transform}. Remove one of the two.`, [transform]);
+        }
+        const place = (name) => merged.has(name) ? this.constVec3(merged.get(name))?.join() : "0,0,0";
+        if (!merged.has("startTransform") && !merged.has("endTransform") && place("startPoint") !== undefined && place("startPoint") === place("endPoint")) {
+            wrong(merged.get("endPoint") ?? merged.get("startPoint") ?? given, merged.has("startPoint") || merged.has("endPoint")
+                ? "This link begins where it leads, so it's no way to anywhere. Give it a startPoint and an endPoint in two places."
+                : "This link has no ends, so it's no way to anywhere. Give it an endPoint, in its entity's own space, like endPoint: new Vec3(0, 0, 3), and a startPoint where it doesn't begin at the entity.", ["startPoint", "endPoint", "startTransform", "endTransform"]);
+        }
+        const knownArea = area ? this.constNumber(area) : 0, knownCost = cost ? this.constNumber(cost) : -1;
+        if (knownArea !== null && knownCost !== null)
+            return linkInfo(fields, knownArea, knownCost < 0 ? undefined : this.typed(cost, FLOAT));
+        this.support.add("purrLinkWith");
+        return `purrLinkWith(${linkInfo(fields)}, ${area ? this.typed(area, INT) : "0"}, ${cost ? this.typed(cost, FLOAT) : "-1.0"})`;
+    }
+    /** Notes the settings that are only a hole's, of an obstacle that nothing says cuts one: they do nothing unless the game turns `carving` on somewhere. */
+    carvingAsked(options) {
+        for (const name of CARVING_OPTIONS)
+            if (options.has(name))
+                this.classes.carvingAsks.set(options.get(name), name);
+    }
+    /** The settings `given` writes out, as `Navigation.setObstacle` and `Navigation.setLinks` take them: there, in a const at the top of a file, or in a `new PurrNavMeshObstacle`. Null for any other. */
+    settingsOf(kind, given) {
+        const into = { options: new Map() };
+        return this.settingsRead(kind, given, into) ? into : null;
+    }
+    settingsRead(kind, given, into) {
+        const value = skipOuter(given), made = this.newNav(value) === kind, from = made ? value.arguments?.[0] : value;
+        if (made)
+            this.effects?.wrote(value); // Its settings are read here, each held to account by itself
+        if (!from)
+            return true;
+        const named = skipOuter(from), object = ts.isIdentifier(named) && this.find(named.text) ? undefined : this.classes.constantObject(from);
+        if (!object && made)
+            this.settingsWhole(kind, from, into);
+        if (!object)
+            return made;
+        for (const p of object.properties) {
+            if (ts.isSpreadAssignment(p)) {
+                if (!this.settingsRead(kind, p.expression, into))
+                    this.settingsWhole(kind, p.expression, into);
+            }
+            else if ((ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name))
+                into.options.set(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name);
+            else
+                throw this.refuse("PTS0002", p, `Name each setting of the ${kind}, like ${{ agent: "speed: 5", obstacle: "radius: 0.5", link: "width: 2" }[kind]}`);
+        }
+        return true;
+    }
+    /** A link's settings the code keeps, `this.jump`: each of them, over what's said before. */
+    settingsWhole(kind, node, into) {
+        const value = kind === "link" ? this.expression(node, LINK_SETTINGS) : null;
+        if (value?.type.k !== "linkSettings" && value?.type.k !== "link")
+            throw this.settingsUnread(kind, node);
+        into.options.clear();
+        into.whole = this.coerce(value, LINK_SETTINGS, node);
+    }
+    /** Whether `node` makes an obstacle or a link, whose settings are a value: `new PurrNavMeshObstacle({ ... })`. */
+    isNewSettings(node) {
+        const made = this.newNav(node);
+        return made === "obstacle" || made === "link";
+    }
+    /** Which of them `node` makes: `new PurrNavMeshLink({ ... })`. */
+    newNav(node) {
+        return ts.isNewExpression(node) ? navNamed(ownName(this.checker, this.checker.getSymbolAtLocation(node.expression))) : undefined;
+    }
+    settingsUnread(kind, node) {
+        const like = { agent: "{ speed: 5 }", obstacle: "{ size: new Vec3(2, 2, 0.3), carving: true }", link: "{ endPoint: new Vec3(0, 4, 1), width: 2 }" }[kind];
+        return this.refuse("PTS0002", node, `Write the ${kind}'s settings here, like ${like}, or in a const at the top of a file.`);
+    }
+    /** The settings of an obstacle, a link or a list of links that a variable with no type starts from, where what's done with `name` asks for them. */
+    settingsNamed(name, init) {
+        const made = this.newNav(init);
+        if (made)
+            return made === "obstacle" ? OBSTACLE_SETTINGS : made === "link" ? LINK_SETTINGS : null;
+        const written = (e) => ts.isConditionalExpression(e) ? written(skipOuter(e.whenTrue)) || written(skipOuter(e.whenFalse))
+            : ts.isObjectLiteralExpression(e) || ts.isArrayLiteralExpression(e);
+        if (!written(init))
+            return null;
+        const symbol = this.checker.getSymbolAtLocation(name);
+        const asked = (node) => ts.isIdentifier(node) && node !== name && node.text === name.text && this.checker.getSymbolAtLocation(node) === symbol
+            ? this.classes.settingsAsked(this.checker.getContextualType(node)) ?? undefined : ts.forEachChild(node, asked);
+        return asked(blockOf(name)) ?? null;
     }
     /** A new wheel, `Box3D.Wheel { ... }`: what defineEntity says of it, then what spawn does, a curve's or a spring's field by field. */
     wheelComponent(ent, slot, over, body) {
@@ -2813,13 +4546,15 @@ export class Code {
         if (found)
             return found;
         if (this.tree.isLocal(name, cls)) {
-            throw this.refuse("PTS0002", node, `${cls.name}.${name} is @local. Use it in a @view method.`);
+            throw this.refuse("PTS0002", node, this.pagesOwn(cls, name) ?? `${cls.name}.${name} is @local. Use it in a @view method.`);
         }
         if (name === "owner" || name === "isOwner" || name === "alive") {
             throw this.refuse("PTS0002", node, name === "owner"
                 ? "owner is read-only. Use giveOwnership(player), removeOwnership() or spawn({ owner })."
                 : `${name} is read-only`);
         }
+        if (this.classes.refusedField(cls, name))
+            throw new Refused();
         throw this.refuse("PTS0002", node, `${cls.name} has no simulated field ${name}`);
     }
     // ---------------------------------------------------------------------------------------------------- expressions
@@ -2834,7 +4569,7 @@ export class Code {
             const both = joined(this.condition(at.left), at.operatorToken.getText(), this.condition(at.right), BOOL);
             return at === node ? both : { code: `(${both.code})`, type: BOOL };
         }
-        return this.truth(node, this.expression(node, BOOL), true);
+        return this.hasMethod(node) ?? this.truth(node, this.asItIs(node, BOOL), true);
     }
     /** Whether a value is what JavaScript takes for true (`names`), or that it isn't. */
     truth(node, value, names) {
@@ -2847,13 +4582,22 @@ export class Code {
         }
         const op = names ? "!=" : "==";
         // A value or nothing (`if (p)`): whether it has one, where TypeScript's truth is that too
-        if (value.optional && value.type.k !== "bool" && value.type.k !== "text" && !isNumber(value.type))
-            return beside(value, op, "null");
+        if (value.optional && !["bool", "text"].includes(value.type.k) && !isNumber(value.type) && !isEnum(value.type))
+            return this.isNone(value, !names);
         if (!value.optional) {
             switch (value.type.k) {
                 case "entity": return this.namesOne(node, value, names);
                 case "int": return beside(value, op, "0");
-                case "enum": return beside(counted(value), op, "0");
+                case "float": { // (NaN is as false as 0)
+                    this.support.add("purrTrue");
+                    const is = { code: `purrTrue(${value.code})`, type: BOOL };
+                    return names ? is : not(is);
+                }
+                case "enum":
+                case "navPathStatus":
+                case "navAvoidance":
+                case "navObstacleShape":
+                case "behaviorStatus": return beside(counted(value), op, "0");
                 case "text": return beside(value, op, "\"\"");
                 case "struct":
                     if (value.type.of.family)
@@ -2861,46 +4605,94 @@ export class Code {
                     break;
                 case "rayHit": return beside({ code: `${held(value, STRENGTH["."])}.entity`, type: value.type }, op, "default");
                 case "wheel":
-                case "agent": return beside(value, op, "default");
+                case "agent":
+                case "obstacle":
+                case "link": return beside(value, op, "default");
                 case "bool": return names ? value : not(value);
             }
         }
         if (value.optional) {
-            throw this.refuse("PTS0002", node, `${node.getText()} may be undefined, and is false in a condition where it's ${value.type.k === "bool" ? "false" : value.type.k === "text" ? "\"\"" : "0"} too. ` +
-                `Say which is meant: ${node.getText()} !== undefined, or give what it is then with ??.`);
+            // 0, "" and false are as false as nothing is
+            const zero = zeroOf(value.type), or = STRENGTH["??"];
+            return this.truth(node, value.there ? { code: `(${value.there} ? ${value.code} : ${zero})`, type: value.type }
+                : { code: `${held(value, or + 1)} ?? ${zero}`, type: value.type, strength: or }, names);
         }
+        if (this.always(node, value.type))
+            return this.known(node, value, names); // A list, a vector, an object
+        if (value.type.k === "player" || this.unsetSaid(node, value.type))
+            throw this.neverNone(node, value.type, "null", names ? "!==" : "===");
         throw this.refuse("PTS0002", node, `A condition must be a boolean, and this is ${spoken(value.type)}. Compare it, like x !== 0 or other !== null.`);
+    }
+    /** Whether `node` names a method its object has, `if (state.exit) state.exit();`: one always has its class's. Null where it names none. */
+    hasMethod(node) {
+        const at = skipOuter(node), symbol = ts.isPropertyAccessExpression(at) ? this.checker.getSymbolAtLocation(at.name) : undefined;
+        if (!symbol || !(symbol.flags & ts.SymbolFlags.Method) || symbol.valueDeclaration?.getSourceFile().isDeclarationFile)
+            return null;
+        const { expression: of, name } = at, runs = this.classes.plainRuns(name);
+        if (runs?.missing) {
+            const on = this.expression(of);
+            if (on.type.k === "struct" && on.type.of.family)
+                return this.isKind(on, on.type.of, runs.cases.flatMap(c => c.kinds));
+        }
+        return symbol.flags & ts.SymbolFlags.Optional || !this.placed(of) ? null : { code: "true", type: BOOL };
+    }
+    /** Whether a value that may be missing is (`none`), or isn't. */
+    isNone(value, none) {
+        if (!value.there)
+            return beside(value, none ? "==" : "!=", "null");
+        const there = { code: value.there, type: BOOL, strength: value.there.endsWith(">= 0") ? STRENGTH[">="] : STRENGTH["."] };
+        return none ? not(there) : there;
     }
     /**
      * What `node` before a dot, a bracket or a call is, its code tight enough for one: `(near ? a : b).hp`. The
      * parentheses TypeScript has there were for its own reading, and are put again where Purr's needs them.
      */
     receiver(node) {
-        const value = this.expression(node);
+        if (asksBefore(node)) {
+            const at = skipOuter(node);
+            if (ts.isElementAccessExpression(at) && !this.steadily(at) && !this.mayNotRun(at) && this.first(at))
+                this.holdStill(at); // this.rows[this.next()]?.length
+            this.ask(node);
+        }
+        let value = this.expression(node);
         if (value.missing)
             throw this.mayBeUndefined(node);
+        if (value.optional && asksBefore(node))
+            value = found(value); // `this.path?.length`: the chain asks whether there is one (chained)
         return value.strength === undefined ? value : { ...value, code: held(value, STRENGTH["."]), strength: undefined };
     }
-    /** `target?.armed` where a value is taken: a bool that is false where there is no target, a reference that names none. Of any other, the match has no undefined to keep. */
-    settled(value, node) {
+    /** `target?.armed` where a value is taken: a bool that is false where there is no target, a reference that names none. Any other keeps that there is none only in a variable (`named`). */
+    settled(value, node, named = false) {
         if (!value.missing)
             return value;
-        const { type } = value;
-        if (type.k !== "bool" && type.k !== "entity")
+        const { type, missing: { value: of, tests, once } } = value;
+        if (type.k === "bool" && !named || type.k === "entity")
+            return { ...value, missing: undefined };
+        if (!named || !orNone(type, "undefined"))
             throw this.mayBeUndefined(node);
-        return { ...value, missing: undefined };
+        if (once)
+            throw this.inConstFirst(once); // const hp = target?.hp
+        return { code: `(${allOf(tests).code} ? ${of.code} : null)`, type, optional: noneOf(value) };
     }
     /** What a chain that may find nothing is refused with, where the match needs what it gives. */
     mayBeUndefined(node) {
         const chain = skipOuter(node), family = this.familyIn(chain);
         return this.refuse("PTS0002", node, `This is undefined where there is no ${family ?? "object to read"}. Give what it is then, ${node.getText()} ?? ..., or check for null first.`);
     }
+    /** ...what `node` is, where it's a list, a Map or a Set: `this.rows.get(1)!` is one that is there. */
+    beforeDot(node) {
+        const object = skipOuter(node);
+        while (ts.isParenthesizedExpression(node))
+            node = node.expression; // skipOuter takes the ! off too
+        const told = ts.isNonNullExpression(node), value = this.receiver(told && (this.isList(node) || this.isMap(node) || this.isSet(node)) ? node : object);
+        return told && value.optional && value.type.k !== "struct" ? this.receiver(node) : value;
+    }
     expression(node, want) {
-        if (!this.worker)
-            return this.expressionOf(node, want);
         // What a statement reached before this (an assignment's target) is the statement's to say
-        const before = this.needs.reached();
-        const value = this.expressionOf(node, want);
+        const before = !this.worker || this.needs.reached();
+        const value = this.effect(node, () => this.expressionOf(node, want));
+        if (!this.done.has(node))
+            this.made.set(node, value);
         if (!before)
             this.alone(node);
         return value;
@@ -2909,6 +4701,40 @@ export class Code {
         const known = this.done.get(node);
         if (known)
             return known;
+        const none = nothing(node);
+        if (want?.k === "maybe")
+            this.ask(node); // (Where it goes may have none, so a none is not to be a zero there)
+        if (want?.k === "maybe" && ts.isNonNullExpression(node))
+            return this.expression(node.expression, want); // `const name: string | undefined = this.names[i]!`
+        if (none && want?.k === "maybe")
+            return { code: "null", type: want.of, optional: none };
+        if (none === "undefined" && want && namesNone(want))
+            return { code: want.k === "struct" ? `${want.of.name} { }` : "default", type: want };
+        // (What is written in one of these is written in the place itself)
+        if (want?.k === "maybe" && !ts.isParenthesizedExpression(node) && !ts.isAsExpression(node) && !ts.isSatisfiesExpression(node)
+            && !ts.isConditionalExpression(node) && !isEitherOf(node)) {
+            want = want.of;
+            if (ts.isElementAccessExpression(node))
+                this.ask(node); // this.best = this.items[i], which is undefined past its end
+        }
+        if (want?.k === "obstacleSettings" || want?.k === "linkSettings") {
+            const type = want, kind = type.k === "linkSettings" ? "link" : "obstacle", its = skipOuter(node);
+            const made = () => {
+                const given = this.settingsOf(kind, node);
+                if (given && kind === "link")
+                    return { code: this.linkMade(given, node), type };
+                if (given && !given.options.has("carving"))
+                    this.carvingAsked(given.options);
+                return given && { code: componentValue(this.obstacleMade(given.options)), type };
+            };
+            let up = its.parent;
+            while (skipOuter(up) === its)
+                up = up.parent;
+            // (what one of the engine's own calls is given is that call's to put in turn)
+            const is = this.isNewSettings(its) && !(ts.isCallExpression(up) && this.givenCall(up)) ? this.inTurn(its, type, () => made()) : made();
+            if (is)
+                return is;
+        }
         switch (node.kind) {
             case ts.SyntaxKind.NumericLiteral: return this.number(node.text, node, want);
             case ts.SyntaxKind.TrueKeyword: return { code: "true", type: BOOL };
@@ -2936,7 +4762,6 @@ export class Code {
             return { ...inner, code: `(${inner.code})`, strength: undefined };
         }
         if (ts.isAwaitExpression(node)) {
-            this.pendingSpawns.clear();
             if (this.worker)
                 throw this.workerAwait(node);
             if (!this.method.isAsync) {
@@ -2952,13 +4777,15 @@ export class Code {
                     if (asyncCall.type.k === "void") {
                         throw this.refuse("PTS0002", node, "This async method returns nothing. Await it on its own line.");
                     }
-                    return { code: `(await ${asyncCall.code})`, type: asyncCall.type };
+                    return this.read(node, { code: `(await ${asyncCall.code})`, type: asyncCall.type, ...(asyncCall.rounded ? { rounded: true } : {}) });
                 }
             }
             throw this.refuse("PTS0002", node, "Simulated code can only await Match.wait(seconds), Match.nextTick() or an async simulated method");
         }
         if (ts.isNonNullExpression(node)) {
-            const innerExpr = skipOuter(node.expression);
+            const innerExpr = skipOuter(node.expression), done = this.done.get(innerExpr);
+            if (done)
+                return done;
             if (ts.isCallExpression(innerExpr) && ts.isPropertyAccessExpression(innerExpr.expression)
                 && innerExpr.expression.name.text === "get" && this.isMap(innerExpr.expression.expression)) {
                 const map = this.receiver(innerExpr.expression.expression);
@@ -2970,41 +4797,38 @@ export class Code {
             }
             const inner = this.expression(node.expression, want);
             if (inner.optional)
-                return { code: `${held(inner, STRENGTH["."])}!`, type: inner.type };
+                return found(inner);
             return this.settled(inner, node.expression);
         }
         if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
             // `[] as number[]`: a list says its type so where nothing around it does
-            const list = !want && ts.isAsExpression(node) && ts.isArrayLiteralExpression(skipOuter(node.expression));
+            const list = !want && ts.isAsExpression(node) && ts.isArrayLiteralExpression(skipOuter(node.expression)) && !ts.isConstTypeReference(node.type);
             return this.expression(node.expression, list ? this.classes.typeOfNode(node.type, node.type) ?? undefined : want);
         }
         if (ts.isIdentifier(node))
-            return this.identifier(node, want);
+            return this.read(node, this.identifier(node, want));
         if (ts.isPropertyAccessExpression(node)) {
             this.askOnce(node);
-            return this.chained(node, this.property(node));
+            return this.chained(node, this.read(node, this.property(node, want)));
         }
         if (ts.isCallExpression(node)) {
             this.askOnce(node);
-            return this.chained(node, this.call(node, want));
+            return this.chained(node, this.read(node, this.inTurn(node, want)));
         }
         if (ts.isNewExpression(node))
-            return this.construct(node, want);
+            return this.inTurn(node, want);
         if (ts.isBinaryExpression(node))
             return this.binary(node, want);
         if (ts.isPrefixUnaryExpression(node))
             return this.prefix(node, want);
         if (ts.isConditionalExpression(node)) {
-            const condition = held(this.condition(node.condition), STRENGTH["?"] + 1), strength = STRENGTH["?"];
-            const a = this.expression(node.whenTrue, want);
-            const b = this.expression(node.whenFalse, want ?? a.type);
-            const type = this.common(a, b, node);
-            if (type.k === "entity") {
-                const both = this.eitherEntity(a, b, type);
-                return { code: `${condition} ? ${this.arm(a, both, node.whenTrue)} : ${this.arm(b, both, node.whenFalse)}`, type: both, strength };
-            }
-            return { code: `${condition} ? ${this.operand(a, type, node.whenTrue)} : ${this.operand(b, type, node.whenFalse)}`,
-                type, strength, rounded: type.k === "float" && isWhole(a) && isWhole(b) };
+            const condition = held(this.condition(node.condition), STRENGTH["?"] + 1);
+            // near ? 3 : null: what the other side is says what may be missing here
+            const none = want ? undefined : nothing(node.whenTrue), beside = (other, e) => nothing(e) ? orNone(other.type, nothing(e)) ?? other.type : other.type;
+            const last = none ? this.expression(node.whenFalse) : null;
+            const a = this.expression(node.whenTrue, last ? beside(last, node.whenTrue) : want);
+            const b = last ?? this.expression(node.whenFalse, want ?? beside(a, node.whenFalse));
+            return this.oneOf(node, condition, [node.whenTrue, a], [node.whenFalse, b], want);
         }
         if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
             if (isWordType(want)) {
@@ -3019,7 +4843,7 @@ export class Code {
             // Joined as + joins: the head first, so the first value joins text
             const parts = [this.textLiteral(node.head.text, node.head).code];
             for (const span of node.templateSpans) {
-                parts.push(`(${this.asText(this.expression(span.expression), span.expression).code})`);
+                parts.push(`(${this.textShown(span.expression).code})`);
                 if (span.literal.text)
                     parts.push(this.textLiteral(span.literal.text, span.literal).code);
             }
@@ -3031,27 +4855,134 @@ export class Code {
         if (ts.isArrayLiteralExpression(node))
             return this.listLiteral(node, want);
         if (ts.isElementAccessExpression(node))
-            return this.element(node);
+            return this.chained(node, this.element(node, want));
         if (ts.isObjectLiteralExpression(node))
             return this.structLiteral(node, want);
-        if (ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) {
-            throw this.refuse("PTS0002", node, "Put ++ and -- on their own line in simulated code");
-        }
+        if (ts.isPostfixUnaryExpression(node))
+            return this.stepped(node);
         throw this.refuse("PTS0002", node, "This isn't supported in simulated code");
+    }
+    /** What a place that may have no value is read as: its value where TypeScript knows there is one, else one that may be missing. */
+    read(node, value) {
+        if (value.type.k !== "maybe")
+            return value;
+        const { of: type, none: optional } = value.type;
+        return this.unsure.has(node) || this.absentToo(node) ? { ...value, type, optional } : found({ ...value, type });
+    }
+    /**
+     * `node` where whether it has a value is asked (`this.best === undefined`, `this.best ?? 0`, `if (this.best)`): as one
+     * that may have none, whatever TypeScript has it be. It takes `this.best = 3; this.reset(); this.best` for a 3 still.
+     */
+    asItIs(node, want) {
+        node = unsaid(node);
+        this.ask(node);
+        return this.expression(node, want);
+    }
+    ask(node) {
+        while (ts.isParenthesizedExpression(node))
+            node = node.expression;
+        this.unsure.add(node);
+    }
+    /** `value` for a place that may have none. */
+    orNothing(value, type, node, least) {
+        if (value.code === "null")
+            return "null";
+        if (value.missing) {
+            const { value: of, tests, once } = value.missing;
+            if (once)
+                throw this.inConstFirst(once);
+            return `(${allOf(tests).code} ? ${of.optional ? this.orNothing(of, type, node, STRENGTH["?"] + 1) : this.coerce(of, type.of, node, STRENGTH["?"] + 1)} : null)`;
+        }
+        if (!value.optional) {
+            // `default` would be none here, and an empty list or noPlayer is a value
+            const code = this.coerce(value, type.of, node, least);
+            if (code !== "default")
+                return code;
+            const zero = typedZero(type.of);
+            if (!zero)
+                this.support.add("purrZero");
+            return zero ?? `purrZero<${purrType(type.of)}>()`;
+        }
+        if (!value.there && sameType(value.type, type.of))
+            return held(value, least);
+        if (!this.steadily(node))
+            throw this.inConstFirst(node);
+        return `(${this.isNone(value, false).code} ? ${this.coerce(found(value), type.of, node, STRENGTH["?"] + 1)} : null)`;
+    }
+    /** Whether `node` can be worked out twice: it has no call in it but a Map's `get` and `has`, and Math's own. */
+    steadily(node) {
+        const calls = (n) => !this.done.has(n) && (ts.isNewExpression(n) || !!writes(n)
+            || ts.isCallExpression(n) && !isCalmRead(n) && !(ts.isPropertyAccessExpression(n.expression) && (["get", "has"].includes(n.expression.name.text) && this.isMap(n.expression.expression)
+                || n.expression.name.text !== "random" && n.expression.expression.getText() === "Math" && !this.find("Math")) && !callsThreeMath(this.checker, n))
+            || ts.isPropertyAccessExpression(n) && runsAsRead(n)
+            || !!ts.forEachChild(n, calls));
+        return !calls(node);
+    }
+    /** A value that may be missing, with what asks whether it is, as a chain's has. */
+    asked(value, node) {
+        if (!value.optional)
+            return value;
+        const { type } = value, missing = { value: found(value), tests: [this.isNone(value, false).code], none: noneOf(value), once: this.steadily(node) ? undefined : node };
+        return { code: value.code, type, missing };
+    }
+    /** What TypeScript has `node`, a name or a call, be where it has no value, whatever it knows of it here. */
+    declaredNone(node) {
+        const at = skipOuter(node), name = ts.isIdentifier(at) ? at : ts.isPropertyAccessExpression(at) ? at.name : null;
+        const symbol = name && this.checker.getSymbolAtLocation(name);
+        return noneIn(symbol ? this.checker.getTypeOfSymbol(symbol) : this.checker.getTypeAtLocation(at));
+    }
+    /** Refuses `one === null` of what is undefined where it has no value, and the other way round: never true in TypeScript. */
+    asksRight(node, one, none, asked) {
+        const op = node.operatorToken.kind, equal = op === ts.SyntaxKind.EqualsEqualsEqualsToken, text = one.getText();
+        if (none === asked || !equal && op !== ts.SyntaxKind.ExclamationEqualsEqualsToken)
+            return;
+        throw this.refuse("PTS0002", node, none === "either" ? `${text} can be null or undefined, and the match can't tell which. Use ${asks(none, equal)}.`
+            : `${text} is ${none} when empty, never ${asked}. Use ${asks(none, equal)}.`);
     }
     // ---------------------------------------------------------------------------------------------------- text and lists
     /** Whether TypeScript says `node` is an array: a list, where the match has one. */
     isList(node) {
-        return this.checker.isArrayType(this.checker.getTypeAtLocation(node));
+        const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+        return this.checker.isArrayType(type) || (type.isUnion() ? type.types : [type]).every(t => this.checker.isTupleType(t)) && (this.isWrittenList(node) || !!this.classes.outside.root(node)
+            || ts.isIdentifier(node) && this.find(node.text)?.type.k === "list"); // (`for (const shape of SHAPES)`, each of its own length)
+    }
+    /** What to write where a loop over `list` can't take each item apart as `pattern` does. */
+    notApart(pattern, list) {
+        let root = bare(list);
+        while (ts.isCallExpression(root) && ts.isPropertyAccessExpression(root.expression) && REORDERS.has(root.expression.name.text))
+            root = bare(root.expression.expression);
+        const pairs = mapCopied(root);
+        if (pairs?.mode === "entries" && this.isMap(pairs.target))
+            return noPairs(root, pairs.target);
+        const names = pattern.elements.flatMap(e => ts.isBindingElement(e) && ts.isIdentifier(e.name) ? [e.name.text] : []), of = this.checker.getIndexTypeOfType(this.checker.getNonNullableType(this.checker.getTypeAtLocation(list)), ts.IndexKind.Number);
+        const rest = pattern.elements.findIndex(e => ts.isBindingElement(e) && !!e.dotDotDotToken), [first] = pattern.elements, from = names.includes("item") ? "one" : "item";
+        if (ts.isArrayBindingPattern(pattern) && of && (of.isUnion() ? of.types : [of]).every(t => this.checker.isTupleType(t)) && rest < 0) {
+            return `Each item of ${list.getText()} holds values of different types. Write it as an object: { ${names.map(n => `${n}: ...`).join(", ")} }.`;
+        }
+        const key = first && ts.isBindingElement(first) ? first.propertyName ?? first.name : null, read = !key ? "" : ts.isComputedPropertyName(key) ? key.getText() : ts.isIdentifier(key) ? `.${key.text}` : `[${key.getText()}]`;
+        return `for ... of can't take ${pattern.getText()} apart. Write const ${from}, and read ${from}${ts.isObjectBindingPattern(pattern) ? read : rest >= 0 ? `.slice(${rest})` : "[0]"} in the loop.`;
+    }
+    /** Whether `node` is `[4, 6, 9] as const`, or a variable made with one. */
+    isWrittenList(node) {
+        let e = skipOuter(node);
+        while (ts.isAsExpression(e) || ts.isSatisfiesExpression(e))
+            e = skipOuter(e.expression);
+        if (ts.isArrayLiteralExpression(e))
+            return true;
+        const made = ts.isIdentifier(e) ? this.checker.getSymbolAtLocation(e)?.valueDeclaration : undefined;
+        return !!made && ts.isVariableDeclaration(made) && !made.type && !!made.initializer && this.isWrittenList(made.initializer);
+    }
+    /** ...a text. */
+    isText(node) {
+        return isAll(this.checker.getTypeAtLocation(node), ts.TypeFlags.StringLike);
     }
     /** Whether TypeScript says `node` is a Map (or ReadonlyMap). */
     isMap(node) {
-        const name = this.checker.getTypeAtLocation(node).getSymbol()?.getName();
-        return name === "Map" || name === "ReadonlyMap";
+        return this.classes.isMap(node);
     }
     /** Whether TypeScript says `node` is a Set (or ReadonlySet). */
     isSet(node) {
-        const name = this.checker.getTypeAtLocation(node).getSymbol()?.getName();
+        const name = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node)).getSymbol()?.getName();
         return name === "Set" || name === "ReadonlySet";
     }
     textLiteral(text, node) {
@@ -3061,15 +4992,78 @@ export class Code {
         }
         return { code, type: TEXT, textLiteral: text };
     }
+    /** What a template and String(x) show of `node`. */
+    textShown(node) {
+        return this.eitherText(node) ?? this.asText(this.asItIs(node), node);
+    }
+    /** `node` beside a + or a += that joins text: an item that isn't there is undefined there too. */
+    joinedOn(node, want) {
+        return this.eitherText(node) ?? this.asItIs(node, want);
+    }
+    /** `this.best ?? "none"`, `armed ? this.hp : "-"` as text shows it: each side by itself, where the two are of no one type. null for any other. */
+    eitherText(node) {
+        const either = eitherShown(this.checker, node);
+        if (!either)
+            return null;
+        const text = (value) => value.type.k === "text" ? held(value, STRENGTH["?"] + 1) : `$"{${value.code}}"`;
+        const side = (e) => nothing(e) ? `"${nothing(e)}"` : text(this.textShown(e));
+        if (ts.isConditionalExpression(either)) {
+            const condition = held(this.condition(either.condition), STRENGTH["?"] + 1);
+            return { code: `(${condition} ? ${side(either.whenTrue)} : ${side(either.whenFalse)})`, type: TEXT };
+        }
+        const { left, right } = either;
+        if (eitherShown(this.checker, left))
+            throw this.inConstFirst(left);
+        const value = this.asItIs(left);
+        if (!value.optional && !value.missing) {
+            if (this.always(left, value.type))
+                return this.textOfValue(value, left);
+            throw this.neverOther(left, value.type, "??");
+        }
+        const missing = this.asked(value, left).missing;
+        if (missing.once) {
+            if (!value.optional || value.there || !this.placed(right))
+                throw this.inConstFirst(missing.once);
+            // `${this.pick() ?? "none"}`: the call runs once
+            return this.textOr(value, side(right));
+        }
+        return { code: `(${allOf(missing.tests).code} ? ${text(this.textOfValue(missing.value, left))} : ${side(right)})`, type: TEXT };
+    }
     /** `node`'s value as text shows it (in a template, joined by +, String(x)): text, a number or a boolean. */
     asText(value, node) {
+        if (eitherShown(this.checker, node))
+            return value; // Its text already
+        if ((value.optional || value.missing) && (value.type.k === "text" || value.type.k === "bool" || isNumber(value.type) || isEnum(value.type))) {
+            const none = noneOf(value), { missing } = this.asked(value, node);
+            if (none !== "either" && value.optional && !value.there && missing.once) { // `${this.pick()}`, which runs once
+                return this.textOr(value, `"${none}"`);
+            }
+            if (none === "either" && value.reached)
+                return { code: `(${value.reached} ? ${this.asText({ ...value, optional: "null", reached: undefined }, node).code} : "undefined")`, type: TEXT };
+            if (none === "either")
+                throw this.refuse("PTS0002", node, `${node.getText()} can be null or undefined, and the match can't tell which. Add ?? with the text to show.`);
+            if (missing.once)
+                throw this.inConstFirst(missing.once);
+            const is = this.textOfValue(missing.value, node);
+            return { code: `(${allOf(missing.tests).code} ? ${is.type.k === "text" ? is.code : `$"{${is.code}}"`} : "${none}")`, type: TEXT };
+        }
         if (value.optional)
             throw this.mayBeMissing(value, node);
-        if (value.missing || this.maybeUndefined(node))
+        if (value.missing || this.maybeUndefined(node) && this.classes.outside.value(node) === undefined)
             throw this.mayBeUndefined(node);
+        return this.textOfValue(value, node);
+    }
+    /** The text of a value that may be missing, and is worked out once: `none` where it is. */
+    textOr(value, none) {
+        this.support.add("purrTextOr");
+        const chain = value.code.startsWith("(") ? `<${purrType(isEnum(value.type) ? INT : value.type)}>` : ""; // `(there ? it : null)` doesn't say of what type it is
+        return { code: `purrTextOr${chain}(${isEnum(value.type) ? this.numberOf(value.code, value.type, INT) : value.code}, ${none})`, type: TEXT };
+    }
+    /** ...one that is there. */
+    textOfValue(value, node) {
         if (value.type.k === "text")
             return value;
-        if (value.type.k === "enum")
+        if (isEnum(value.type))
             return counted(value);
         if (value.type.k === "player") {
             throw this.refuse("PTS0002", node, "A PlayerID can't be shown in simulated text. Use a display name, or format the ID in a View or @local handler.");
@@ -3083,55 +5077,86 @@ export class Code {
     listLiteral(node, want) {
         const only = node.elements.length === 1 ? node.elements[0] : null;
         if (only && ts.isSpreadElement(only)) {
-            const copied = this.expression(only.expression, want);
+            const copied = this.listedFrom(only.expression) ?? this.eachOf(this.expression(only.expression, want));
             if (copied.type.k !== "list") {
                 throw this.refuse("PTS0002", only, `[...] can only copy a list, and this is ${spoken(copied.type)}. Loop over it, and push what it has.`);
             }
-            return { code: copied.code, type: copied.type }; // The match copies a list wherever it's put
+            return { code: copied.code + saidCopy, type: copied.type, ...(copied.rounded ? { rounded: true } : {}) }; // The match copies a list wherever it's put
         }
         for (const e of node.elements) {
             if (ts.isOmittedExpression(e))
                 throw this.refuse("PTS0002", e, "A list can't have empty places. Give each one a value.");
         }
+        if (isConcat(node))
+            this.readsAfter(node.elements);
         if (node.elements.some(ts.isSpreadElement))
-            return this.listJoined(node, want);
+            return this.listJoined(node.elements, want, !!this.readBy(node));
         const by = this.readBy(node);
         if (by)
             return this.listRead(node, by, want?.k === "list" ? want.of : undefined);
         const type = want?.k === "list" ? want : null;
         if (!type) {
+            if (node.elements.length)
+                return this.listRead(node, null);
             throw this.refuse("PTS0001", node, "Give this list a type, like const scores: i32[] = [1, 2]");
         }
         return { code: `[${node.elements.map(e => this.stored(e, type.of)).join(", ")}]`, type };
     }
-    /** `[...items, 3]`: a new list of all of them, in the order they're written, which `[...items]` alone gives the type of. */
-    listJoined(node, want) {
-        const spread = (e) => {
-            const value = this.expression(e.expression, want);
-            if (value.type.k === "list")
-                return value;
-            throw this.refuse("PTS0002", e, `[...] can only copy a list, and this is ${spoken(value.type)}. Loop over it, and push what it has.`);
-        };
-        const type = want?.k === "list" ? want : spread(node.elements.find(ts.isSpreadElement)).type;
+    /** Refuses `this.hand.concat(this.draw())` where draw() changes the hand: TypeScript reads it after, and `[...this.hand, this.draw()]` before. */
+    readsAfter(elements) {
+        for (const [i, e] of elements.entries()) {
+            const list = ts.isSpreadElement(e) ? skipOuter(e.expression) : null, places = list ? this.placesOf(list) : [];
+            if (!list || ts.isArrayLiteralExpression(list))
+                continue;
+            const by = elements.slice(i + 1).find(a => places.some(({ kept, least }) => this.ctx.helpers.changesIn(a, kept, least).length));
+            const said = by && (ts.isSpreadElement(by) ? by.expression : by).getText();
+            if (by)
+                throw this.refuse("PTS0002", by, `${said} changes ${list.getText()}, which concat reads after it. Do it on a line before: const first = ${said};`);
+        }
+    }
+    /** Refuses `[this.a, this.ps[this.hurt()]!]` where hurt() changes this.a: the match's list has a copy from before it, and TypeScript's the one that changed. */
+    itemsStay(elements, of) {
+        if (elements.length < 2 || !["struct", "list", "map", "set"].includes(of.k))
+            return;
+        const items = (e) => ts.isArrayLiteralExpression(skipOuter(e)) ? skipOuter(e).elements.flatMap(items) : [e], all = elements.flatMap(items);
+        for (const [i, e] of all.entries()) {
+            const given = skipOuter(ts.isSpreadElement(e) ? e.expression : e);
+            for (const { kept, least } of all.slice(i + 1).some(a => this.acts(a)) ? this.placesOf(given) : []) {
+                const [by] = all.slice(i + 1).flatMap(a => this.ctx.helpers.changesIn(a, kept, ts.isSpreadElement(e) ? 2 : least));
+                if (by)
+                    throw this.refuse("PTS0002", by, `${by.getText()} changes ${given.getText()}, which this list has already. Do it on a line before: const first = ${by.getText()};`);
+            }
+        }
+    }
+    /** `[...items, 3]`: a new list of all of them, in the order they're written, which `[...items]` alone gives the type of. `isRead`: only its line has it (readBy). */
+    listJoined(elements, want, isRead = false) {
+        const type = want?.k === "list" ? want : this.spreadList(elements.find(ts.isSpreadElement)).type;
+        // A first list is read before what's joined to it: `[...this.all, this.grow()]` has the items from before `grow` ran
+        const rest = elements.slice(1), to = rest.findIndex(ts.isSpreadElement), next = to < 0 ? rest : rest.slice(0, Math.max(to, 1));
         const parts = [];
-        let run = [];
+        let run = [], whole = inmost(type).k === "float";
         const ended = () => {
             if (run.length)
                 parts.push(`[${run.join(", ")}]`);
             run = [];
         };
-        for (const e of node.elements) {
+        for (const e of elements) {
             if (ts.isSpreadElement(e)) {
-                const value = spread(e);
+                const value = this.spreadList(e, want);
+                whole &&= isWhole(value);
                 ended();
-                parts.push(this.coerce(value, type, e.expression));
+                parts.push(this.coerce(value, type, e.expression) + (e === elements[0] && (elements.length === 1 || next.some(callsIn)) ? saidCopy : ""));
             }
-            else
-                run.push(this.stored(e, type.of));
+            else {
+                run.push(isRead ? this.coerce(this.expression(e, type.of), type.of, e) : this.stored(e, type.of));
+                whole &&= type.of.k === "list" ? this.whole.list(e) : this.whole.number(e);
+            }
         }
         ended();
-        this.support.add("purrJoined");
-        return { code: parts.reduce((all, more) => `purrJoined<${purrType(type.of)}>(${all}, ${more})`), type };
+        this.itemsStay(elements, type.of);
+        if (parts.length > 1)
+            this.support.add("purrJoined");
+        return { code: parts.reduce((all, more) => `purrJoined<${purrType(type.of)}>(${all}, ${more})`), type, ...(whole ? { rounded: true } : {}) };
     }
     /** What reads a list where it's written: `[1, 2].includes(x)`, `[a, b][i]`, `for (const x of [a, b])`. Null for one put in a place. */
     readBy(node) {
@@ -3144,11 +5169,16 @@ export class Code {
             && by.expression === at ? by : null;
     }
     /**
-     * A list read where it's written, by `by`. No place says its type, so its items do, unless `[1, 2] as i32[]` said it
-     * (`of`). Whole numbers beside no fraction are i32s where one is looked for, and take any i32's place as they are.
+     * A list that no place says the type of: one read where it's written, by `by`, and one a variable is made with (null).
+     * Its items say it, unless `[1, 2] as i32[]` did (`of`). Whole numbers beside no fraction are i32s where one is looked for, and take any i32's place as they are.
      */
     listRead(node, by, of) {
-        const items = node.elements.map(e => this.expression(e, of)), whole = items.every(isWhole);
+        // (`[[1, 2], []]`: an empty one is of the others' type)
+        const isNone = (e) => !of && isEmptyList(skipOuter(e)), first = node.elements.find(e => !isNone(e)), others = first && node.elements.some(isNone) ? this.expression(first, of) : undefined;
+        const items = node.elements.map(e => e === first && others ? others : isNone(e) && others?.type.k === "list" ? { code: "[]", type: others.type, rounded: true } : this.expression(e, of)), whole = items.every(isWhole);
+        if (!by)
+            items.forEach((item, i) => { if (["struct", "list"].includes(item.type.k))
+                this.notShared(node.elements[i], item); });
         if (!of) {
             const all = items.reduce((a, b, i) => ({
                 code: a.code === "default" ? b.code : a.code, type: this.common(a, b, node.elements[i]),
@@ -3156,7 +5186,7 @@ export class Code {
             }));
             of = all.type;
             // `["dynamic", "static"].includes(body.type)`: the words are what's looked for has
-            const search = ts.isPropertyAccessExpression(by) && ["includes", "indexOf"].includes(by.name.text)
+            const search = by && ts.isPropertyAccessExpression(by) && ["includes", "indexOf"].includes(by.name.text)
                 && ts.isCallExpression(by.parent) && by.parent.arguments.length === 1 ? by.parent.arguments[0] : null;
             if (search && (whole || of.k === "text")) {
                 const sought = this.expression(search).type;
@@ -3165,25 +5195,183 @@ export class Code {
             }
         }
         const type = of, codes = items.map((item, i) => this.coerce(item, type, node.elements[i]));
+        if (!this.classes.listOf(type, node, node))
+            throw new Refused();
+        this.itemsStay(node.elements, type);
         // An f32 list of i32s alone: Purr has what its items are
         if (type.k === "float" && items.every(item => item.type.k === "int"))
             codes[0] = `float(${codes[0]})`;
-        return { code: `[${codes.join(", ")}]`, type: { k: "list", of: type }, ...(type.k === "float" && whole ? { rounded: true } : {}) };
+        return { code: `[${codes.join(", ")}]`, type: { k: "list", of: type }, ...(inmost(type).k === "float" && whole ? { rounded: true } : {}) };
     }
     /** `items[i]`: a list's element, the element type's zero past its end. */
-    element(node) {
+    element(node, want) {
+        const known = this.constant(node, want);
+        if (known)
+            return known;
+        const row = this.row(node, want);
+        if (row)
+            return row;
+        const inOrder = this.inOrder(node);
+        if (!inOrder)
+            this.staysDuring(node.expression, [node.argumentExpression]);
         const list = this.receiver(node.expression);
-        if (list.type.k === "text") {
-            throw this.refuse("PTS0002", node, `Use ${node.expression.getText()}.charAt(i) to read a character`);
-        }
+        if (list.type.k === "text")
+            return this.letter(list, node);
         if (list.type.k !== "list") {
             throw this.refuse("PTS0002", node, `${spoken(list.type)} can't be indexed. [i] only works on lists.`);
         }
-        return { code: `${list.code}[${this.index(node.argumentExpression)}]`, type: list.type.of, ...(list.rounded ? { rounded: true } : {}) };
+        const at = this.index(node.argumentExpression), { of: type } = list.type;
+        if (inOrder)
+            this.support.add("purrItemOf");
+        const value = { code: inOrder ? `purrItemOf<${purrType(type)}>(${list.code}, ${at})` : `${list.code}[${at}]`, type, ...list.each?.(at), ...(list.rounded || this.isWholeConstant(node, type) ? { rounded: true } : {}) };
+        // `this.items[i] ?? 0`: undefined past the list's ends (one that names nothing says so itself)
+        if (namesNone(type) || !this.unsure.has(node) && !this.absentToo(node))
+            return value;
+        if (!this.steadily(node)) {
+            if (!this.unsure.has(node))
+                return value;
+            // `this.names[this.next()]`, asked for: found once. The place is worked out before what the list has is looked at, as it may change that
+            const alone = !inOrder && this.steadily(node.expression), find = alone ? "purrAt" : "purrAtOf";
+            this.support.add(find);
+            return { ...value, code: `${find}<${purrType(type)}>(${alone ? `${at}, ${list.code}` : `${list.code}, ${at}`})`, optional: true };
+        }
+        return { ...value, optional: true, there: inList(list, at) };
+    }
+    /**
+     * Whether `this.rows[i]![--i]!` in the middle of a line goes to a function, which has the list found before the index is worked
+     * out: where the index only counts, so that the list has the same items after it.
+     */
+    inOrder(node) {
+        const { expression: on, argumentExpression: at } = node, counts = (n) => {
+            const to = writes(n), name = to && skipOuter(to);
+            return !ts.isCallExpression(n) && !ts.isNewExpression(n) && !(ts.isPropertyAccessExpression(n) && runsAsRead(n))
+                && (!name || ts.isIdentifier(name) || ts.isPropertyAccessExpression(name) && name.expression.kind === ts.SyntaxKind.ThisKeyword) && !ts.forEachChild(n, c => !counts(c));
+        };
+        return this.acts(at) && !this.first(on) && this.isList(on) && counts(at) && !!this.movedIn(on, [at]);
+    }
+    /** `text[i]`: the character at a place in it, and "" past its end, where TypeScript has nothing. */
+    letter(text, node) {
+        const at = this.index(node.argumentExpression), code = text.strength === undefined ? text.code : `(${text.code})`;
+        if (!this.unsure.has(node) && !this.absentToo(node))
+            return { code: `("" + ${code}[${at}])`, type: TEXT };
+        if (this.steadily(node))
+            return { code: `("" + ${code}[${at}])`, type: TEXT, optional: "undefined", there: inList({ code, count: `${code}.length` }, at) };
+        this.support.add("purrLetter");
+        return { code: `purrLetter(${text.code}, ${at})`, type: TEXT, optional: "undefined" };
+    }
+    /** What `[...set]`, `[...map.keys()]` and `[...map.values()]` go over, as a list, in the order that TypeScript has it. Null where `e` is none of those. */
+    listedFrom(e) {
+        const count = countOf(e);
+        if (count) {
+            this.support.add("purrPlaces");
+            this.effects?.wrote(e);
+            this.effects?.wrote(count.parent);
+            return { code: `purrPlaces(${this.index(count)})`, type: { k: "list", of: INT } };
+        }
+        const from = this.iteratedContainer(e);
+        if (!from)
+            return null;
+        const { target } = from, { code, type } = this.expression(target), isValues = from.kind === "map" && from.mode === "values";
+        if (type.k !== "map" && type.k !== "set")
+            throw this.refuse("PTS0002", target, `${spoken(type)} isn't a ${from.kind === "map" ? "Map" : "Set"}`);
+        if (from.kind === "map" && from.mode === "entries")
+            throw this.refuse("PTS0002", e, noPairs(e, target));
+        const of = type.k === "set" ? type.of : isValues ? type.value : type.key, item = type.k === "set" ? "one" : isValues ? "one.value" : "one.key";
+        if (!VALUES.has(of.k) && of.k !== "defined")
+            throw this.refuse("PTS0002", e, `A list can't hold the Map's own ${of.k === "struct" ? `${of.of.said}s` : "values"}. Loop over them: for (const value of ${e.getText()}).`);
+        const name = `purr${isValues ? "Values" : "Keys"}_${purrType(type).replace(/\W+/g, "_")}`;
+        this.customSupport.set(name, [`List<${purrType(of)}> ${name}(${purrType(type)} all)`, "{", `    mut List<${purrType(of)}> items = [];`, `    foreach (var one in all) items.Add(${isValues ? item : keyCode(item, of)});`, "    return items;", "}"]);
+        this.effects?.wrote(e);
+        return { code: `${name}(${code})`, type: { k: "list", of } };
+    }
+    /** A text as the list of its characters, as a loop and `[...text]` go over it. */
+    eachOf(value) {
+        if (value.type.k !== "text" || value.optional || value.missing)
+            return value;
+        this.support.add("purrLetters");
+        return { code: `purrLetters(${value.code})`, type: { k: "list", of: TEXT } };
+    }
+    /** What `list.slice(...)` and `list.join(...)` are given goes ahead of the list, which TypeScript looks into once that is worked out. */
+    listLast(list, given, node, of) {
+        const { expression: from } = node.expression;
+        const { code } = this.heldBefore(from, given) ? this.receiver(from) : this.foundFirst(list, from, given);
+        if (!this.steadily(from) && !given.every(arg => this.steadily(arg)))
+            throw this.inConstFirst(from);
+        return [...given.map(of), code];
+    }
+    /** The list `from`, found on a line before where that may change what its method is given: `this.bags[this.next()]!.items.slice(this.n)`. */
+    foundFirst(list, from, given) {
+        if (!this.acts(from) || !given.some(a => this.mayMove(a, [from])))
+            return list;
+        if (this.first(from) && !this.leavesOut(from))
+            this.holdStill(from);
+        else if (given.some(a => this.readsChanged(a, from)))
+            throw this.inConstFirst(from);
+        if (!this.acts(from))
+            return this.receiver(from);
+        if (given.some(a => this.readsChanged(a, from)))
+            throw this.inConstFirst(from);
+        return list;
+    }
+    /** Whether `part` reads something that working `by` out changes. */
+    readsChanged(part, by) {
+        if (ts.isCallExpression(part) || ts.isPropertyAccessExpression(part) && this.changedBy(part, by))
+            return true;
+        return ts.isIdentifier(part) && this.setsVariableOf(part, by) || !!ts.forEachChild(part, n => this.readsChanged(n, by));
+    }
+    /** `names.join(", ")`: the text of each item, with what is given between them. */
+    joinedText(list, node) {
+        const { of } = list.type, given = this.args(node, [0, 1]), from = node.expression.expression.getText();
+        if (of.k !== "text" && of.k !== "bool" && !isNumber(of) && !isEnum(of)) {
+            throw this.refuse("PTS0002", node, `join can't write ${spoken(list.type)} as text. Loop over ${from} and add the text of each.`);
+        }
+        const [between, all] = this.listLast(list, given, node, arg => this.coerce(this.expression(arg, TEXT), TEXT, arg));
+        const texts = of.k === "text" ? "" : `.Select<string>(purrItem) { return "" + (${this.textOfValue({ code: "purrItem", type: of }, node).code}); }`;
+        this.support.add("purrJoinText");
+        return { code: `purrJoinText(${given.length ? between : '","'}, ${given.length ? all : list.code}${texts})`, type: TEXT };
+    }
+    /** Whether `e`, a number of the type `type` or a list of those, is whole in all a constant has there: `STATS[this.kind].hp`, `MAP[y]`. */
+    isWholeConstant(e, type) {
+        return inmost(type).k === "float" && this.ctx.helpers.wholes.readsWhole(e);
+    }
+    /** `STATS[this.kind]`, `DAMAGE[this.kind].rat`: what a constant object has by a key that is worked out. Null for anything else. */
+    row(node, want) {
+        const orNone = this.unsure.has(node) || this.absentToo(node), table = this.ctx.helpers.wholes.tables.of(node, orNone, want);
+        if (typeof table === "string")
+            throw this.refuse(table.includes("no type of its own") ? "PTS0003" : "PTS0002", node, table);
+        if (!table)
+            return null;
+        this.classes.outside.use(node);
+        this.customSupport.set(table.name, table.lines);
+        const keys = table.keys.map(k => this.coerce(this.expression(k.node, k.type), k.type, k.node));
+        return { code: `${table.name}(${keys.join(", ")})`, type: table.type, ...(this.isWholeConstant(node, table.type) ? { rounded: true } : {}), ...(orNone ? { optional: true } : {}) };
+    }
+    /** `Object.keys(STATS)` of a constant object: its names, in the order that JavaScript has them. */
+    namesOf(node, name) {
+        const [of] = this.args(node, 1), { outside } = this.classes, at = outside.root(of) && !outside.isChanged(of) ? outside.literal(of) : undefined;
+        const fields = name === "keys" && at && ts.isObjectLiteralExpression(at) && !at.properties.some(ts.isMethodDeclaration) ? outside.fields(at) : undefined;
+        if (!fields)
+            throw this.refuse("PTS0003", node, name === "entries" ? "Object.entries only works in a loop here. Write for (const [key, value] of Object.entries(...))." : `Object.${name} needs a constant object here. Use a Map for one that changes.`);
+        outside.use(of);
+        this.effects?.wrote(node);
+        const isCount = (k) => /^(?:0|[1-9]\d{0,9})$/.test(k) && Number(k) < 2 ** 32 - 1, names = [...fields.keys()];
+        const sorted = [...names.filter(isCount).sort((a, b) => Number(a) - Number(b)), ...names.filter(k => !isCount(k))];
+        if (!sorted.length)
+            this.support.add("purrNoNames"); // (Where a list goes says what an empty one is of, which a loop doesn't)
+        return { code: sorted.length ? `[${sorted.map(k => this.textLiteral(k, node).code).join(", ")}]` : "purrNoNames()", type: { k: "list", of: TEXT } };
+    }
+    /** What to write for the `at` that isn't read as an index (forms.ts). */
+    notAt(node) {
+        const { expression: from } = node.expression, [i] = this.args(node, 1);
+        return this.refuse("PTS0002", node, `at can't take a call here. Put ${(this.steadily(from) ? i : from).getText()} in a variable first.`);
     }
     /** A place in a list or text: an i32 (a number may be a fraction, which names no place). */
     index(node) {
-        return this.coerce(this.expression(node, INT), INT, node);
+        const value = this.expression(node, INT), of = givenToAt(node);
+        if (of && value.type.k === "float" && value.whole === undefined && !value.rounded) {
+            throw this.refuse("PTS0005", of, `at needs a whole number, and ${of.getText()} may be a fraction. Use Math.trunc(${of.getText()}).`);
+        }
+        return this.coerce(value, INT, node);
     }
     /** `text.method(...)`: what Purr's text has of TypeScript's string's. */
     textMethod(text, name, node) {
@@ -3224,9 +5412,31 @@ export class Code {
                 const put = by?.includes("$$") ? this.textLiteral(by.replaceAll("$$", () => "$"), node.arguments[1]).code : of(1);
                 return { code: `${text.code}.Replace(${of(0)}, ${put})`, type: TEXT };
             }
+            case "at":
+                throw this.notAt(node);
             case "trim":
                 this.args(node, 0);
                 return { code: `${text.code}.Trim()`, type: TEXT };
+            case "split": {
+                const [by, most] = this.args(node, [1, 2]), type = { k: "list", of: TEXT }, from = node.expression.getText();
+                if (most)
+                    throw this.refuse("PTS0002", most, `split can't take a limit here. Use ${from}(${by.getText()}).slice(0, ${most.getText()}).`);
+                if (!isAll(this.checker.getTypeAtLocation(by), ts.TypeFlags.StringLike))
+                    throw this.refuse("PTS0002", by, `split needs a text here. Use ${from}(" ").`);
+                if (textOf(by))
+                    return { code: `${text.code}.Split(${of(0)})`, type };
+                this.support.add("purrSplit");
+                return { code: `purrSplit(${text.code}, ${of(0)})`, type };
+            }
+            case "repeat":
+                return { code: `${text.code}.Repeat(${this.index(this.args(node, 1)[0])})`, type: TEXT };
+            case "padStart":
+            case "padEnd": {
+                const [width, fill] = this.args(node, [1, 2]), purr = name === "padStart" ? "purrPadStart" : "purrPadEnd";
+                this.support.add("purrPadding");
+                this.support.add(purr);
+                return { code: `${purr}(${text.code}, ${this.index(width)}, ${fill ? of(1) : '" "'})`, type: TEXT };
+            }
             case "toString":
                 this.args(node, 0);
                 return text;
@@ -3236,7 +5446,7 @@ export class Code {
         throw this.refuse("PTS0002", node.expression, `Simulated strings don't support ${name}(). For display text, call it in @view.`);
     }
     /** A list's methods that read it: `items.includes(x)`, `indexOf(x)`, `slice()`. Changing it is a statement. */
-    listMethod(list, name, node, want) {
+    listMethod(list, name, node, place, want) {
         const type = list.type;
         switch (name) {
             case "includes":
@@ -3244,17 +5454,40 @@ export class Code {
                 this.args(node, 1);
                 if (type.of.k === "quat")
                     throw this.refuse("PTS0002", node, "A list of Quats can't be searched. Loop over it and use a.equals(b).");
-                if (type.of.k === "struct") {
+                if (type.of.k === "linkSettings")
+                    throw this.refuse("PTS0002", node, "A list of links' settings can't be searched: two aren't compared whole. Loop over it and compare the fields that matter.");
+                if (hasObjects(type)) {
+                    const sought = this.ctx.helpers.naming.sought(node), found = sought && this.indexes.get(sought.made);
+                    if (found)
+                        return name === "includes" ? { code: found.there, type: BOOL } : { code: found.at, type: INT };
+                    if (type.of.k !== "struct")
+                        throw this.refuse("PTS0002", node, `${name} can't look for a list. Use findIndex, and ask for what the list has.`);
                     throw this.refuse("PTS0002", node, `A list of ${type.of.of.said} can't be searched: two structs aren't compared whole. ` +
                         "Loop over it and compare the fields that matter.");
                 }
                 const item = this.coerce(this.expression(node.arguments[0], type.of), type.of, node.arguments[0]);
                 return { code: `${list.code}.${name === "includes" ? "Contains" : "IndexOf"}(${item})`, type: name === "includes" ? BOOL : INT };
             }
-            case "slice":
-                if (node.arguments.length)
-                    throw this.refuse("PTS0002", node, "slice can only copy a whole list here. Use [...items] or a loop.");
-                return { code: list.code, type };
+            case "slice": {
+                const given = this.args(node, [0, 2]), rounded = list.rounded ? { rounded: true } : {};
+                if (!given.length)
+                    return { code: list.code + saidCopy, type, ...rounded };
+                const [start, end, all] = this.listLast(list, given, node, arg => this.index(arg)).flatMap((code, i) => i === 1 && given.length === 1 ? ["2147483647", code] : [code]);
+                this.support.add("purrSlice");
+                return { code: `purrSlice<${purrType(type.of)}>(${start}, ${end}, ${all})`, type, ...rounded };
+            }
+            case "join":
+                return this.joinedText(list, node);
+            case "flat": {
+                this.args(node, 0);
+                const of = type.of.k === "list" ? type.of.of : null;
+                if (!of)
+                    throw this.refuse("PTS0002", node, `flat needs a list of lists. Use ${node.expression.getText().replace(/\??\.flat$/, "")} itself.`);
+                if (!VALUES.has(of.k))
+                    throw this.refuse("PTS0002", node, "flat can't put objects in a second list. Loop over the lists, one in the other.");
+                this.support.add("purrFlat");
+                return { code: `purrFlat<${purrType(of)}>(${list.code})`, type: type.of };
+            }
             case "filter":
             case "some":
             case "every":
@@ -3263,13 +5496,50 @@ export class Code {
             case "map":
             case "reduce":
                 return this.listFunction(list, name, node, want);
-            case "push":
-            case "pop":
-            case "shift":
-            case "splice":
+            case "at":
+                throw this.notAt(node);
             case "sort":
-                throw this.refuse("PTS0002", node, `Put ${node.getText()}; on its own line because it changes the list` +
-                    (name === "pop" || name === "shift" ? `, or store it: const item = items.${name}();` : ""));
+            case "toSorted":
+            case "reverse":
+            case "toReversed": {
+                const sorted = this.sortOfCopy(node);
+                if (!sorted)
+                    break;
+                if (!this.first(node)) {
+                    throw this.refuse("PTS0002", node, `Keep the ${sorts(name) ? "sorted" : "reversed"} list in a variable on a line before, and use that: const ${sorts(name) ? "sorted" : "reversed"} = ${node.getText()};`);
+                }
+                const kept = `purrSorted${++this.temps}`;
+                this.ahead(`mut ${purrType(type)} ${kept} = ${list.code}${list.code.endsWith(saidCopy) ? "" : saidCopy};`);
+                this.ahead(this.sortLine(kept, type.of, node));
+                const value = { code: kept, type, ...(list.rounded ? { rounded: true } : {}) };
+                this.done.set(node, value);
+                return value;
+            }
+            case "pop":
+            case "shift": {
+                const target = this.target(place), local = ts.isIdentifier(skipOuter(place)) ? this.find(skipOuter(place).text) : undefined;
+                if (target.kind !== "plain" || target.guard || local?.given)
+                    throw this.refuse("PTS0002", node, `Put ${node.getText()}; on its own line because it changes the list, or store it: const item = items.${name}();`);
+                this.args(node, 0);
+                this.notHadStill(node);
+                const none = namesNone(type.of), by = `${name === "pop" ? "purrPop" : "purrShift"}${none ? "Or" : ""}`;
+                this.support.add(by);
+                return { code: `${by}<${purrType(type.of)}>(${target.code})`, type: type.of, ...(none ? {} : { optional: "undefined" }), ...(list.rounded ? { rounded: true } : {}) };
+            }
+            case "splice": {
+                const chain = ts.isOptionalChain(node) ? askedFirst(node) : null;
+                if (chain)
+                    throw this.refuse("PTS0002", node, `splice can't follow ?. here. Ask if ${chain.getText()} is there first.`);
+                return this.cutOut(node, place, type.of, !!list.rounded);
+            }
+            case "push":
+            case "unshift":
+            case "fill":
+                throw this.refuse("PTS0002", node, `Put ${node.getText()}; on its own line because it changes the list`);
+        }
+        if (ORDERS.has(name) && ts.isPropertyAccessExpression(node.expression)) {
+            const from = node.expression.expression.getText();
+            throw this.refuse("PTS0002", node, `${name} changes ${from} itself. Copy it first: [...${from}].${name}(${node.arguments.map(a => a.getText()).join(", ")})`);
         }
         if (name === "clear" && ts.isPropertyAccessExpression(node.expression)) {
             throw this.refuse("PTS0002", node.expression, `To empty a list, use ${node.expression.expression.getText()}.length = 0. Only maps and sets have clear().`);
@@ -3282,12 +5552,18 @@ export class Code {
      */
     listFunction(list, name, node, want) {
         const type = list.type;
-        const item = { type: type.of, given: true };
+        const item = { type: type.of, given: true, ...(list.rounded ? { rounded: true } : {}) };
         const yes = (e) => this.condition(e).code;
         const [written, start] = this.args(node, name === "reduce" ? [1, 2] : 1);
+        const from = node.expression.expression; // (A call alone runs in its turn, `reduce(add, this.next())`)
+        if (start && (readsState(start) || this.setsVariableOf(start, from)))
+            list = this.foundFirst(list, from, [start]);
+        const f = skipOuter(written), one = ts.isArrowFunction(f) ? f.parameters[name === "reduce" ? 1 : 0] : undefined;
+        if (one && ts.isIdentifier(one.name) && hasObjects(type))
+            this.unchangedTurns(f.body, one.name, from, name);
         switch (name) {
             case "filter":
-                return { code: `${list.code}.Where${this.listBlock(written, name, [item], yes)}`, type };
+                return { code: `${list.code}.Where${this.listBlock(written, name, [item], yes)}`, type, ...(list.rounded ? { rounded: true } : {}) };
             case "some":
                 return { code: `${list.code}.Any${this.listBlock(written, name, [item], yes)}`, type: BOOL };
             case "every":
@@ -3297,7 +5573,7 @@ export class Code {
             case "find":
                 if (type.of.k === "struct")
                     this.ownStructs.add(node);
-                return { code: `${list.code}.First${this.listBlock(written, name, [item], yes)}`, type: type.of, optional: true };
+                return { code: `${list.code}.First${this.listBlock(written, name, [item], yes)}`, type: type.of, optional: true, ...(list.rounded ? { rounded: true } : {}) };
             case "map": {
                 const said = node.typeArguments?.[0];
                 let of = said ? this.classes.typeOfNode(said, said) : null;
@@ -3305,21 +5581,24 @@ export class Code {
                     throw new Refused();
                 if (!of && want?.k === "list")
                     of = want.of;
+                let whole = true;
                 const block = this.listBlock(written, name, [item], e => {
                     const value = this.expression(e, of ?? undefined);
+                    if (!isWhole(value))
+                        whole = false;
                     if (!of) {
                         if (value.optional)
                             throw this.mayBeMissing(value, e);
-                        if (["void", "list", "map", "set"].includes(value.type.k)) {
+                        if (["void", "map", "set"].includes(value.type.k)) {
                             throw this.refuse("PTS0002", e, value.type.k === "void" ? "map's function must return a value. To only do something for each item, use for...of."
-                                : `A list can't hold ${value.type.k === "list" ? "lists" : value.type.k === "map" ? "Maps" : "Sets"}`);
+                                : `A list can't hold ${value.type.k === "map" ? "Maps" : "Sets"}`);
                         }
                         of = value.whole !== undefined ? FLOAT : value.type;
                     }
                     this.notShared(e, value);
                     return this.coerce(value, of, e);
                 });
-                return { code: `${list.code}.Select<${purrType(of)}>${block}`, type: { k: "list", of: of } };
+                return { code: `${list.code}.Select<${purrType(of)}>${block}`, type: { k: "list", of: of }, ...(whole && inmost(of).k === "float" ? { rounded: true } : {}) };
             }
             default: { // reduce
                 const said = node.typeArguments?.[0];
@@ -3327,6 +5606,19 @@ export class Code {
                 if (said && !of)
                     throw new Refused();
                 let from = "", whole = false;
+                if (start && of?.k === "maybe") { // reduce((best, x) => best === null || x > best ? x : best, null), by the place of the one it has
+                    if (!isNothing(start) || !givesOne(written))
+                        throw this.refuse("PTS0002", start, `reduce can't keep a value that may be ${of.none === "undefined" ? "undefined" : "null"}. Start from one that's always there, like 0.`);
+                    if (!this.first(node))
+                        throw this.inConstFirst(node);
+                    if (!/^[\w.]+$/.test(list.code)) {
+                        const all = `purrFrom${++this.temps}`;
+                        this.ahead(`${purrType(type)} ${all} = ${list.code};`);
+                        list = { ...list, code: all, strength: undefined };
+                    }
+                    const at = this.placeBy(node, list, node.expression.expression, { of: node, steps: [] });
+                    return { code: `${list.code}[${at}]`, type: type.of, optional: of.none, there: `${at} >= 0`, ...(list.rounded ? { rounded: true } : {}) };
+                }
                 if (start) {
                     const first = this.expression(start, of ?? undefined);
                     if (!of)
@@ -3359,7 +5651,7 @@ export class Code {
     }
     /**
      * The function a list's method is given, `(x, i) => ...`, as Purr's names and block: `(x, i) { return ...; }`. `gives`
-     * writes what it returns. `before`: what goes ahead of the names (reduce's start).
+     * writes what it returns. `before`: what goes ahead of the names (reduce's start). `list`: the one that an item is in by its place, which the block is given.
      */
     listBlock(written, name, takes, gives, before = "") {
         const f = skipOuter(written);
@@ -3375,13 +5667,16 @@ export class Code {
             throw this.refuse("PTS0002", f.parameters[takes.length + 1], `${name}'s function takes the item and its place. Name the list itself instead.`);
         }
         const names = [];
-        const outer = this.block, out = this.out, inner = new Out();
+        const { block: outer, out, nested } = this, inner = new Out();
         this.scoped(() => {
-            [...takes, { type: INT, given: true, rounded: false }].forEach((one, i) => {
+            const [first] = f.parameters, byPlace = first && ts.isIdentifier(first.name) && !takes[0].list && EACH.has(name) && this.ctx.helpers.naming.isCompared(first);
+            [...takes, { type: INT, given: true, rounded: false, list: undefined, none: false }].forEach((one, i) => {
                 const p = f.parameters[i];
                 if (!p) {
-                    if (i < takes.length)
-                        names.push(`purrUnused${++this.temps}`);
+                    if (i < takes.length || byPlace)
+                        names.push(byPlace ? `purrAt${++this.temps}` : `purrUnused${++this.temps}`);
+                    if (byPlace && i === takes.length)
+                        this.indexes.set(first, { at: names[i], there: "true" });
                     return;
                 }
                 if (!ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken) {
@@ -3389,23 +5684,34 @@ export class Code {
                 }
                 if (one.given && this.assigned(p.name))
                     throw this.refuse("PTS0002", p.name, `${p.name.text} can't be changed. Copy it to a new variable first.`);
-                names.push(this.declare(p.name.text, one.type, p.name, one.rounded, one.given));
+                names.push(one.list ? this.itemAt(p.name, one.type, one.list, one.rounded, one.none) : this.declare(p.name.text, one.type, p.name, one.rounded, one.given));
+                if (byPlace && i === takes.length)
+                    this.indexes.set(first, { at: names[i], there: "true" });
             });
             this.block = { gives };
             this.out = inner;
             try {
                 if (ts.isBlock(f.body))
-                    for (const s of f.body.statements)
-                        this.statement(s, 0);
+                    this.each(f.body.statements, 0);
                 else
                     inner.line(0, `return ${gives(f.body)};`, f.body);
             }
             finally {
                 this.block = outer;
                 this.out = out;
+                this.nested = nested;
             }
         });
-        return `(${[...(before ? [before] : []), ...names].join(", ")}) { ${inner.lines.map(line => line.trim()).join(" ")} }`;
+        out.takeLost(inner);
+        return `(${[...(before ? [before] : []), ...names].join(", ")}) { ${inner.written().map(line => line.trim()).join(" ")} }`;
+    }
+    /** Names `name` what `list` has at a place that Purr's block is given, and gives the name of that. */
+    itemAt(name, type, list, rounded = false, none = false) {
+        const at = `purrAt${++this.temps}`;
+        this.checkName(name.text, name);
+        this.scopes[this.scopes.length - 1].set(name.text, { purr: `${list}[${at}]`, type, given: true, ...(rounded ? { rounded } : {}), ...(none ? { optional: noneIn(this.checker.getTypeAtLocation(name)) ?? "null", there: `${at} >= 0` } : {}) });
+        this.indexes.set(name.parent, { at, there: none ? `${at} >= 0` : "true" });
+        return at;
     }
     /** The lists and Maps whose own struct `node` gives: `this.cells` of `this.cells.find(...)`, both sides' of a `??`. */
     ownersOf(node) {
@@ -3418,9 +5724,13 @@ export class Code {
     }
     /** The lists whose structs a list has, itself the first: `this.cells` of `this.cells.filter(...)` and of a const of that. */
     listsOf(node) {
-        const e = skipOuter(node);
+        let e = skipOuter(node);
+        if (ts.isAsExpression(e))
+            e = skipOuter(e.expression);
+        if (ts.isElementAccessExpression(e) || this.isGotten(e))
+            return [e];
         if (ts.isCallExpression(e)) {
-            if (ts.isPropertyAccessExpression(e.expression) && ["filter", "slice"].includes(e.expression.name.text))
+            if (ts.isPropertyAccessExpression(e.expression) && REORDERS.has(e.expression.name.text))
                 return this.listsOf(e.expression.expression);
             return this.listsGiven(e);
         }
@@ -3459,48 +5769,179 @@ export class Code {
      * that changed, and the match's is a copy from before. Refuses a copy read once what it's of may have changed.
      */
     unchangedFrom(name, places, root) {
-        for (const place of places) {
-            const kept = this.placeName(place), symbol = this.checker.getSymbolAtLocation(name);
-            const stale = kept && symbol && this.ctx.helpers.staleAfter(symbol, root, kept, 2);
+        for (const place of saysCopies ? [] : places) {
+            const symbol = this.checker.getSymbolAtLocation(name), stale = symbol && this.ctx.helpers.staleOf(symbol, root, place);
             if (!stale)
                 continue;
-            const waits = ts.isAwaitExpression(stale.by) && this.ctx.helpers.whileWaiting(kept, 2);
+            const { waits } = stale;
             throw this.refuse("PTS0002", stale.use, `The match has ${name.text} as a copy of what ${place.getText()} holds, and ` +
                 (waits ? `${fileLine(waits)} may change that one while line ${lineOf(stale.by)} waits, ` : `line ${lineOf(stale.by)} may have changed that one, `) +
                 `which is ${name.text} itself in TypeScript. Read what you need of ${name.text} before that line, or look in ${place.getText()} again after it.`);
         }
+    }
+    /**
+     * ...of what each turn over a copy has, which a turn before it may have changed: `for (const p of [...this.ps])`, `[this.a, this.b].map(p => ...)`.
+     * `turn`: what each runs, with `name` for what it's of.
+     */
+    unchangedTurns(turn, name, over, by) {
+        if (saysCopies || this.classes.heldAt(over))
+            return; // (The list itself, or a variable, which is asked of where it's made)
+        const symbol = this.checker.getSymbolAtLocation(name);
+        for (const place of this.listsOf(over)) {
+            const change = this.ctx.helpers.staleTurn(turn, symbol, place);
+            if (change)
+                throw this.refuse("PTS0002", change, `This changes what ${place.getText()} has, and ${by} goes over a copy of it. Loop over ${place.getText()} itself, and ask inside.`);
+        }
+        const told = this.ctx.helpers.naming.apart(name.parent, (this.listedIn(over, true) ?? []).flatMap(e => this.picksOf(e)));
+        if (told)
+            throw this.refuse("PTS0002", told.by, `This changes ${told.place.getText()}, and ${by} goes over a copy of it. Change it before or after ${by}.`);
+    }
+    /** ...of `const row = high ? this.top : this.low`, a copy of the one it picks, and refuses a change of that, which TypeScript makes in the one it's of. */
+    unchangedPick(d) {
+        const told = !saysCopies && this.ctx.helpers.naming.apart(d, this.picksOf(d.initializer));
+        if (!told)
+            return;
+        // (What a method of the game's gives is named by its call)
+        const own = told.place.pos >= d.pos && told.place.end <= d.end && told.place.getSourceFile() === d.getSourceFile();
+        const name = d.name.getText(), place = own ? told.place.getText() : `what ${d.initializer.getText()} gives`, key = own ? /^(.*)\.get\((.*)\)$/s.exec(place) : null;
+        if (told.by === told.use) {
+            throw this.refuse("PTS0002", told.use, `${name} is a copy of ${place} in the match, and in TypeScript this line changes that one itself. ` +
+                (key ? `Put it back right after its changes: ${key[1]}.set(${key[2]}, ${name});` : !own ? `Change it where it's kept, like this.items${told.use.getText().slice(name.length)};`
+                    : `Change it where it's kept, in an if and an else: ${place}${told.use.getText().slice(name.length)};`));
+        }
+        const does = ts.isAwaitExpression(told.by) ? `other code may change that one while line ${lineOf(told.by)} waits` : `line ${lineOf(told.by)} may have changed that one`;
+        throw this.refuse("PTS0002", told.use, `The match has ${name} as a copy of ${place}, and ${does}, which is ${name} itself in TypeScript. ` +
+            `Read what you need of ${name} before that line, or pick it again after it.`);
+    }
+    /** What `[this.top, this.low][i]` is one of, or any other way to take one out of a list written there. `whole`: what that list itself has. Null for any other `node`. */
+    listedIn(node, whole = false) {
+        let e = skipOuter(node);
+        const method = (of) => ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && of.has(e.expression.name.text) ? e.expression.expression : null;
+        if (!whole) {
+            const on = ts.isElementAccessExpression(e) ? e.expression : method(PICKS);
+            if (!on)
+                return null;
+            e = skipOuter(on);
+        }
+        for (let on = method(REORDERS); on; on = method(REORDERS))
+            e = skipOuter(on);
+        if (ts.isAsExpression(e))
+            e = skipOuter(e.expression);
+        return ts.isArrayLiteralExpression(e) ? e.elements.filter(x => !ts.isSpreadElement(x)) : null;
+    }
+    /** The places whose list, Map or Set `node` may give, where it picks one: both sides' of a `? :` or a `??`, and what a method of the game's gives back. */
+    picksOf(node) {
+        const e = skipOuter(ts.isAsExpression(node) ? node.expression : node);
+        if (ts.isConditionalExpression(e))
+            return [...this.picksOf(e.whenTrue), ...this.picksOf(e.whenFalse)];
+        if (ts.isBinaryExpression(e))
+            return e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? [...this.picksOf(e.left), ...this.picksOf(e.right)] : [];
+        const listed = this.listedIn(e);
+        if (listed)
+            return listed.flatMap(x => this.picksOf(x));
+        const place = this.classes.heldAt(e);
+        if (place)
+            return [place];
+        if (!ts.isCallExpression(e) || this.giving.has(e))
+            return [];
+        this.giving.add(e);
+        const found = this.ctx.helpers.callees(e).flatMap(method => returnsOf(method).flatMap(r => this.picksOf(r)).flatMap(place => this.pickedFrom(place, method, e)));
+        this.giving.delete(e);
+        return found;
+    }
+    /** What `place`, which `method` gives back, is to the `call` of it: nothing of the caller's where it's in a variable of the method's own, and what it was given for a parameter. */
+    pickedFrom(place, method, call) {
+        let of = skipOuter(place);
+        for (let named = this.named(of);; named = this.named(of)) {
+            if (named)
+                of = skipOuter(named.of);
+            else if (ts.isElementAccessExpression(of) || ts.isPropertyAccessExpression(of) && !this.classes.isReference(of.expression))
+                of = skipOuter(of.expression);
+            else if (ts.isCallExpression(of) && ts.isPropertyAccessExpression(of.expression))
+                of = skipOuter(of.expression.expression);
+            else
+                break;
+        }
+        const made = ts.isIdentifier(of) ? this.checker.getSymbolAtLocation(of)?.valueDeclaration : undefined;
+        if (!made)
+            return [place];
+        const given = ts.isParameter(made) ? call.arguments[method.parameters.indexOf(made)] : undefined;
+        if (given)
+            return this.picksOf(given);
+        return ts.isVariableDeclaration(made) && made.initializer && of === skipOuter(place) ? this.picksOf(made.initializer).flatMap(p => this.pickedFrom(p, method, call)) : [];
     }
     /** The list whose structs `node`'s list has too, in TypeScript: `[...cells]`, `[...cells, more]` and `cells.filter(...)` of `cells`. */
     sharedFrom(node) {
         const e = skipOuter(node);
         if (ts.isArrayLiteralExpression(e)) {
             const spread = e.elements.find(ts.isSpreadElement);
-            return spread ? this.sharedFrom(spread.expression) ?? spread.expression.getText() : null;
+            return spread ? this.sharedFrom(spread.expression) ?? (this.isNewCopy(e) ? null : spread.expression.getText()) : null;
         }
-        if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "filter") {
+        if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ["filter", "slice", "sort", "toSorted", "reverse", "toReversed"].includes(e.expression.name.text)) {
             const from = e.expression.expression;
-            return this.sharedFrom(from) ?? (ts.isCallExpression(skipOuter(from)) ? null : from.getText());
+            return this.sharedFrom(from) ?? (ts.isCallExpression(skipOuter(from)) || this.isNewCopy(skipOuter(from)) ? null : from.getText());
         }
         return ts.isCallExpression(e) || ts.isPropertyAccessExpression(e) && this.ctx.helpers.callees(e).length ? this.listsGiven(e)[0]?.getText() ?? null : null;
     }
+    /** Whether `e` copies what a method of the game gives, `[...this.make(3)]`, which is nobody else's unless that gives a list's own. */
+    isNewCopy(e) {
+        return ts.isArrayLiteralExpression(e) && e.elements.length === 1 && e.elements.every(one => ts.isSpreadElement(one) && ts.isCallExpression(skipOuter(one.expression)) && this.ctx.helpers.callees(skipOuter(one.expression)).length > 0);
+    }
+    /** The line that puts the list `list`, of `of`, in the order the call `node` gives. `places`: the list that `list` has the places in, of what the order is asked of. */
+    sortLine(list, of, node, places) {
+        if (!sorts(node.expression.name.text)) {
+            this.args(node, 0);
+            const n = ++this.temps, other = `${list}[${list}.count - 1 - purrTurn${n}]`;
+            return `for (mut int purrTurn${n} = 0; purrTurn${n} < ${list}.count / 2; purrTurn${n}++) { ${places ? "int" : purrType(of)} purrOne${n} = ${list}[purrTurn${n}]; ${list}[purrTurn${n}] = ${other}; ${other} = purrOne${n}; }`;
+        }
+        const [by] = node.arguments;
+        if (!by && of.k === "text")
+            return `${list}.Sort(purrA, purrB) { return purrA.CompareTo(purrB) < 0; }`;
+        if (node.arguments.length !== 1 || !by || !ts.isArrowFunction(by) || by.parameters.length !== 2
+            || !by.parameters.every(p => ts.isIdentifier(p.name))) {
+            throw this.refuse("PTS0002", node, "Use a numeric comparison like items.sort((a, b) => a - b). Strings also support sort().");
+        }
+        const body = ts.isBlock(by.body) && by.body.statements.length === 1 && ts.isReturnStatement(by.body.statements[0])
+            ? by.body.statements[0].expression : ts.isBlock(by.body) ? undefined : by.body;
+        if (!body)
+            throw this.refuse("PTS0002", by.body, "sort needs a function that returns one value: (a, b) => a.hp - b.hp");
+        let order = "";
+        const [a, b] = by.parameters.map(p => p.name.text);
+        this.scoped(() => {
+            const [pa, pb] = [a, b].map((name, i) => {
+                const at = by.parameters[i].name;
+                return places ? this.itemAt(at, of, places) : this.declare(name, of, at, false, true);
+            });
+            const value = this.expression(body);
+            if (!isNumber(value.type))
+                throw this.refuse("PTS0002", body, "sort's function must return a number: (a, b) => a.hp - b.hp");
+            // a.hp - b.hp of i32s is under 0 where a.hp is under b.hp, and taken away could pass what an i32 holds
+            const less = value.less ?? beside({ ...value, code: this.operand(value, FLOAT, body, value.strength) }, "<", "0").code;
+            order = `${list}.Sort(${pa}, ${pb}) { return ${less}; }`;
+        });
+        return order;
+    }
     /** A statement that changes a list where it is: push, pop, splice, sort, `length = 0`. */
     listChange(node, place, name, statement, indent, into, args = node?.arguments ?? []) {
+        this.staysDuring(place, name === "splice" ? givenToCut(args) : args);
+        // this.bags[this.next()]!.items.pop(): the lines that do it find the list more than once
+        if ((name !== "push" || args.length > 1 || args.some(ts.isSpreadElement)) && !this.placed(place))
+            this.holdStill(place);
         const target = this.target(place);
         if (target.type.k !== "list")
             throw this.refuse("PTS0002", place, `${spoken(target.type)} isn't a list`);
-        if (target.element === "in")
-            throw this.elementWhole(place, target.type);
+        this.inOwn(node ?? statement, place);
         const of = target.type.of;
         if (target.kind === "plain") {
             const local = ts.isIdentifier(skipOuter(place)) ? this.find(skipOuter(place).text) : undefined;
-            if (local?.given) {
+            if (local?.given && !this.givesBack(place)) {
                 throw this.refuse("PTS0002", place, `List parameters are copies. Change the field directly, or copy ${place.getText()} first.`);
             }
         }
         // What it's done to: the list itself, or its field in an Edit of another entity's component
         const n = ++this.temps;
         const list = target.kind === "plain" ? target.code : `purrEdit${n}.${target.field}`;
-        const lines = [];
+        const lines = [], maybe = into && [...this.scopes.at(-1).values()].find(l => l.purr === into)?.type.k === "maybe" ? `if (${list}.count > 0) ` : "";
         const at = (e) => {
             let index = this.index(e);
             if (/^\d+$/.test(index))
@@ -3513,26 +5954,39 @@ export class Code {
             return `(${index} < 0 ? Math.Max(${list}.count + ${index}, 0) : ${index})`;
         };
         switch (name) {
-            case "push":
+            case "push": {
                 if (!args.length)
                     throw this.refuse("PTS0002", node, "push needs a value");
-                for (const a of args) {
-                    if (ts.isSpreadElement(a))
-                        throw this.refuse("PTS0002", a, "push(...items) isn't supported. Push each item in a loop, or make a new list: items = [...items, ...more].");
-                    lines.push(`${list}.Add(${this.stored(a, of)});`);
-                    this.notHalved(of, () => this.ctx.sharing.halvedBy(node, a));
+                if (args.some(ts.isSpreadElement)) { // push(...more): every item there is by then, whichever list it's from
+                    const more = this.listJoined(args, target.type);
+                    this.notHalved(target.type, () => args.reduce((found, a) => found ?? this.ctx.sharing.halvedBy(node, a), null));
+                    lines.push(`List<${purrType(of)}> purrMore${n} = ${more.code};`, `foreach (${purrType(of)} purrItem in purrMore${n}) ${list}.Add(purrItem);`);
+                    break;
                 }
+                // push(1, this.items.length): every one of them is worked out before the first goes in
+                const kept = this.placeName(place), first = args.slice(1).some(a => callsIn(a) || !!kept && this.ctx.helpers.readIn(a, kept));
+                const adds = args.map((a, i) => {
+                    let value = this.stored(a, of);
+                    this.notHalved(of, () => this.ctx.sharing.halvedBy(node, a));
+                    if (first && !/^[\d.]+$/.test(value)) {
+                        lines.push(`${purrType(of)} purrPut${n}_${i} = ${value};`);
+                        value = `purrPut${n}_${i}`;
+                    }
+                    return `${list}.Add(${value});`;
+                });
+                lines.push(...adds);
                 break;
+            }
             case "pop":
                 this.args(node, 0);
                 if (into)
-                    lines.push(`${into} = ${list}[${list}.count - 1];`);
+                    lines.push(`${maybe}${into} = ${list}[${list}.count - 1];`);
                 lines.push(`${list}.RemoveAt(${list}.count - 1);`);
                 break;
             case "shift":
                 this.args(node, 0);
                 if (into)
-                    lines.push(`${into} = ${list}[0];`);
+                    lines.push(`${maybe}${into} = ${list}[0];`);
                 lines.push(`${list}.RemoveAt(0);`);
                 break;
             case "splice": {
@@ -3540,60 +5994,81 @@ export class Code {
                 if (args.length === 2 && count?.whole === 1) {
                     lines.push(`${list}.RemoveAt(${at(args[0])});`);
                 }
-                else if (args.length === 3 && count?.whole === 0) {
+                else if (args.length === 3 && count?.whole === 0 && !ts.isSpreadElement(args[2])) {
                     lines.push(`${list}.Insert(${at(args[0])}, ${this.stored(args[2], of)});`);
                     this.notHalved(of, () => this.ctx.sharing.halvedBy(node, args[2]));
                 }
                 else {
-                    throw this.refuse("PTS0002", node, "splice can only remove one item, items.splice(i, 1), or insert one, items.splice(i, 0, x)");
+                    const [from, some, ...put] = args, isSpread = put.some(ts.isSpreadElement);
+                    if (!from || args.slice(0, 2).some(ts.isSpreadElement))
+                        throw this.refuse("PTS0002", node, "splice can't take ... here. Insert each item with items.splice(i, 0, x).");
+                    if ((put.length > 1 || isSpread) && ["struct", "list"].includes(valueOf(of).k))
+                        throw this.refuse("PTS0002", node, "Only one object can be inserted at a time. Write a line for each.");
+                    // (All that it's given is worked out before the list changes)
+                    lines.push(`int purrAt${n} = ${this.index(from)};`, ...some && count?.whole !== 0 ? [`int purrSome${n} = ${this.index(some)};`] : []);
+                    if (isSpread)
+                        lines.push(`List<${purrType(of)}> purrMore${n} = ${this.listJoined(put, target.type).code};`);
+                    put.forEach((e, i) => {
+                        if (!isSpread)
+                            lines.push(`${purrType(of)} purrPut${n}_${i} = ${this.stored(e, of)};`);
+                        this.notHalved(of, () => this.ctx.sharing.halvedBy(node, e));
+                    });
+                    lines.push(`int purrFrom${n} = purrAt${n} < 0 ? Math.Max(${list}.count + purrAt${n}, 0) : Math.Min(purrAt${n}, ${list}.count);`);
+                    if (count?.whole !== 0)
+                        lines.push(`for (mut int purrGone${n} = ${some ? `Math.Min(purrSome${n}, ${list}.count - purrFrom${n})` : `${list}.count - purrFrom${n}`}; purrGone${n} > 0; purrGone${n}--) ${list}.RemoveAt(purrFrom${n});`);
+                    if (isSpread)
+                        lines.push(`for (mut int purrNext${n} = 0; purrNext${n} < purrMore${n}.count; purrNext${n}++) ${list}.Insert(purrFrom${n} + purrNext${n}, purrMore${n}[purrNext${n}]);`);
+                    else
+                        put.forEach((_, i) => lines.push(`${list}.Insert(purrFrom${n}${i ? ` + ${i}` : ""}, purrPut${n}_${i});`));
                 }
                 break;
             }
-            case "sort": {
-                const by = args[0];
-                if (args.length === 0 && of.k === "text") {
-                    lines.push(`${list}.Sort(purrA, purrB) { return purrA.CompareTo(purrB) < 0; }`);
-                    break;
-                }
-                if (args.length !== 1 || !by || !ts.isArrowFunction(by) || by.parameters.length !== 2
-                    || !by.parameters.every(p => ts.isIdentifier(p.name))) {
-                    throw this.refuse("PTS0002", node, "Use a numeric comparison like items.sort((a, b) => a - b). Strings also support sort().");
-                }
-                const body = ts.isBlock(by.body) && by.body.statements.length === 1 && ts.isReturnStatement(by.body.statements[0])
-                    ? by.body.statements[0].expression : ts.isBlock(by.body) ? undefined : by.body;
-                if (!body)
-                    throw this.refuse("PTS0002", by.body, "sort needs a function that returns one value: (a, b) => a.hp - b.hp");
-                let order = "";
-                const [a, b] = by.parameters.map(p => p.name.text);
-                this.scoped(() => {
-                    const pa = this.declare(a, of, by.parameters[0].name, false, true);
-                    const pb = this.declare(b, of, by.parameters[1].name, false, true);
-                    const value = this.expression(body);
-                    if (!isNumber(value.type))
-                        throw this.refuse("PTS0002", body, "sort's function must return a number: (a, b) => a.hp - b.hp");
-                    // a.hp - b.hp of i32s is under 0 where a.hp is under b.hp, and taken away could pass what an i32 holds
-                    const less = value.less ?? beside({ ...value, code: this.operand(value, FLOAT, body, value.strength) }, "<", "0").code;
-                    order = `${list}.Sort(${pa}, ${pb}) { return ${less}; }`;
-                });
-                lines.push(order);
+            case "fill": {
+                const [value, from, to] = args, place = (e, named, or) => {
+                    if (e)
+                        lines.push(`int ${named} = ${this.index(e)};`);
+                    return e ? `(${named} < 0 ? ${list}.count + ${named} : ${named})` : or;
+                };
+                if (!value || args.some(ts.isSpreadElement))
+                    throw this.refuse("PTS0002", node, "fill needs a value, like items.fill(0)");
+                if (!VALUES.has(valueOf(of).k))
+                    throw this.refuse("PTS0002", node, "fill puts one object in every place. Set each place in a loop.");
+                lines.push(`${purrType(of)} purrPut${n} = ${this.stored(value, of)};`);
+                const start = place(from, `purrFrom${n}`, "0"), end = place(to, `purrTo${n}`, `${list}.count`);
+                lines.push(`for (mut int purrPlace${n} = ${from ? `Math.Max(${start}, 0)` : start}; purrPlace${n} < ${to ? `Math.Min(${end}, ${list}.count)` : end}; purrPlace${n}++) ${list}[purrPlace${n}] = purrPut${n};`);
                 break;
             }
+            case "sort":
+            case "reverse":
+                lines.push(this.sortLine(list, of, node));
+                break;
             case "clear":
                 lines.push(`${list}.Clear();`);
                 break;
             default:
                 throw this.refuse("PTS0002", node?.expression ?? place, `Lists don't support ${name} in simulated code`);
         }
-        if (target.kind === "plain") {
-            for (const line of lines)
-                this.out.line(indent, line, statement);
-            return;
+        this.changeAt(target, n, indent, statement, () => lines);
+    }
+    /** `this.hand.push(...this.deck.splice(0, 4))`: a `splice` in the middle of a line, which gives what it takes out. */
+    cutOut(node, place, of, isWhole) {
+        const [from, some, ...put] = node.arguments, on = skipOuter(place), call = ts.isCallExpression(on) && ts.isPropertyAccessExpression(on.expression) && this.isList(on.expression.expression) ? on.expression.name.text : "";
+        if (from && !put.length && (ts.isArrayLiteralExpression(on) || NEW_LISTS.has(call) || ORDERS.has(call) && this.sortOfCopy(on))) { // [...this.deck].sort(...).splice(0, 3)
+            const list = this.expression(place);
+            this.support.add("purrTaken").add("purrTakenOf");
+            return { code: `purrTakenOf<${purrType(of)}>(${[list.code, this.index(from), some ? this.index(some) : "2147483647"].join(", ")})`, type: { k: "list", of }, ...isWhole ? { rounded: true } : {} };
         }
-        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), statement);
-        this.out.line(indent, "{", null);
-        for (const line of lines)
-            this.out.line(indent + 1, line, statement);
-        this.out.line(indent, "}", null);
+        this.staysDuring(place, node.arguments);
+        const target = this.target(place), local = ts.isIdentifier(skipOuter(place)) ? this.find(skipOuter(place).text) : undefined;
+        if (target.kind !== "plain" || target.guard || local?.given || !from || node.arguments.slice(0, 2).some(ts.isSpreadElement) || put.length && !VALUES.has(valueOf(of).k)) {
+            throw this.refuse("PTS0002", node, `Keep what splice gives in a variable first: const ${takesOne(node) ? "[item]" : "cut"} = ${node.getText()};`);
+        }
+        this.notHadStill(node);
+        const type = { k: "list", of }, given = [target.code, this.index(from), some ? this.index(some) : "2147483647"], by = put.length ? "purrTakenFor" : "purrTaken";
+        if (put.length)
+            given.push(put.some(ts.isSpreadElement) ? this.listJoined(put, type).code : `[${put.map(e => this.stored(e, of)).join(", ")}]`);
+        this.support.add("purrTaken").add(by);
+        return { code: `${by}<${purrType(of)}>(${given.join(", ")})`, type, ...isWhole ? { rounded: true } : {} };
     }
     /** A Map's methods read in expression position: `has(k)`, `get(k)`, and `delete(k)` on a plain map. */
     mapMethod(map, name, node, place) {
@@ -3602,12 +6077,12 @@ export class Code {
             case "has": {
                 const [keyExpr] = this.args(node, 1);
                 const key = this.coerce(this.expression(keyExpr, type.key), type.key, keyExpr);
-                return { code: `${map.code}.Has(${key})`, type: BOOL };
+                return { code: map.keyed ? `${map.keyed.has}(${key})` : `${map.code}.Has(${key})`, type: BOOL };
             }
             case "get": {
                 const [keyExpr] = this.args(node, 1);
                 const key = this.coerce(this.expression(keyExpr, type.key), type.key, keyExpr);
-                return { code: `${map.code}.Get(${key})`, type: type.value, optional: true };
+                return { code: map.keyed ? `${map.keyed.get}(${key})` : `${map.code}.Get(${key})`, type: type.value, optional: true };
             }
             case "delete": {
                 const target = this.target(place);
@@ -3615,7 +6090,7 @@ export class Code {
                     throw this.refuse("PTS0002", node, "Put delete on another entity's Map on its own line: other.scores.delete(k);");
                 }
                 const local = ts.isIdentifier(skipOuter(place)) ? this.find(skipOuter(place).text) : undefined;
-                if (local?.given) {
+                if (local?.given && !this.givesBack(place)) {
                     throw this.refuse("PTS0002", place, `Map parameters are copies. Change the field directly, or copy ${place.getText()} first.`);
                 }
                 const [keyExpr] = this.args(node, 1);
@@ -3624,7 +6099,7 @@ export class Code {
             }
             case "set":
             case "clear":
-                throw this.refuse("PTS0002", node, `Put ${node.getText()}; on its own line because it changes the Map`);
+                throw this.refuse("PTS0002", node, `Put ${this.chainOf(node) ?? `${node.getText()};`} on its own line because it changes the Map`);
             case "entries":
             case "keys":
             case "values":
@@ -3647,7 +6122,7 @@ export class Code {
                     throw this.refuse("PTS0002", node, "Put delete on another entity's Set on its own line: other.opened.delete(k);");
                 }
                 const local = ts.isIdentifier(skipOuter(place)) ? this.find(skipOuter(place).text) : undefined;
-                if (local?.given) {
+                if (local?.given && !this.givesBack(place)) {
                     throw this.refuse("PTS0002", place, `Set parameters are copies. Change the field directly, or copy ${place.getText()} first.`);
                 }
                 const [keyExpr] = this.args(node, 1);
@@ -3656,7 +6131,7 @@ export class Code {
             }
             case "add":
             case "clear":
-                throw this.refuse("PTS0002", node, `Put ${node.getText()}; on its own line because it changes the Set`);
+                throw this.refuse("PTS0002", node, `Put ${this.chainOf(node) ?? `${node.getText()};`} on its own line because it changes the Set`);
             case "keys":
             case "values":
                 throw this.refuse("PTS0002", node, "Loop over a Set with for (const k of set)");
@@ -3665,14 +6140,14 @@ export class Code {
     }
     /** A statement that changes a Map in place: `set(k, v)`, `delete(k)`, `clear()`. */
     mapChange(node, place, name, statement, indent) {
+        this.staysDuring(place, node.arguments);
         const target = this.target(place);
         if (target.type.k !== "map")
             throw this.refuse("PTS0002", place, `${spoken(target.type)} isn't a Map`);
-        if (target.element === "in")
-            throw this.elementWhole(place, target.type);
+        this.inOwn(node, place);
         if (target.kind === "plain") {
             const local = ts.isIdentifier(skipOuter(place)) ? this.find(skipOuter(place).text) : undefined;
-            if (local?.given) {
+            if (local?.given && !this.givesBack(place)) {
                 throw this.refuse("PTS0002", place, `Map parameters are copies. Change the field directly, or copy ${place.getText()} first.`);
             }
         }
@@ -3697,25 +6172,18 @@ export class Code {
             this.args(node, 0);
             line = `${map}.Clear();`;
         }
-        if (target.kind === "plain") {
-            this.out.line(indent, line, statement);
-            return;
-        }
-        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), statement);
-        this.out.line(indent, "{", null);
-        this.out.line(indent + 1, line, statement);
-        this.out.line(indent, "}", null);
+        this.changeAt(target, n, indent, statement, () => [line]);
     }
     /** A statement that changes a Set in place: `add(k)`, `delete(k)`, `clear()`. */
     setChange(node, place, name, statement, indent) {
+        this.staysDuring(place, node.arguments);
         const target = this.target(place);
         if (target.type.k !== "set")
             throw this.refuse("PTS0002", place, `${spoken(target.type)} isn't a Set`);
-        if (target.element === "in")
-            throw this.elementWhole(place, target.type);
+        this.inOwn(node, place);
         if (target.kind === "plain") {
             const local = ts.isIdentifier(skipOuter(place)) ? this.find(skipOuter(place).text) : undefined;
-            if (local?.given) {
+            if (local?.given && !this.givesBack(place)) {
                 throw this.refuse("PTS0002", place, `Set parameters are copies. Change the field directly, or copy ${place.getText()} first.`);
             }
         }
@@ -3736,25 +6204,29 @@ export class Code {
             this.args(node, 0);
             line = `${set}.Clear();`;
         }
-        if (target.kind === "plain") {
-            this.out.line(indent, line, statement);
-            return;
-        }
-        this.out.line(indent, this.edit(target.component, target.entity, `purrEdit${n}`), statement);
-        this.out.line(indent, "{", null);
-        this.out.line(indent + 1, line, statement);
-        this.out.line(indent, "}", null);
+        this.changeAt(target, n, indent, statement, () => [line]);
     }
     /**
      * A list, Map or Set put whole in a place (a variable, a field, a return): TypeScript would share it, where the
      * match puts a copy, so it's a new container or a copy written as one (`[...items]`, `new Map(m)`, `new Set(s)`).
      */
-    notShared(node, value, named = false) {
-        if (value.type.k !== "list" && value.type.k !== "map" && value.type.k !== "set" && value.type.k !== "struct")
+    notShared(node, value, named = false, asked = true) {
+        if (saysCopies || value.type.k !== "list" && value.type.k !== "map" && value.type.k !== "set" && value.type.k !== "struct")
+            return;
+        if (value.type.k === "struct" && this.ctx.helpers.isSettled(value.type.of))
             return;
         let e = skipOuter(node);
         while (ts.isAsExpression(e) || ts.isSatisfiesExpression(e))
             e = skipOuter(e.expression);
+        if (nothing(e))
+            return;
+        // Whether the two are ever told apart is Sharing's to say, of what goes in a place
+        const held = asked ? this.classes.heldAt(e) : null, constant = this.classes.outside.root(e);
+        if (held && (constant || !(ts.isIdentifier(held) && !this.find(held.text))) && this.goesInPlace(node))
+            return;
+        const source = this.classes.outside.source(e);
+        if (source && !this.classes.outside.changed(source.constant, [source.at], true))
+            return; // (Nothing ever changes it, so the match's copy is as good)
         if (ts.isConditionalExpression(e)) {
             this.notShared(e.whenTrue, value, named);
             this.notShared(e.whenFalse, value, named);
@@ -3783,7 +6255,9 @@ export class Code {
         }
         if (ts.isArrayLiteralExpression(e) || ts.isObjectLiteralExpression(e) || ts.isCallExpression(e) || ts.isNewExpression(e))
             return;
-        if (ts.isPropertyAccessExpression(e) && this.isAgent(e.expression))
+        if (this.listedIn(e)?.every(x => !this.picksOf(x).length) && !this.holdersOf(e).length)
+            return; // ([[1, 0], [0, 1]] as const)[i]: new, all of them
+        if (ts.isPropertyAccessExpression(e) && this.navOf(e.expression))
             return; // Its corners: a new list each time they're read
         if (value.type.k === "struct" && value.type.of.plain) {
             const name = madeOf(value.type.of);
@@ -3796,7 +6270,7 @@ export class Code {
             if (gives && !gives.after)
                 return; // changeState(next) { this.state = next; }: nothing names it after, so the match's copy is the one
             if (gives) {
-                const file = e.getSourceFile(), line = file.getLineAndCharacterOfPosition(gives.after.getStart(file)).line + 1;
+                const line = lineOf(gives.after);
                 throw this.refuse("PTS0002", node, `The match copies ${e.getText()} here, and line ${line} still uses it, where TypeScript has one object in both places. ` +
                     (ts.isBinaryExpression(node.parent) && node.parent.right === node ? `Do this last, or use ${node.parent.left.getText()} from here on.`
                         : `Do this last, or read what you need of ${e.getText()} first.`));
@@ -3812,6 +6286,24 @@ export class Code {
             : value.type.k === "map" ? `new Map(${e.getText()})` : `new Set(${e.getText()})`;
         throw this.refuse("PTS0002", node, `Simulated code can't share a ${value.type.k}. Copy it with ${copyHint}, or use ${e.getText()} directly.`);
     }
+    /** Whether `node` goes in a place that Sharing looks at (notHalved): a variable, an assignment's, a `push`'s, a `set`'s, itself or in a new list or struct. */
+    goesInPlace(node) {
+        for (let at = node;; at = at.parent) {
+            const up = at.parent;
+            if (ts.isParenthesizedExpression(up) || ts.isNonNullExpression(up) || ts.isAsExpression(up) || ts.isSatisfiesExpression(up) || ts.isArrayLiteralExpression(up)
+                || ts.isObjectLiteralExpression(up) || ts.isPropertyAssignment(up) || ts.isShorthandPropertyAssignment(up) || ts.isConditionalExpression(up) && at !== up.condition
+                || ts.isBinaryExpression(up) && up.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+                continue;
+            if (ts.isBinaryExpression(up))
+                return up.operatorToken.kind === ts.SyntaxKind.EqualsToken && up.right === at;
+            if (ts.isVariableDeclaration(up) || ts.isPropertyDeclaration(up))
+                return true;
+            if (!ts.isCallExpression(up) || !ts.isPropertyAccessExpression(up.expression) || up.expression === at)
+                return false;
+            const on = up.expression.expression, name = up.expression.name.text;
+            return this.isList(on) && (name === "push" || name === "splice") || !!this.isMap(on) && name === "set";
+        }
+    }
     /** What holds the value `node` gives (mapValue): "Map" or "list". */
     ownerOf(node) {
         return this.ownStructs.has(skipOuter(node)) ? "list" : "Map";
@@ -3824,6 +6316,8 @@ export class Code {
     }
     /** Whether what `node` gives may be a Map's own value: its `get(key)`, or one side of a `?:` or a `??` that is. */
     holdsMapValue(node) {
+        if (saysCopies)
+            return false;
         let e = skipOuter(node);
         while (ts.isAsExpression(e) || ts.isSatisfiesExpression(e))
             e = skipOuter(e.expression);
@@ -3843,7 +6337,8 @@ export class Code {
     }
     /** Refuses a new list or struct of `type` with objects in it that another place has too, once anything changes one (Sharing). */
     notHalved(type, found) {
-        if (type.k !== "list" && type.k !== "map" && type.k !== "set" && type.k !== "struct")
+        type = valueOf(type);
+        if (saysCopies || type.k !== "list" && type.k !== "map" && type.k !== "set" && type.k !== "struct")
             return;
         const halved = found();
         if (halved)
@@ -3861,22 +6356,23 @@ export class Code {
      * (`changeState(next)`), it is given up here, as it would be the same one in two places.
      */
     handed(e, type, bodies, at) {
-        const value = this.expression(e, type);
-        if (type.k === "struct" && type.of.plain && bodies.some(b => this.ctx.helpers.keeps(b, at)))
+        const value = this.expression(e, type), place = type;
+        type = valueOf(type);
+        // (One that a place or a variable has is notHalvedGiven's, where what is called changes only what it put it in)
+        if (type.k === "struct" && type.of.plain && bodies.some(b => this.ctx.helpers.keeps(b, at))
+            && (!this.classes.heldAt(e) || bodies.some(b => this.ctx.helpers.changesGiven(b, at))))
             this.notShared(e, value);
-        if (["struct", "list", "map", "set"].includes(type.k))
+        if (["struct", "list", "map", "set"].includes(type.k)) {
             this.unchangedIn(e, bodies, at);
+            this.unchangedByLater(e, e.parent);
+        }
         this.notHalvedGiven(e, type, bodies, at);
-        return this.coerce(value, type, e);
+        return this.coerce(value, place, e);
     }
     /** Refuses `go(this.items)` where what `go` runs changes this.items and then reads what it was given: a copy, which has them as they were. */
     unchangedIn(e, bodies, at) {
-        const given = skipOuter(e), whole = ts.isPropertyAccessExpression(given) || ts.isIdentifier(given) ? given : null;
-        const places = [...whole ? [whole] : [], ...this.holdersOf(given).filter(p => p !== whole)];
-        for (const place of places) {
-            const kept = this.placeName(place), least = place === whole ? 1 : 2;
-            if (!kept)
-                continue;
+        const given = skipOuter(e);
+        for (const { place, kept, least } of this.placesOf(given)) {
             // A variable of this method's is changed by no other, so only by what comes after a call that nothing waits for
             const field = !!(kept.flags & ts.SymbolFlags.Property), after = field ? null : this.changedAfter(e, kept, least);
             for (const body of field || after ? bodies : []) {
@@ -3890,6 +6386,92 @@ export class Code {
                     (field ? `Read ${place.getText()} there instead, or read` : `Change ${place.getText()} before this call, or read`) + ` ${stale.use.getText()} before the ${by ? "wait" : "change"}.`);
             }
         }
+    }
+    /**
+     * Refuses `add(this.bag[0]!, this.spend())` where what comes after `e` in the call changes what `e` is of: the match's
+     * copy is from before that, and TypeScript's `add` has the one that changed.
+     */
+    unchangedByLater(e, call) {
+        while (ts.isParenthesizedExpression(call))
+            call = call.parent;
+        const later = ts.isCallExpression(call) || ts.isNewExpression(call) ? call.arguments?.filter(a => a.pos >= e.end) ?? [] : [];
+        if (!later.length)
+            return;
+        const given = skipOuter(e);
+        for (const { kept, least } of this.placesOf(given)) {
+            const by = later.find(a => this.ctx.helpers.changesIn(a, kept, least).length);
+            if (by)
+                throw this.refuse("PTS0002", e, `The match has a copy of ${given.getText()} from before ${by.getText()}, which changes the one it's of, ` +
+                    `and in TypeScript the call has that one. Do it on a line before: const first = ${by.getText()};`);
+        }
+    }
+    /**
+     * Refuses `this.bag[0]!.count = this.spend()`, and `this.bag[0]!.hit(this.spend())`, where what is worked out after the
+     * object `on` may have another there, or none: TypeScript changes the one that was there before. `isSet`: an assignment, which
+     * reads its place first by itself.
+     */
+    staysDuring(on, after, isSet = false) {
+        const object = skipOuter(on);
+        if (object.kind === ts.SyntaxKind.ThisKeyword || !after.some(a => this.acts(a)))
+            return;
+        if (!this.isList(object) && !this.isMap(object) && !this.isSet(object) && !this.classes.structAt(object))
+            return;
+        const by = after.find(a => callsIn(a) && this.ctx.helpers.naming.movesIn(a, object));
+        if (!by && !isSet)
+            this.heldBefore(object, after);
+        if (by)
+            throw this.refuse("PTS0002", by, `${by.getText()} may put another where ${object.getText()} is, or take it away, and TypeScript changes the one that ` +
+                `was there before. Do it on a line before: const first = ${by.getText()};`);
+    }
+    /** `this.bag[i]!.items.push(i++)`: which one it is is read before what comes `after` it is worked out. Whether that took a line. */
+    heldBefore(object, after) {
+        const moved = this.movedIn(object, after);
+        if (!moved)
+            return false;
+        if (!this.first(object) || this.leavesOut(object))
+            throw this.refuse("PTS0002", moved, `${moved.getText()} may change later in this line. Keep it in a variable first: const at = ${moved.getText()};`);
+        this.holdStill(object);
+        return true;
+    }
+    /** Whether a `?.` before the end of `e` may leave out what comes after it: `this.near?.rows[this.next()]`. */
+    mayNotRun(e) {
+        for (let at = skipOuter(e); ts.isPropertyAccessExpression(at) || ts.isCallExpression(at) || ts.isElementAccessExpression(at); at = skipOuter(at.expression)) {
+            if (this.guarding.has(at))
+                return false;
+            if (at.questionDotToken)
+                return true;
+        }
+        return false;
+    }
+    /** Whether an index in the place `e` that runs something may be left out by a `?.` before it. */
+    leavesOut(e) {
+        return placesIn(e).some(p => this.acts(p) && this.mayNotRun(p.parent));
+    }
+    /** What `object` is found by that may be another once what comes `after` it is worked out: `i` of `this.rows[i]![--i]`. */
+    movedIn(object, after) {
+        return placesIn(object).find((p, i, all) => !this.done.has(p) && this.mayMove(p, [...all.slice(i + 1), ...after]));
+    }
+    /** What `given` is, or is of: a field or a variable, and how deep in it a change is one of `given` (changesIn). */
+    placesOf(given) {
+        if (saysCopies)
+            return [];
+        const whole = this.wholesOf(given);
+        return [...whole, ...this.holdersOf(given).filter(p => !whole.includes(p))].flatMap(place => {
+            const kept = this.placeName(place);
+            return kept ? [{ place, kept, least: whole.includes(place) ? 1 : 2 }] : [];
+        });
+    }
+    /** The places that have `node` itself: a field, a variable, and what that names, `this.items` of `const items = this.items;`. */
+    wholesOf(node) {
+        const e = skipOuter(node);
+        if (ts.isConditionalExpression(e))
+            return [...this.wholesOf(e.whenTrue), ...this.wholesOf(e.whenFalse)];
+        if (ts.isPropertyAccessExpression(e))
+            return [e];
+        if (!ts.isIdentifier(e))
+            return [];
+        const made = this.checker.getSymbolAtLocation(e)?.valueDeclaration;
+        return [e, ...made && ts.isVariableDeclaration(made) && made.initializer && made.end <= e.pos ? this.wholesOf(made.initializer) : []];
     }
     /** The lists and Maps that an object, or the objects of a list, are in: `this.cells` of `this.cells[0]`, and of a const made of what it holds. */
     holdersOf(node) {
@@ -3934,24 +6516,34 @@ export class Code {
             if (expected?.k === "struct")
                 type = expected;
         }
+        const alone = node.properties.length === 1 ? node.properties[0] : null;
+        if (!type && alone && ts.isSpreadAssignment(alone)) { // const mine = { ...slot }
+            const copied = this.expression(alone.expression);
+            if (copied.type.k === "struct" && !copied.type.of.plain && !copied.optional)
+                return { code: this.coerce(copied, copied.type, alone.expression) + saidCopy, type: copied.type };
+        }
+        else if (!type) {
+            const of = this.classes.structSpread(node); // const mine = { ...slot, count: 1 }
+            if (of && !of.plain)
+                type = { k: "struct", of };
+        }
         if (!type) {
-            throw this.refuse("PTS0001", node, "An object literal is a struct's value in simulated code, and this one has no type. Declare one, like " +
-                "type Cell = { x: i32; y: i32 }, and write const cell: Cell = { x: 1, y: 2 }. To spawn or send, pass the literal itself: Runner.spawn({ ... }).");
+            throw this.refuse("PTS0001", node, whyNameless(this.checker, node));
         }
         const struct = type.of;
         const only = node.properties.length === 1 ? node.properties[0] : null;
         if (struct.family && !(only && ts.isSpreadAssignment(only))) {
             throw this.refuse("PTS0002", node, `The match keeps which class ${articled(struct.said)} is of, so make one with new: new ${madeOf(struct)}(...)`);
         }
-        if (only && ts.isSpreadAssignment(only)) {
-            return { code: this.coerce(this.expression(only.expression, type), type, only.expression), type }; // The match copies a struct wherever it's put
+        const from = only && ts.isSpreadAssignment(only) ? this.classes.structAt(only.expression) : undefined, isOther = from && from !== struct && !from.plain && !struct.plain && !struct.family;
+        if (only && ts.isSpreadAssignment(only) && !isOther) {
+            return { code: this.coerce(this.expression(only.expression, type), type, only.expression) + saidCopy, type }; // The match copies a struct wherever it's put
         }
         const given = new Map();
         for (const property of node.properties) {
             if (ts.isSpreadAssignment(property)) {
-                const from = property.expression.getText();
-                throw this.refuse("PTS0002", property, `{ ...${from} } can only copy a whole ${struct.said}. Copy it, then set what differs: ` +
-                    `const copy: ${struct.said} = { ...${from} }; copy.${struct.fields[0]?.name ?? "field"} = ...;`);
+                this.spreadInto(property, struct, given);
+                continue;
             }
             const name = (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))
                 && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : null;
@@ -3971,24 +6563,92 @@ export class Code {
             }
             else {
                 // { seed }: the variable of that name
-                const local = this.find(name);
-                if (!local)
+                if (!this.find(name))
                     throw this.refuse("PTS0002", property, `Write ${name}: value. { ${name} } alone only names a variable of this method.`);
-                const value = { code: local.purr, type: local.type, ...(local.rounded ? { rounded: true } : {}),
-                    ...(local.optional ? { optional: true } : {}) };
-                this.notShared(property.name, value);
+                const named = property.name, value = this.read(named, this.identifier(named));
+                this.notShared(named, value);
                 code = this.coerce(value, field.type, property);
             }
+            given.delete(name); // (Worked out here, where a spread had it before: `{ ...next, count: this.next(), a: this.next() }`)
             given.set(name, code);
         }
-        const missing = struct.fields.filter(f => !given.has(f.name)).map(f => f.name);
+        const missing = struct.fields.filter(f => !given.has(f.name) && !maySkip(f.node)).map(f => f.name);
         if (missing.length) {
             if (struct.broken)
                 throw new Refused();
             throw this.refuse("PTS0002", node, `${struct.said} is made with every field. Add ${missing.join(", ")}: ` +
                 `{ ${struct.fields.map(f => f.name + ": ...").join(", ")} }`);
         }
-        return { code: `${struct.name} { ${struct.fields.map(f => `${purrWord(f.name)} = ${given.get(f.name)}`).join(", ")} }`, type };
+        // As they're written where one of them runs code: Purr works them out in the order it finds them
+        const names = node.properties.some(p => callsIn(p) || this.acts(p)) ? [...given.keys()] : struct.fields.filter(f => given.has(f.name)).map(f => f.name);
+        return { code: `${struct.name} { ${names.map(name => `${purrWord(name)} = ${given.get(name)}`).join(", ")} }`, type };
+    }
+    /** Puts every field that `...slot` has of `struct`'s in `given`, over what is there. */
+    spreadInto(node, struct, given) {
+        const parts = this.ctx.helpers.wholes.parts(node.expression, struct);
+        if (parts) { // A constant's, which has them or hasn't
+            this.classes.outside.use(node.expression, [...parts.keys()].map(name => [name]));
+            for (const [name, code] of parts)
+                given.set(name, code);
+            return;
+        }
+        const from = this.spreadOnce(node, given, name => purrType(struct.fields.find(f => f.name === name).type));
+        if (from.type.k !== "struct" || from.type.of.family || !!from.type.of.plain && from.type.of !== struct)
+            throw this.cantSpread(node, from);
+        for (const f of from.type.of.fields) {
+            const field = struct.fields.find(s => s.name === f.name), code = `${from.code}.${purrWord(f.name)}`;
+            if (!field || isReplaced(node, f.name))
+                continue; // (No type of the game's can read it from there)
+            if (maySkip(f.node) && given.has(f.name)) {
+                // An object without it leaves what was there, and one that has it as undefined doesn't: the match has both as one
+                const said = `${node.expression.getText()}.${f.name}`;
+                throw this.refuse("PTS0002", node, `${said} may be missing. Write ${f.name}: ${said} ?? ... after it.`);
+            }
+            given.set(f.name, sameType(f.type, field.type) || field.type.k === "maybe" && sameType(f.type, field.type.of) ? code
+                : this.coerce({ code, type: f.type, ...(saysWhole(f.node) ? { rounded: true } : {}) }, field.type, node.expression));
+        }
+    }
+    /** What `...slot` spreads, which each of its fields is read from: in a variable where it's a call's, or what comes after it may change it. `given`: what is before it, and `typeOf` what each of those is. */
+    spreadOnce(node, given, typeOf) {
+        const { properties } = node.parent, after = properties.slice(properties.indexOf(node) + 1), from = this.expression(node.expression);
+        if (from.optional)
+            throw this.mayBeMissing(from, node.expression);
+        if (this.steadily(node.expression) && !after.some(callsIn))
+            return { code: held(from, STRENGTH["."]), type: from.type };
+        if (this.isOwn(node.expression)) {
+            this.spreadFirst.add(node);
+            return from;
+        }
+        // (Those before it are on lines before, in their order: `{ ...this.low(), ...this.high(), n: this.next() }`)
+        const before = properties.slice(0, properties.indexOf(node)), calm = this.steadily(node.expression);
+        const isAlone = before.every(p => this.spreadFirst.has(p) || calm && !callsIn(p));
+        if (!this.first(node.parent))
+            throw this.inConstFirst(node.expression);
+        if (!isAlone) { // { id: this.next(), ...this.low() }
+            for (const [name, code] of given) {
+                if (/^(?:-?[\d.]+f?|"[^"]*"|true|false|null|default|purr(?:Once|From)\d+(?:\.\w+)?)$/.test(code))
+                    continue;
+                const once = `purrOnce${++this.temps}`;
+                this.ahead(`${typeOf(name)} ${once} = ${code};`);
+                given.set(name, once);
+            }
+            for (const p of before)
+                this.spreadFirst.add(p);
+        }
+        const kept = `purrFrom${++this.temps}`;
+        this.ahead(`${purrType(from.type)} ${kept} = ${from.code}${from.code.endsWith(saidCopy) ? "" : saidCopy};`);
+        this.spreadFirst.add(node);
+        return { code: kept, type: from.type };
+    }
+    /** What `...slot` gives that has it before the line it's in: in a variable of the match's, or of the developer's. */
+    spreadFirst = new Set(); // (And what is before one, which is there too)
+    /** Whether `e` is a const, or a parameter, that has an object of its own in the match, which nothing changes. */
+    isOwn(e) {
+        const at = skipOuter(e), local = ts.isIdentifier(at) ? this.find(at.text) : undefined;
+        return !!local && !local.target && !local.element && !local.there && /^\w+$/.test(local.purr) && this.stays(at) && !this.ctx.helpers.naming.changes(at);
+    }
+    cantSpread(node, from) {
+        return this.refuse("PTS0002", node, `The match can't spread ${spoken(from.type)} here. Write each field as field: value.`);
     }
     /** `{ r: 1, g: 0, b: 0, a: 1 }` where a shared library has a value the page has no class for, or `{ ...stats.tint }`. */
     objectValue(node, name) {
@@ -3998,12 +6658,28 @@ export class Code {
         if (only && ts.isSpreadAssignment(only))
             return { code: this.typed(only.expression, type), type };
         const given = new Map();
+        let last = -1;
         for (const property of node.properties) {
+            if (ts.isSpreadAssignment(property)) { // { ...stats.tint, a: 0.5 }
+                const from = this.spreadOnce(property, given, () => purrType(of));
+                if (!sameType(from.type, type))
+                    throw this.cantSpread(property, from);
+                for (const f of fields)
+                    given.set(f, `${from.code}.${f}`);
+                continue;
+            }
             const field = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : "";
             if (!field || !fields.includes(field) || !(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))) {
                 throw this.refuse("PTS0002", property, `Write each field as field: value: { ${[...fields].map(f => f + ": ...").join(", ")} }`);
             }
-            given.set(field, this.typed(ts.isPropertyAssignment(property) ? property.initializer : property.name, of));
+            const value = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+            // (Purr works them out as the type has them: `{ a: this.next(), r: this.next() }` would run the second first)
+            if (callsIn(value)) {
+                if (fields.indexOf(field) < last)
+                    throw this.inConstFirst(value);
+                last = fields.indexOf(field);
+            }
+            given.set(field, this.typed(value, of));
         }
         const missing = [...fields].filter(f => !given.has(f));
         if (missing.length)
@@ -4012,6 +6688,13 @@ export class Code {
     }
     number(text, node, want) {
         const value = Number(text.replace(/_/g, ""));
+        if (/^-?Infinity$/.test(text)) {
+            if (want?.k === "int") {
+                const below = value < 0 || ts.isPrefixUnaryExpression(node.parent) && node.parent.operator === ts.SyntaxKind.MinusToken;
+                throw this.refuse("PTS0002", node, `An i32 has no Infinity. Use ${below ? "-2147483648" : "2147483647"}.`);
+            }
+            return { code: floatText(value), type: FLOAT };
+        }
         if (!Number.isFinite(Math.fround(value)))
             throw this.refuse("PTS0002", node, "This number is too big for an f32");
         if (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647) {
@@ -4026,9 +6709,12 @@ export class Code {
         if (local) {
             if (local.optional) {
                 // TypeScript narrowed it past a check (`if (p)`, `!== undefined`): its value
-                if (!this.absentToo(node))
-                    return { code: `${local.purr}!`, type: local.type };
-                return { code: local.purr, type: local.type, optional: local.optional };
+                const may = this.unsure.has(node) || this.absentToo(node), rounded = local.rounded ? { rounded: true } : {};
+                if (local.there)
+                    return { code: local.purr, type: local.type, ...rounded, ...(may ? { optional: local.optional, there: local.there } : {}) };
+                if (!may)
+                    return { code: `${local.purr}!`, type: local.type, ...rounded };
+                return { code: local.purr, type: local.type, ...rounded, optional: local.optional };
             }
             if (local.componentParam?.part) {
                 const part = this.partOf(local);
@@ -4037,18 +6723,16 @@ export class Code {
                 this.needs.world = Math.max(this.needs.world, 1);
                 return { code: `purrWorld.Get<${local.type.purr}>(${part})`, type: local.type, part };
             }
-            // This entity's agent as a value: a reference to this entity, as any other's is
-            if (local.componentParam?.kind === "agent")
-                return { code: `${purrType(AGENT)}(${this.self()})`, type: AGENT };
+            // This entity's agent, obstacle or link as a value: a reference to this entity, as any other's is
+            if (local.componentParam && isNav(local.type))
+                return { code: `${purrType(local.type)}(${this.self()})`, type: local.type };
             // Another simulated class of this entity's, as a value: the reference is to this entity
             if (local.componentParam?.kind === "simulated" && local.type.k === "entity" && local.type.of) {
                 return { code: this.entityAs(local.type.of), type: local.type };
             }
             if (local.componentParam)
                 this.needs.param(local.componentParam.tsName, 1); // A body handed on, body.position's too
-            const pendingSpawn = this.pendingSpawns.get(local);
             return { code: local.purr, type: local.type, ...(local.row ? { row: local.row } : {}),
-                ...(pendingSpawn ? { pendingSpawn } : {}),
                 ...(local.rounded ? { rounded: true } : {}) };
         }
         const symbol = this.checker.getSymbolAtLocation(node);
@@ -4061,24 +6745,18 @@ export class Code {
         if (node.text === "undefined") {
             throw this.refuse("PTS0002", node, "undefined isn't supported. Use null for a reference or noPlayer for a player.");
         }
-        if (node.text === "Infinity" || node.text === "NaN") {
-            throw this.refuse("PTS0002", node, `${node.text} isn't supported in simulated code. Use a finite number.`);
-        }
+        if (node.text === "Infinity")
+            return this.number(node.text, node, want);
+        if (node.text === "NaN")
+            throw this.refuse("PTS0002", node, "NaN isn't supported in simulated code. Start from a number: 0, or Infinity for the largest one.");
         if (this.classes.classOf(symbol)) {
             throw this.refuse("PTS0002", node, `${node.text} is a class. Use its statics (${node.text}.count) or ${node.text}.findAll().`);
         }
-        const resolved = symbol && (symbol.flags & ts.SymbolFlags.Alias) ? this.checker.getAliasedSymbol(symbol) : symbol;
-        const declared = resolved?.declarations?.[0];
-        const constant = declared && ts.isVariableDeclaration(declared) && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0
-            ? declared : undefined;
-        const initializer = constant?.initializer;
-        if (initializer && isConstant(this.classes, initializer)) {
-            // A constant literal or compile-time constant expression (const SPEED = 5, const LAYER = 1 << 1): inlined where read
-            const declaredType = !want && constant?.type ? this.classes.typeOfNode(constant.type, constant.name) : null;
-            const inlined = this.expression(initializer, want ?? (declaredType?.k === "int" ? INT : undefined));
-            const inner = skipOuter(initializer);
-            return ts.isBinaryExpression(inner) ? { ...inlined, code: `(${inlined.code})`, strength: undefined } : inlined;
-        }
+        const known = this.constant(node, want), turned = THREE_NUMBERS.get(threeMath(this.checker, node) ?? "");
+        if (known)
+            return known;
+        if (turned !== undefined)
+            return { code: floatText(turned), type: FLOAT }; // const { DEG2RAD } = THREE.MathUtils
         if (this.worker) {
             const where = this.declaredWhere(symbol);
             if (where !== "page code") {
@@ -4086,16 +6764,59 @@ export class Code {
             }
             throw this.workerCant(node, `use \`${node.text}\`, which is the page's`, "Pass it as a parameter, or make it a const with a literal value.");
         }
-        if (initializer && (this.checker.getTypeAtLocation(node).flags & ts.TypeFlags.NumberLike) !== 0) {
-            const fix = /\bMath\s*\.\s*PI\b/.test(initializer.getText())
-                ? "You can use Math.PI directly inside a simulated method."
-                : "You can also calculate it inside a simulated method using match values.";
-            throw this.refuse("PTS0003", node, `${node.text} is computed on the page. Use a numeric literal for the shared constant. ${fix}`);
+        const declared = symbol && (symbol.flags & ts.SymbolFlags.Alias ? this.checker.getAliasedSymbol(symbol) : symbol).valueDeclaration;
+        if (declared && ts.isEnumDeclaration(declared) && ts.isElementAccessExpression(node.parent) && node.parent.expression === node) {
+            throw this.refuse("PTS0002", node, `The match has no names of ${node.text}, only its values. Write a switch that gives each one's text, or read ${node.text}[...] in View(() => ...) or @view.`);
         }
-        throw this.refuse("PTS0003", node, `${node.text} belongs to the page. Access it in View(() => ...) or @view. Only literal constants can be shared.`);
+        if (node.text === "Array" && ts.isPropertyAccessExpression(node.parent) && ["from", "of"].includes(node.parent.name.text) && this.declaredWhere(symbol) === "part of JavaScript or the browser")
+            throw this.refuse("PTS0002", node.parent, noArray(node.parent.getText()));
+        throw this.refuse("PTS0003", node, `${node.text} belongs to the page. Use it in View(() => ...).`);
     }
-    property(node) {
-        const member = this.classes.enumMember(node);
+    /**
+     * What a constant from outside the classes gives, or a part of one: `TAU`, `CONFIG.ship.size`, `STEPS`. Null for anything else, and where
+     * the place is worked out as the match runs (`STEPS[i]`), which is then a place of what `STEPS` gives.
+     */
+    constant(node, want) {
+        const { outside } = this.classes, { wholes } = this.ctx.helpers, constant = outside.root(node);
+        if (!constant) {
+            const member = this.classes.enumValue(node); // Side.Left, of texts
+            return typeof member === "string" ? this.textLiteral(member, node) : null;
+        }
+        const value = outside.value(node), at = outside.follow(node);
+        if (value !== undefined)
+            outside.use(node);
+        const member = value === undefined ? undefined : this.classes.enumMember(at);
+        if (member)
+            return member;
+        if (typeof value === "string")
+            return this.textLiteral(value, node);
+        if (typeof value === "boolean")
+            return { code: `${value}`, type: BOOL };
+        if (value !== undefined) {
+            const number = this.number(`${value}`, node, want ?? (wholes.isWhole(node) ? INT : undefined));
+            const code = Object.is(value, -0) && number.type.k === "float" ? "-0.0" : number.code;
+            return code.startsWith("-") ? { ...number, code, strength: STRENGTH["!"] } : number;
+        }
+        if (at !== node && ts.isIdentifier(at) && at.text === "NaN") {
+            throw this.refuse("PTS0002", node, `${node.getText()} is NaN, which the match has no number for. Use a finite number.`);
+        }
+        const whole = wholes.of(node, want);
+        if (whole) {
+            outside.use(node);
+            for (const [name, lines] of whole.lines)
+                this.customSupport.set(name, lines);
+            const { code, type, each, cell, count, keyed } = whole;
+            if (keyed)
+                return { code, type, count: `${count}`, keyed };
+            return { code, type, ...(type.k === "list" && this.isWholeConstant(node, type) ? { rounded: true } : {}), ...(each ? { count: `${count}`, each: i => ({ code: `${each}(${i})`, ...(cell ? { each: j => ({ code: `${cell}(${i}, ${j})` }) } : {}) }) } : {}) };
+        }
+        const why = !this.worker && wholes.cannot(node);
+        if (why)
+            throw this.refuse("PTS0003", node, why);
+        return null;
+    }
+    property(node, want) {
+        const member = this.classes.enumMember(node) ?? this.constant(node, want) ?? this.row(node, want);
         if (member)
             return member;
         const name = node.name.text;
@@ -4168,14 +6889,12 @@ export class Code {
         if (ownObject === "Int3" && name === "zero") {
             return { code: "int3(0, 0, 0)", type: INT3 };
         }
-        if (ownObject === "BehaviorStatus" && (name === "Running" || name === "Success" || name === "Failure")) {
-            return { code: `BehaviorTrees.Status.${name}`, type: BEHAVIOR_STATUS };
-        }
-        const ownObjectPath = ts.isPropertyAccessExpression(object)
-            ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined;
-        if ((ownObject === "PathStatus" || ownObject === "NavPathStatus" || ownObjectPath === "Navigation.PathStatus" || ownObjectPath === "NavPathStatus")
-            && (name === "Complete" || name === "Partial" || name === "Invalid")) {
-            return { code: `Navigation.PathStatus.${name}`, type: NAV_PATH_STATUS };
+        const named = ownEnumNamed(ownObject ?? (ts.isPropertyAccessExpression(object) ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined));
+        if (named) {
+            const own = OWN_ENUMS[named.k];
+            if (!Object.hasOwn(own.names, name))
+                throw this.refuse("PTS0002", node.name, `${own.said} has no ${name}. Use ${ownEnumNames(own)}.`);
+            return { code: `${own.purr}.${own.names[name]}`, type: named };
         }
         if (ownObject === "Physics3D" || ownObject === "Physics2D") {
             const dim = ownObject === "Physics3D" ? 3 : 2;
@@ -4202,6 +6921,9 @@ export class Code {
                 return { code: "Math.E", type: FLOAT };
             throw this.refuse("PTS0002", node, `Math.${name} isn't supported in simulated code`);
         }
+        const turned = THREE_NUMBERS.get(threeMath(this.checker, node) ?? ""); // THREE.MathUtils.DEG2RAD
+        if (turned !== undefined)
+            return { code: floatText(turned), type: FLOAT };
         const statics = this.staticsAt(object);
         if (statics) {
             const found = this.tree.staticField(name, statics);
@@ -4222,8 +6944,8 @@ export class Code {
         if (ts.isIdentifier(object)) {
             const local = this.find(object.text);
             if (local?.componentParam) {
-                if (local.componentParam.kind === "agent")
-                    return this.agentProperty(local, node);
+                if (isNav(local.type))
+                    return this.navProperty(local.type.k, local, node);
                 if (local.componentParam.kind === "animator") {
                     this.classes.usesAnimator = true;
                     this.needs.param(local.componentParam.tsName, 1);
@@ -4247,7 +6969,7 @@ export class Code {
                     const spec = physicsComponentSpec(local.type.dim, local.type.name);
                     const field = spec?.fields[name];
                     if (!field) {
-                        throw this.refuse("PTS0002", node.name, `Physics${local.type.dim}D.${local.type.name} has no field ${name}`);
+                        throw this.refuse("PTS0002", node.name, noPhysicsMember(local.type.dim, local.type.name, "field", name));
                     }
                     if (field.target === "self") {
                         this.needs.param(local.componentParam.tsName, 1);
@@ -4269,7 +6991,7 @@ export class Code {
                 if (local.componentParam.kind === "simulated" && local.type.k === "entity" && local.type.of) {
                     const cls = local.type.of;
                     if (name === "position" || name === "rotation")
-                        return this.selfPoseRead(name, node);
+                        return this.selfPoseRead(name, node, this.method.isStatic ? cls : this.owner);
                     if (name === "owner") {
                         this.needs.world = Math.max(this.needs.world, 1);
                         return { code: `purrWorld.Get<Owner>(${this.self()}).player`, type: PLAYER };
@@ -4299,11 +7021,15 @@ export class Code {
                 this.needs.world = Math.max(this.needs.world, 1);
                 return { code: `purrWorld.Get<Owner>(${this.self()}).player`, type: PLAYER };
             }
+            if (name === "alive") {
+                this.needs.world = Math.max(this.needs.world, 1);
+                return { code: `purrWorld.Exists(${this.self()})`, type: BOOL };
+            }
             const { field, owner } = this.readableField(cls, name, node);
             this.need(owner, 1);
-            return this.named(node, { code: `${this.componentName(owner)}.${field.purr}`, type: field.type });
+            return { code: `${this.componentName(owner)}.${field.purr}`, type: field.type };
         }
-        const value = this.receiver(object);
+        const value = this.beforeDot(node.expression);
         // The struct case checks the original receiver, including a non-null assertion stripped by skipOuter.
         if (value.optional && !(value.type.k === "struct" || value.type.k === "map" || value.type.k === "list" || value.type.k === "set"))
             throw this.mayBeMissing(value, object);
@@ -4353,7 +7079,9 @@ export class Code {
                 break;
             }
             case "wheel": return this.wheelProperty(value, node);
-            case "agent": return this.agentProperty(value, node);
+            case "agent":
+            case "obstacle":
+            case "link": return this.navProperty(value.type.k, value, node);
             case "rayHit": {
                 const dim = value.type.dim;
                 if (value.type.wheel) {
@@ -4376,6 +7104,8 @@ export class Code {
                 }
                 const spec = physicsComponentSpec(value.type.dim, value.type.name);
                 const field = spec?.fields[name];
+                if (!field && value.type.name === "Body")
+                    throw this.refuse("PTS0002", node.name, noPhysicsMember(value.type.dim, "Body", "field", name));
                 if (!field)
                     break;
                 if (field.target === "self")
@@ -4394,11 +7124,10 @@ export class Code {
                 const slot = ent.slots.find(s => s.key === name);
                 if (slot) {
                     if (slot.kind === "simulated") {
-                        return { code: `Entity<${slot.cls.name}>(${value.code})`, type: { k: "entity", of: slot.cls }, ...(value.pendingSpawn ? { pendingSpawn: value.pendingSpawn } : {}) };
+                        return { code: `Entity<${slot.cls.name}>(${value.code})`, type: { k: "entity", of: slot.cls } };
                     }
-                    if (slot.kind === "agent") {
-                        return { code: `${purrType(AGENT)}(${value.code})`, type: AGENT, ownerEntity: value.code,
-                            ...(value.pendingSpawn ? { pendingSpawn: value.pendingSpawn } : {}) };
+                    if (isNavSlot(slot)) {
+                        return { code: `${purrType(NAV[slot.kind])}(${value.code})`, type: NAV[slot.kind], ownerEntity: value.code };
                     }
                     if (slot.kind === "animator") {
                         this.classes.usesAnimator = true;
@@ -4513,15 +7242,15 @@ export class Code {
                 }
                 const runs = struct.plain ? this.classes.plainRuns(node.name) : undefined;
                 const method = runs && this.classes.plainMethod(node.name);
-                if (runs?.mixed) {
-                    throw this.refuse("PTS0002", node.name, `${name} is a getter in some classes of ${struct.said} and a field in others. Make it a getter in each, or a field in each.`);
+                if (runs?.fields.length && !(method && field && ts.isGetAccessor(method.node) && sameType(method.returns, field.type) && valueOf(field.type).k !== "struct" && !isKept(valueOf(field.type)))) {
+                    throw this.eitherOf(node, struct, runs, field);
                 }
                 if (method && ts.isGetAccessor(method.node))
                     return this.plainCall(method, node, node);
                 if (method)
                     throw this.refuse("PTS0002", node.name, `${struct.said}.${name} is a method. Call it.`);
                 if (field)
-                    return { code: `${from.code}.${name}`, type: field.type };
+                    return { code: `${from.code}.${name}`, type: field.type, ...(saysWhole(field.node) || this.isWholeConstant(node, field.type) ? { rounded: true } : {}) };
                 if (struct.broken)
                     throw new Refused(); // Said where the struct is declared
                 if (name === "constructor" && struct.family)
@@ -4582,6 +7311,18 @@ export class Code {
                 if (name === "point")
                     return { code: `${value.code}.point`, type: VEC3 };
                 break;
+            case "linkSettings": {
+                if (!LINK_PART.options.includes(name))
+                    break;
+                const member = LINK_PART.members[name];
+                const read = { code: navText(member.read?.replace("{0}.info", "{0}") ?? `{0}.${member.field.replace("info.", "")}`, value.code, ""), type: member.type };
+                return { ...member.opposite ? not(read) : read, filled: true };
+            }
+            case "linkData":
+                if (Object.hasOwn(LINK_DATA_FIELDS, name))
+                    return { code: `${value.code}.${name}`, type: LINK_DATA_FIELDS[name] };
+                throw this.refuse("PTS0002", node.name, Object.hasOwn(LINK_DATA_REFUSED, name) ? `OffMeshLinkData.${name} ${LINK_DATA_REFUSED[name]}`
+                    : `OffMeshLinkData has no field ${name}. It has ${Object.keys(LINK_DATA_FIELDS).join(", ")}.`);
             case "animator":
                 this.classes.usesAnimator = true;
                 if (name === "speed")
@@ -4695,33 +7436,60 @@ export class Code {
      * is equal to nothing but another, and has no place in a field. So it goes with what asks whether there is one.
      */
     chained(node, value) {
-        if (!ts.isOptionalChain(node) || this.goesOn(node) || value.optional || value.type.k === "void" || this.statementCall === node)
+        if (!ts.isOptionalChain(node) || this.goesOn(node) || value.type.k === "void" || this.statementCall === node || this.isConstants(node))
             return value;
+        const { tests, once } = this.guards(node), hands = this.handsOn(node);
+        if (once && hands === "runs")
+            throw this.inConstFirst(once);
+        // (`other?.alive` asks it already)
+        if (!once && (!tests.length || tests.length === 1 && tests[0] === value.code))
+            return value;
+        if (value.optional) { // `other?.aim`, which may be missing itself
+            if (once)
+                throw this.inConstFirst(once);
+            const none = noneOf(value) === "undefined" ? "undefined" : "either", reached = noneOf(value) === "null" ? `(${allOf(tests).code})` : undefined;
+            return { code: `(${allOf(tests).code} ? ${value.there ? `(${value.there} ? ${value.code} : null)` : value.code} : null)`, type: value.type, optional: none, reached };
+        }
+        const found = { ...value };
+        return { ...value, ...(value.type.k === "bool" && !once ? { code: `(${[...tests, held(value, STRENGTH["&&"])].join(" && ")})`, strength: undefined }
+                : hands && !once ? this.guarded(value, tests) : {}),
+            missing: { value: found, tests, once } };
+    }
+    /** What `node`, a chain, hands on after a `?.`, and whether that does something. */
+    handsOn(node) {
+        return handedOn(this.checker, node, call => this.onlyAsks(call));
+    }
+    /** `value`, of a chain, as one that is only worked out where `tests` hold, and is none elsewhere. */
+    guarded(value, tests) {
+        const { k } = value.type, none = value.optional ? "null" : k === "entity" || k === "defined" ? "default" : k === "struct" && value.type.of.family ? `${value.type.of.name} { }` : null;
+        if (!tests.length || !none)
+            return value;
+        return { ...value, code: `(${allOf(tests).code} ? ${value.there ? `(${value.there} ? ${value.code} : null)` : value.code} : ${none})`, there: undefined, strength: undefined };
+    }
+    /** What the `?.`s of the chain `node` ends ask, the first of them first, and what is before one and can't be asked twice (`once`). */
+    guards(node) {
         const tests = this.askedOf(node);
         if (tests.length && this.done.has(node))
             throw this.mayBeUndefined(node); // It changed what it's called on, so there's no asking it now
         let once;
-        for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at); at = skipOuter(at.expression)) {
+        for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at) || ts.isElementAccessExpression(at); at = skipOuter(at.expression)) {
             if (!at.questionDotToken || ts.isCallExpression(at))
                 continue;
-            if (!this.placed(at.expression)) {
+            if (!this.steadily(at.expression)) {
                 once ??= at.expression;
                 continue;
             }
             const of = this.expression(at.expression);
-            if (of.type.k !== "entity" && of.type.k !== "defined" || of.row)
+            if (!of.optional && (of.type.k === "wheel" || isNav(of.type)))
+                tests.unshift(this.truth(at.expression, of, true).code);
+            if (of.optional || of.type.k !== "entity" && of.type.k !== "defined" || of.row)
                 continue;
             if (of.type.of && of.type.k === "entity")
                 tests.unshift(this.there(of.type.of, of.code));
             else
                 tests.unshift(this.namesOne(at.expression, of, true).code);
         }
-        // (`other?.alive` asks it already)
-        if (!once && (!tests.length || tests.length === 1 && tests[0] === value.code))
-            return value;
-        const found = { ...value };
-        return { ...value, ...(value.type.k === "bool" && !once ? { code: `(${[...tests, held(value, STRENGTH["&&"])].join(" && ")})`, strength: undefined } : {}),
-            missing: { value: found, tests, once } };
+        return { tests, once };
     }
     /** Whether more of the chain `node` is in follows it: `other?.next` of `other?.next.hp`. */
     goesOn(node) {
@@ -4747,24 +7515,61 @@ export class Code {
     }
     /**
      * `this.nearest()?.hp ?? 0`, `this.nearest()?.hp === 3`: whether there is one is asked beside what it has, so what has
-     * a call in it is worked out once, on a line before. A condition alone needs none (truth).
+     * a call in it is worked out once, on a line before. A condition alone needs none (truth), but where what it hands on
+     * is to run only where there is one. `const hp = this.nearest()?.hp`, which hands on that there's none, does.
      */
     askOnce(node) {
-        if (!ts.isOptionalChain(node) || this.goesOn(node) || this.statementCall === node || !this.besideChain(node) || !this.first(node))
+        if (!ts.isOptionalChain(node) || this.goesOn(node) || this.statementCall === node || !this.besideChain(node) && !this.handsOn(node) && this.isCondition(node) || this.isConstants(node) || !this.first(node))
             return;
+        this.onceEach(node);
+    }
+    /** Whether all that is asked of `node` is whether it's true. */
+    isCondition(node) {
+        const up = node.parent, isLogic = ts.isBinaryExpression(up) && (up.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || up.operatorToken.kind === ts.SyntaxKind.BarBarToken);
+        return ts.isIfStatement(up) || ts.isWhileStatement(up) || ts.isDoStatement(up) || ts.isForStatement(up) || ts.isPrefixUnaryExpression(up) && up.operator === ts.SyntaxKind.ExclamationToken
+            || ts.isConditionalExpression(up) && up.condition === node || (isLogic || ts.isParenthesizedExpression(up) || ts.isNonNullExpression(up)) && this.isCondition(up);
+    }
+    /** Whether the chain `node` is read of a constant as one, with what its `?.`s ask: `PAIRS[this.kind]?.orc`. */
+    isConstants(node) {
+        const { outside } = this.classes, { tables } = this.ctx.helpers.wholes;
+        return !!outside.source(node) && (outside.value(node) !== undefined || typeof (tables.of(node, true) ?? "") !== "string");
+    }
+    /** Works out on a line before each part of the chain `node` ends that a `?.` asks of, and that has a call in it. */
+    onceEach(node) {
         const asked = [];
-        for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at); at = skipOuter(at.expression)) {
-            if (at.questionDotToken && ts.isPropertyAccessExpression(at) && !this.placed(at.expression))
+        for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at) || ts.isElementAccessExpression(at); at = skipOuter(at.expression)) {
+            if (at.questionDotToken && !ts.isCallExpression(at) && !this.steadily(at.expression))
                 asked.unshift(skipOuter(at.expression));
         }
         for (const e of asked) {
-            const value = this.expression(e);
-            if (value.type.k !== "entity" && value.type.k !== "defined" && value.type.k !== "struct" || value.optional || value.missing)
+            // `this.slots.splice(i, 1)[0]?.hp`, `this.slots.filter(...)[0]?.hp`: a list that only this line has
+            if (ts.isElementAccessExpression(e) && !this.keeps(e.expression) && !this.mayNotRun(e))
+                this.keptOnce(skipOuter(e.expression), this.expression(e.expression));
+            if (ts.isElementAccessExpression(e)) { // `this.items[this.next()]?.hp`: found by its place, which says whether there is one
+                if (this.mayNotRun(e))
+                    this.keptOnce(e, this.asItIs(e));
+                else
+                    this.holdStill(e);
                 continue;
-            const name = `purrOnce${++this.temps}`;
-            this.out.line(this.line.indent, `var ${name} = ${value.code};`, this.line.node);
-            this.done.set(e, { ...value, code: name, strength: undefined });
+            }
+            if (this.isGotten(e) && !this.mayNotRun(e)) { // `this.byId.get(this.next())?.hp`: by its key
+                this.holdStill(e);
+                continue;
+            }
+            const value = this.expression(e);
+            if (!value.optional && value.type.k !== "entity" && value.type.k !== "defined" && value.type.k !== "struct" || value.there || value.missing)
+                continue;
+            this.keptOnce(e, value);
         }
+    }
+    /** `value`, what `e` is, worked out on a line before. */
+    keptOnce(e, value) {
+        if (ts.isOptionalChain(e))
+            value = this.guarded(value, this.guards(e).tests);
+        const kept = { ...value, code: `purrOnce${++this.temps}`, strength: undefined };
+        this.ahead(`var ${kept.code} = ${value.code};`);
+        this.done.set(e, kept);
+        return kept;
     }
     /** Whether the reference `entity`, of `cls`, names one. */
     there(cls, entity) {
@@ -4800,16 +7605,23 @@ export class Code {
         return !!made && ts.isVariableDeclaration(made) && !!made.initializer && !!(ts.getCombinedNodeFlags(made) & ts.NodeFlags.Const)
             && this.givenNow(made.initializer);
     }
+    /** What is wrong with `name` in simulated code where it's this machine's by its type. */
+    pagesOwn(cls, name) {
+        const holds = this.tree.pageTyped(name, cls);
+        return holds ? notInMatch(this.method.name, name, holds) : null;
+    }
     readableField(cls, name, node) {
         const found = this.tree.field(name, cls);
         if (found)
             return found;
         if (this.tree.isLocal(name, cls)) {
-            throw this.refuse("PTS0002", node, `${cls.name}.${name} is @local. Read it in a @view method.`);
+            throw this.refuse("PTS0002", node, this.pagesOwn(cls, name) ?? `${cls.name}.${name} is @local. Read it in a @view method.`);
         }
         if (name === "isOwner") {
             throw this.refuse("PTS0002", node, "isOwner only works on the page. Compare owners here: this.owner === sender");
         }
+        if (this.classes.refusedField(cls, name))
+            throw new Refused();
         throw this.refuse("PTS0002", node, this.tree.method(name, cls)
             ? `${cls.name}.${name} is a method. Call it.`
             : `${cls.name} has no simulated field ${name}`);
@@ -4834,6 +7646,106 @@ export class Code {
         const cls = this.classes.classOf(this.checker.getSymbolAtLocation(node));
         return cls?.kind === "simulated" ? cls : undefined;
     }
+    /**
+     * A call, or a `new`, with what the engine's own members are given worked out as TypeScript does: once, and in the order it's written.
+     * The Purr one becomes may have it twice (`animator.play(name, layer)`), or in another order (`Physics3D.sweep(body, by,
+     * { from })`), so where a call in it changes something, all up to that is worked out on lines before.
+     */
+    inTurn(node, want, work = () => ts.isNewExpression(node) ? this.construct(node, want) : this.call(node, want)) {
+        const { temps, edits, out } = this, wrote = out.at, had = edits.length;
+        const value = work();
+        if (!this.givenCall(node))
+            return value;
+        const parts = this.partsOf(node).filter(p => this.made.has(p) && (this.acts(p) || readsState(p)));
+        const last = parts.map(p => this.changesMatch(p)).lastIndexOf(true);
+        if (last < 0)
+            return value;
+        // The same call again, with a name in the place of each
+        const again = (keep) => {
+            parts.forEach((part, i) => {
+                const code = keep(part, i);
+                if (code)
+                    this.done.set(part, { ...this.made.get(part), code, strength: undefined });
+            });
+            edits.length = had;
+            return work();
+        };
+        // What it wrote before itself: lines of its parts, which are made once, and with those made, lines of its own
+        const used = this.temps, given = edits.slice(had), before = out.cut(wrote);
+        const its = again((_, i) => `purrPart${i}_`).code, own = out.cut(wrote).lines, shape = [...own, its].join("\n"), places = parts.map((_, i) => shape.split(`purrPart${i}_`).length - 1);
+        for (const part of parts)
+            this.done.delete(part);
+        edits.splice(had, edits.length, ...given);
+        this.temps = before.lines.length ? used : temps;
+        out.put(before);
+        const twice = parts.findIndex((p, i) => places[i] > 1 && this.changesMatch(p));
+        const late = parts.findIndex((p, i) => parts.slice(i + 1).some((next, j) => places[i] && places[i + 1 + j] && (this.changesMatch(p) || this.changesMatch(next))
+            && shape.indexOf(`purrPart${i + 1 + j}_`) < shape.lastIndexOf(`purrPart${i}_`)));
+        if (twice < 0 && late < 0)
+            return value;
+        const wrong = parts[twice < 0 ? late : twice];
+        if (own.length || this.statementCall !== node && !this.first(node)) {
+            throw this.refuse("PTS0002", wrong, `The match can't work out ${wrong.getText()} first in this line. ` +
+                `Store it on a line before: const kept = ${wrong.getText()};`);
+        }
+        const { node: line, indent } = this.line;
+        return again((part, i) => {
+            if (i > last)
+                return "";
+            const name = `purrOnce${++this.temps}`;
+            this.out.line(indent, `var ${name} = ${this.made.get(part).code};`, line);
+            return name;
+        });
+    }
+    /** What a call of the engine's is given, in the order it's written: what it's called on, where that is a value, each argument, and each of an object's and a list's own. */
+    partsOf(node) {
+        const parts = [];
+        const add = (e) => {
+            const at = skipOuter(e);
+            if (ts.isObjectLiteralExpression(at))
+                at.properties.forEach(p => { if (ts.isPropertyAssignment(p))
+                    add(p.initializer); });
+            else if (ts.isArrayLiteralExpression(at))
+                at.elements.forEach(add);
+            else if (this.isNewSettings(at))
+                at.arguments?.forEach(add);
+            else if (!ts.isFunctionLike(at) && !ts.isSpreadElement(at))
+                parts.push(at);
+        };
+        const callee = skipOuter(node.expression);
+        if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(callee)) {
+            const on = this.made.get(skipOuter(callee.expression))?.type.k;
+            if (on && ["int", "float", "bool", "text", "vec2", "vec3", "quat", "player", "entity"].includes(on))
+                add(callee.expression);
+        }
+        node.arguments?.forEach(add);
+        return parts;
+    }
+    /** Whether something in `node` that is still to be worked out changes anything but its own variables: a method of the game's that only reads doesn't. */
+    changesMatch(node, seen = new Set()) {
+        if (this.done.has(node))
+            return false;
+        if (isEffect(node) && !this.onlyAsks(node)) {
+            if (ts.isAwaitExpression(node))
+                return true;
+            if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isPropertyAccessExpression(node)) {
+                const runs = this.ctx.helpers.callees(node);
+                if (!runs.length)
+                    return true;
+                for (const run of runs.filter(r => !seen.has(r))) {
+                    seen.add(run);
+                    if (this.changesMatch(run, seen))
+                        return true;
+                }
+            }
+            else {
+                const place = skipOuter(ts.isBinaryExpression(node) ? node.left : node.operand);
+                if (!ts.isIdentifier(place) || !seen.size)
+                    return true;
+            }
+        }
+        return !!ts.forEachChild(node, n => this.changesMatch(n, seen) || undefined);
+    }
     entityAt(node) {
         if (!ts.isIdentifier(node) || this.find(node.text))
             return undefined;
@@ -4842,19 +7754,37 @@ export class Code {
     call(node, want) {
         const callee = node.expression;
         const shared = this.classes.shared;
-        if (shared.helpers.size) {
-            const helper = shared.helpers.get(shared.name(this.checker, this.checker.getSymbolAtLocation(callee)));
+        if (shared.helpers.size || shared.commands.size) {
+            const name = shared.name(this.checker, this.checker.getSymbolAtLocation(callee)), command = shared.commands.get(name);
+            if (command && this.isInput)
+                throw this.refuse("PTS0002", node, "An input's sample can only read devices");
+            if (command && this.worker)
+                throw this.workerCant(node, `send ${name}, a command of the match's`, "Send it where the page awaits the worker.");
+            const helper = command ?? shared.helpers.get(name);
             if (helper) {
                 const args = this.args(node, [helper.required, helper.params.length]);
                 const values = args.map((a, i) => this.typed(a, helper.params[i]));
                 return { code: helper.name + "(" + values.join(", ") + ")", type: helper.result };
             }
         }
+        const three = THREE_MATHS.get(threeMath(this.checker, callee) ?? "");
+        if (three)
+            return this.threeMath(three, node, want);
+        const outer = this.outerCall(callee, node);
+        if (outer)
+            return outer;
         if (ts.isPropertyAccessExpression(callee)) {
             const name = callee.name.text;
             const object = skipOuter(callee.expression);
+            if (SIMULATEDS.has(name)) {
+                const own = this.checker.getSymbolAtLocation(callee.name)?.valueDeclaration; // `@simulate send()`, called by its name too
+                if (isMarked(own) && ts.isClassLike(own.parent))
+                    throw this.refuse("PTS0006", callee.name, takenSaid(name, own.parent.name?.text));
+            }
             if (ts.isIdentifier(object) && object.text === "Math" && !this.find("Math"))
                 return this.math(name, node, want?.k === "int" ? INT : undefined);
+            if (ts.isIdentifier(object) && object.text === "Object" && !this.find("Object") && ["keys", "values", "entries"].includes(name))
+                return this.namesOf(node, name);
             const own = ts.isIdentifier(object) ? ownName(this.checker, this.checker.getSymbolAtLocation(object)) : undefined;
             if (this.worker && own && MATCH_OWN.has(own))
                 throw this.workerCant(node, `use ${own}.${name}(...), which is the match's`, "Pass the values it needs as parameters.");
@@ -4932,7 +7862,7 @@ export class Code {
                 if (name === "spawn")
                     return this.spawnEntity(definedEnt, node);
                 if (name === "findAll") {
-                    throw this.refuse("PTS0002", node, `${definedEnt.name}.findAll() only works in a loop: for (const one of ${definedEnt.name}.findAll())`);
+                    throw this.refuse("PTS0002", node, loopedOver(definedEnt.name, node));
                 }
                 throw this.refuse("PTS0002", callee.name, `${definedEnt.name} has no ${name}. Use ${definedEnt.name}.spawn(...) or ${definedEnt.name}.findAll().`);
             }
@@ -4948,7 +7878,7 @@ export class Code {
                 if (name === "spawn")
                     return this.spawn(cls, node);
                 if (name === "findAll") {
-                    throw this.refuse("PTS0002", node, `${cls.name}.findAll() only works in a loop: for (const one of ${cls.name}.findAll())`);
+                    throw this.refuse("PTS0002", node, loopedOver(cls.name, node, true));
                 }
                 // A static is its declaring class's: Harvester.make(), where Unit declares it, is Unit's
                 const method = this.tree.method(name, cls, true);
@@ -4959,8 +7889,8 @@ export class Code {
             // Component parameter methods: crate.destroy(), controller.move(...), controller.simpleMove(...), anim.setTrigger(...)
             if (ts.isIdentifier(object)) {
                 const local = this.find(object.text);
-                if (local?.componentParam?.kind === "agent")
-                    return this.agentMethod(local, name, node, callee);
+                if (local?.componentParam && isNav(local.type))
+                    return this.navMethod(local.type.k, local, name, node, callee);
                 if (local?.componentParam?.kind === "animator") {
                     return this.animatorMethod(local.purr, local.componentParam.tsName, name, node);
                 }
@@ -5054,13 +7984,13 @@ export class Code {
                 if (method)
                     return this.helperCall(this.tree.variant(method, this.runsFor, "function"), node, "this");
             }
-            const value = this.receiver(object);
+            const value = this.beforeDot(callee.expression);
             if (value.optional && !(value.type.k === "map" || value.type.k === "list" || value.type.k === "set"))
                 throw this.mayBeMissing(value, object);
             if (value.type.k === "wheel")
                 return this.wheelMethod(value, name, node, callee);
-            if (value.type.k === "agent")
-                return this.agentMethod(value, name, node, callee);
+            if (isNav(value.type))
+                return this.navMethod(value.type.k, value, name, node, callee);
             if (value.type.k === "camera" || value.type.k === "ray")
                 return this.cameraMethod(value, name, node);
             if (isVector(value.type) || value.type.k === "quat")
@@ -5080,7 +8010,7 @@ export class Code {
             if (value.type.k === "animTransitionInfo")
                 return this.animTransitionMethod(value, name, node);
             if (value.type.k === "list")
-                return this.listMethod(value, name, node, want);
+                return this.listMethod(value, name, node, object, want);
             if (value.type.k === "map")
                 return this.mapMethod(value, name, node, object);
             if (value.type.k === "set")
@@ -5138,8 +8068,6 @@ export class Code {
                 const of = value.type.of ?? this.narrowedAny(object);
                 const cls = of ? this.narrowed(object, of) : null;
                 if (cls && this.tree.method(name, cls)) {
-                    if (value.pendingSpawn && usesItself(this.tree.method(name, cls)))
-                        throw this.tooEarly(value.pendingSpawn, cls, name, node);
                     const typedEntity = value.type.of ? value : { ...value, code: `Entity<${cls.name}>(${value.code})`, type: { k: "entity", of: cls } };
                     return this.otherCall(cls, name, node, typedEntity);
                 }
@@ -5147,6 +8075,8 @@ export class Code {
                     ? `${cls.name} has no simulated method ${name}`
                     : `${object.getText()} can be any class. Give it a type, like Ball | null, to call ${name}.`);
             }
+            if (value.type.k === "physicsComp" && value.type.name === "TilemapCollider" && (name === "isSolid" || name === "setSolid"))
+                return this.tilesCall(node, object, value, name);
             if (value.type.k === "physicsComp") {
                 throw this.refuse("PTS0002", callee.name, `Physics${value.type.dim}D.${value.type.name} has no method ${name}. ` +
                     fieldsInstead(value.type.dim, value.type.name, object.getText(), name));
@@ -5157,7 +8087,7 @@ export class Code {
         if (ts.isIdentifier(callee) && callee.text === "String" && !this.find("String")) {
             this.args(node, 1);
             const [shown] = this.args(node, 1);
-            return { code: `("" + (${this.asText(this.expression(shown), shown).code}))`, type: TEXT };
+            return { code: `("" + (${this.textShown(shown).code}))`, type: TEXT };
         }
         const where = this.declaredWhere(this.checker.getSymbolAtLocation(callee));
         if (this.worker) {
@@ -5167,7 +8097,47 @@ export class Code {
             throw this.refuse("PTS0003", node, `${callee.getText()} is a plain function, which simulated code can't call. Make it a method or a ` +
                 "static method of a Simulated class. If it only shows something, call it in View(() => ...) or @view.");
         }
+        if (callee.getText() === "Array" && where === "part of JavaScript or the browser")
+            throw this.refuse("PTS0002", node, noArray("Array(...)"));
         throw this.refuse("PTS0003", node, `${callee.getText()} is ${where}. Simulated code can't call it. Move it to View(() => ...) or @view.`);
+    }
+    /** A call of a function outside the classes, `clamp(3)` or `Utils.clamp(3)`. Null for any other, and for a static method of a plain class that the match has. */
+    outerCall(callee, node, awaited = false) {
+        const { helpers } = this.ctx;
+        if (ts.isPropertyAccessExpression(callee) && (this.classes.plainMethod(callee.name)
+            || this.classes.plainAt(this.checker.getSymbolAtLocation(skipOuter(callee.expression)), callee.name.text)))
+            return null;
+        const outer = helpers.outerAt(callee), method = outer && this.classes.outsideMethod(outer);
+        if (!method) {
+            const cannot = this.worker ? null : helpers.outerCannot(callee);
+            if (cannot)
+                throw this.refuse("PTS0003", node, cannot);
+            return null;
+        }
+        if (method.signature) {
+            this.problems.push(...method.signature);
+            throw new Refused();
+        }
+        return this.helperCall(this.tree.variant(method, method.owner, "function"), node, "static", awaited);
+    }
+    /** `tiles.isSolid(col, row)`, `level.tiles.setSolid(col, row, false)`: a cell of a TilemapCollider's, on its own entity (DUG_TILES). */
+    tilesCall(node, object, tiles, name) {
+        if (!tiles.part) {
+            throw this.refuse("PTS0002", node, `${object.getText()} is a copy here, which has none of its tiles. Call ${name} on the entity's own, like level.tiles.${name}(...), ` +
+                "or in the @simulate or @on method that asks for the TilemapCollider as a parameter.");
+        }
+        const given = this.args(node, name === "isSolid" ? 2 : 3), cell = given.slice(0, 2).map(n => this.cellOf(n)).join(", ");
+        if (name === "isSolid") {
+            this.needs.world = Math.max(this.needs.world, 1);
+            return { code: `PurrIsSolid(purrWorld.Get<Tiles.Tilemap>(${tiles.part}), ${cell})`, type: BOOL };
+        }
+        this.needs.world = 2;
+        return { code: `PurrSetSolid(purrWorld, ${tiles.part}, ${cell}, ${this.coerce(this.expression(given[2], BOOL), BOOL, given[2])})`, type: VOID };
+    }
+    /** A cell's column or row: the one a fraction is in, as the page has it. */
+    cellOf(node) {
+        const at = this.expression(node, INT);
+        return at.type.k === "float" ? `int(Math.Floor(${at.code}))` : this.coerce(at, INT, node);
     }
     /** A function of the project's own: `function clamp(...) {}` or `const clamp = (...) => ...`, here or imported. */
     isPageFunction(callee) {
@@ -5192,10 +8162,16 @@ export class Code {
     }
     /** Whether a value of a family is one of a class (`names`), or null. */
     isThere(value, struct, names) {
+        if (value.optional) { // `list.find(...)`, whose own may be null too
+            const none = this.isNone(value, !names), has = this.isThere(found(value), struct, names);
+            return { code: `(${none.code} ${names ? "&&" : "||"} ${has.code})`, type: BOOL };
+        }
         return beside({ code: `${held(value, STRENGTH["."])}.${struct.family.tag}`, type: INT }, names ? "!=" : "==", "0");
     }
     /** Whether a value of a family is of one of `kinds`. */
     isKind(value, struct, kinds) {
+        if (value.optional && kinds.length)
+            return { code: `(${this.isNone(value, false).code} && ${this.isKind(found(value), struct, kinds).code})`, type: BOOL };
         const on = `${held(value, STRENGTH["."])}.${struct.family.tag}`;
         const tests = kinds.map(k => `${on} == ${k}`);
         return !tests.length ? { code: "false", type: BOOL } : tests.length === 1 ? { code: tests[0], type: BOOL, strength: STRENGTH["=="] }
@@ -5203,7 +8179,8 @@ export class Code {
     }
     /** Whether `node` may be worked out twice: a variable, a field or an element, with no call in it but one done on a line before. */
     placed(node) {
-        const calls = (n) => !this.done.has(n) && (ts.isCallExpression(n) || ts.isNewExpression(n) || !!ts.forEachChild(n, calls));
+        const calls = (n) => !this.done.has(n) && (ts.isCallExpression(n) && !isCalmRead(n) || ts.isNewExpression(n) || ts.isPropertyAccessExpression(n) && runsAsRead(n)
+            || !!writes(n) || !!ts.forEachChild(n, calls));
         return !calls(node);
     }
     /**
@@ -5214,7 +8191,7 @@ export class Code {
         const tests = [];
         if (!ts.isOptionalChain(node))
             return tests;
-        for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at); at = skipOuter(at.expression)) {
+        for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at) || ts.isElementAccessExpression(at); at = skipOuter(at.expression)) {
             if (!at.questionDotToken)
                 continue;
             if (ts.isCallExpression(at)) {
@@ -5227,14 +8204,23 @@ export class Code {
                     tests.unshift(this.isKind(on, on.type.of, runs.cases.flatMap(c => c.kinds)).code);
                 continue;
             }
-            const struct = this.classes.structOfType(this.checker.getTypeAtLocation(at.expression));
-            if (!struct?.family)
+            const struct = this.classes.structAt(at.expression);
+            if (!struct?.family) {
+                if (!this.steadily(at.expression))
+                    continue;
+                const of = this.asItIs(at.expression);
+                if (of.optional)
+                    tests.unshift(this.isNone(of, false).code); // this.path?.length
+                else if (this.unsaid(at.expression, of.type))
+                    throw this.neverOther(at.expression, of.type, "?.");
                 continue;
-            if (alone && ts.isCallExpression(node) && skipOuter(node.expression) === at && (this.classes.plainRuns(at.name)?.cases.length ?? 0) > 1)
+            }
+            const picks = alone && ts.isCallExpression(node) && skipOuter(node.expression) === at && ts.isPropertyAccessExpression(at) && (this.classes.plainRuns(at.name)?.cases.length ?? 0) > 1;
+            if (picks && (!this.steadily(at.expression) || !this.asItIs(at.expression).optional))
                 continue;
-            if (!this.placed(at.expression))
+            if (!this.steadily(at.expression))
                 throw this.refuse("PTS0002", at.expression, `Keep this in a variable first, and ask that: const it = ${at.expression.getText()};`);
-            tests.unshift(this.isThere(this.expression(at.expression), struct, true).code);
+            tests.unshift(this.isThere(this.asItIs(at.expression), struct, true).code);
         }
         return tests;
     }
@@ -5243,10 +8229,28 @@ export class Code {
         for (let at = node; ts.isPropertyAccessExpression(at) || ts.isCallExpression(at); at = skipOuter(at.expression)) {
             if (!at.questionDotToken || !ts.isPropertyAccessExpression(at))
                 continue;
-            return this.classes.structOfType(this.checker.getTypeAtLocation(at.expression))?.family ? this.classes.structOfType(this.checker.getTypeAtLocation(at.expression)).name
+            return this.classes.structAt(at.expression)?.family ? this.classes.structAt(at.expression).name
                 : at.expression.getText();
         }
         return "method";
+    }
+    leftOutAbove(above, method, p) {
+        return `${above.owner.name}.${above.name} can be called without ${p.name}, so ${method.owner.name}.${method.name} must allow it. Write ${p.name}? here too.`;
+    }
+    /** `s.area`, a getter in some of the classes under `struct` and the field `field` in others: read as either where both have one type. */
+    eitherOf(node, struct, runs, field) {
+        const name = node.name.text, of = (made) => made.parent.name?.text;
+        for (const { body } of runs.cases) {
+            if (!ts.isGetAccessor(body) || !field || valueOf(field.type).k === "struct" || isKept(valueOf(field.type)))
+                continue;
+            const type = field.type.k === "int" ? "i32" : this.checker.typeToString(this.checker.getTypeAtLocation(node), node), gives = this.classes.plainMethodOf(body)?.returns;
+            if (!body.type)
+                return this.refuse("PTS0002", body.name, `${name} has no type in ${of(body)}. Write get ${name}(): ${type}.`);
+            if (gives && !sameType(gives, field.type)) {
+                return this.refuse("PTS0002", body.type, `${name} is ${spoken(gives)} in ${of(body)} and ${spoken(field.type)} in ${of(field.node) ?? struct.said}. Give both the same type.`);
+            }
+        }
+        return this.refuse("PTS0002", node.name, `${name} is a getter in some classes of ${struct.said} and a field in others. Make it a getter in each, or a field in each.`);
     }
     /** Refuses a method of a family's whose own differs from what it stands in for, `declared`, in what it takes or gives. */
     sameShape(declared, method) {
@@ -5255,11 +8259,15 @@ export class Code {
         const theirs = `${declared.owner.name}.${declared.name}`, ours = `${method.owner.name}.${method.name}`;
         method.params.forEach((p, i) => {
             const other = declared.params[i];
-            if (other && !sameType(other.type, p.type)) {
-                throw this.refuse("PTS0002", p.node, `${ours} takes ${spoken(p.type)} as ${p.name}, and ${theirs} ${spoken(other.type)}. The match calls either, so give both the same type.`);
+            if (other?.loose && !p.loose) {
+                throw this.refuse("PTS0002", p.node, this.leftOutAbove(declared, method, p));
+            }
+            const [theirType, ourType] = [other && handedType(other), handedType(p)];
+            if (theirType && !sameType(theirType, ourType) && !(ourType.k === "maybe" && sameType(theirType, ourType.of))) {
+                throw this.refuse("PTS0002", p.node, `${ours} takes ${spoken(ourType)} as ${p.name}, and ${theirs} ${spoken(theirType)}. The match calls either, so give both the same type.`);
             }
         });
-        if (declared.returns.k !== "void" && !sameType(declared.returns, method.returns)) {
+        if (declared.returns.k !== "void" && !sameType(declared.returns, method.returns) && !(declared.returns.k === "maybe" && sameType(declared.returns.of, method.returns))) {
             throw this.refuse("PTS0002", method.node.type ?? method.node.name, `${ours} gives ${spoken(method.returns)}, and ${theirs} ${spoken(declared.returns)}. ` +
                 "The match calls either, so give both the same type.");
         }
@@ -5285,14 +8293,14 @@ export class Code {
         for (const c of cases)
             this.sameShape(method, c.method);
         const bodies = cases.map(c => c.method), changes = bodies.some(b => this.ctx.helpers.changesOwn(b.node));
-        const args = ts.isCallExpression(node) ? this.args(node, method.params.length).map((a, i) => this.handed(a, method.params[i].type, bodies.map(b => b.node), i)) : [];
-        const one = bodies.length === 1 && bodies[0].params.length === method.params.length && bodies[0].returns.k === type.k ? bodies[0] : null;
-        const variantOf = (m) => this.tree.variant(m, m.owner, "function");
+        const args = ts.isCallExpression(node) ? this.handedTo(method, handsOf(this.tree, method), node, bodies.map(b => b.node)) : [];
+        const one = bodies.length === 1 && !runs.fields.length && bodies[0].params.length === method.params.length && bodies[0].returns.k === type.k ? bodies[0] : null;
+        const variantOf = (m) => this.tree.variant(m, m.owner, "function"), gives = isSaidWhole(method.node.type) ? { rounded: true } : {};
         let purr = "";
         const use = () => {
             if (one)
                 this.ctx.use(variantOf(one));
-            purr = one ? variantOf(one).purr : this.ctx.usePicked({ struct, method, changes, cases: cases.map(c => ({ kinds: c.kinds, variant: variantOf(c.method) })) });
+            purr = one ? variantOf(one).purr : this.ctx.usePicked({ struct, method, changes, cases: cases.map(c => ({ kinds: c.kinds, variant: variantOf(c.method) })), fields: runs.fields });
         };
         const run = (on) => `${purr}(${[on, ...args].join(", ")})`;
         const alone = this.statementCall === node;
@@ -5301,19 +8309,21 @@ export class Code {
             return { code: `${alone && type.k !== "void" ? "_ = " : ""}${run("purrMe")}`, type };
         }
         if (!changes) {
-            const value = this.expression(callee.expression);
+            const value = this.receiver(callee.expression);
             if (value.optional)
                 throw this.mayBeMissing(value, callee.expression);
             if (value.missing)
                 throw this.mayBeUndefined(callee.expression);
+            this.unchangedByLater(callee.expression, node);
             use();
-            return { code: run(value.code), type };
+            return { code: run(value.code), type, ...gives };
         }
         if (bodies.some(b => ts.isGetAccessor(b.node))) {
             throw this.refuse("PTS0002", node, `${owner.name}.${name} is a getter that changes the ${owner.name}. Make it a method.`);
         }
         use();
-        const object = skipOuter(callee.expression);
+        const object = skipOuter(callee.expression), given = ts.isCallExpression(node) ? node.arguments : [];
+        this.staysDuring(object, given);
         // The Map's own value, or the list's own element, that the object is or is in
         let whole = object;
         const inMap = (e) => ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression)
@@ -5321,15 +8331,16 @@ export class Code {
         while (ts.isPropertyAccessExpression(whole) && !this.classes.isReference(whole.expression))
             whole = skipOuter(whole.expression);
         const mapped = inMap(whole) ? whole : null;
-        const element = mapped || ts.isElementAccessExpression(whole) || ts.isIdentifier(whole) && !!this.find(whole.text)?.element;
+        const found = !mapped && ts.isCallExpression(whole) && this.classes.heldAt(whole) === whole ? whole : null; // this.brains.find(...)!.go()
+        const element = mapped || found || ts.isElementAccessExpression(whole) || ts.isIdentifier(whole) && !!this.find(whole.text)?.element;
         if (!mapped)
-            this.ownObject(callee, object, this.classes.structOfType(this.checker.getTypeAtLocation(object)));
+            this.ownObject(callee, object, this.classes.structAt(object));
         if (!element) {
             const place = this.target(object);
             if (place.kind === "plain")
-                return { code: `${alone && type.k !== "void" ? "_ = " : ""}${run(place.code)}`, type };
+                return { code: `${alone && type.k !== "void" ? "_ = " : ""}${run(place.code)}`, type, ...gives };
         }
-        const list = skipOuter(mapped ? mapped.expression.expression
+        const list = skipOuter(mapped || found ? (mapped ?? found).expression.expression
             : ts.isElementAccessExpression(whole) ? whole.expression : ts.isIdentifier(whole) && this.find(whole.text)?.element || whole);
         const kept = element && this.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(list) ? list.name : list);
         const within = kept && bodies.map(b => this.ctx.helpers.changesKept(b.node, kept)).find(n => n);
@@ -5349,7 +8360,7 @@ export class Code {
         const before = (code, more = 0) => this.out.line(line.indent + more, code, line.node);
         // Worked out once: the method may change what it's found by (this.brains[this.current]!.tick(this))
         const keep = (code, of) => {
-            if (/^\d+$/.test(code))
+            if (/^(purrKey)?\d+$/.test(code))
                 return code;
             const kept = `purrKey${++this.temps}`;
             before(`${purrType(of)} ${kept} = ${code};`);
@@ -5371,7 +8382,7 @@ export class Code {
                 const map = mapped.expression.expression;
                 const target = this.target(map);
                 const local = ts.isIdentifier(skipOuter(map)) ? this.find(skipOuter(map).text) : undefined;
-                if (local?.given)
+                if (local?.given && !this.givesBack(map))
                     throw this.refuse("PTS0002", map, `Map parameters are copies, so ${name} would change nothing where it came from. Call it where the Map is kept.`);
                 if (target.type.k !== "map")
                     throw new Refused();
@@ -5385,17 +8396,39 @@ export class Code {
                 const target = this.target(whole, keep);
                 of = target.type;
                 place = at(target);
+                const there = target.guard ?? (found ? this.foundPlace(found).there : undefined);
+                if (there)
+                    has = `if (${there})`;
             }
             let inside = "";
             for (let e = object; e !== whole; e = skipOuter(e.expression)) {
                 inside = `.${e.name.text}${inside}`;
             }
             const item = `purrItem${n}`;
-            const taken = [`mut ${purrType(of)} ${item} = ${place};`, ran(item + inside), `${place} = ${item};`];
+            // What changes it while the call's values are worked out does so before it is taken out
+            const last = this.placesOf(object).length ? given.reduce((at, a, i) => this.placesOf(object).some(p => this.ctx.helpers.changesIn(a, p.kept, 2).length) ? i : at, -1) : -1;
+            const first = args.slice(0, last + 1).map((code, i) => `${purrType(method.params[i].type)} purrGiven${n}_${i} = ${code};`);
+            first.forEach((_, i) => args[i] = `purrGiven${n}_${i}`);
+            const taken = [...first, `mut ${purrType(of)} ${item} = ${place};`, ran(item + inside), `${place} = ${item};`];
             lines.push(...has ? [has, "{", ...taken.map(l => `    ${l}`), "}"] : taken);
         }
-        else
-            lines.push(ran(at(this.target(object))));
+        else {
+            const place = this.target(object), last = place.kind === "edit" ? args.reduce((at, a, i) => a.includes("purrWorld.Get<") ? i : at, -1) : -1;
+            // `cell.grow(cell.size())` of another entity's cell: the lines of its Edit can't read it through the World too, so what they're given is worked out before
+            if (place.kind === "edit" && last >= 0) {
+                if (!/^\w+$/.test(place.entity)) {
+                    before(`var purrOn${n} = ${place.entity};`);
+                    place.entity = `purrOn${n}`;
+                }
+                for (let i = 0; i <= last; i++) {
+                    if (/^-?[\d.]+$/.test(args[i]))
+                        continue;
+                    before(`${purrType(method.params[i].type)} purrGiven${n}_${i} = ${args[i]};`);
+                    args[i] = `purrGiven${n}_${i}`;
+                }
+            }
+            lines.push(ran(at(place)));
+        }
         if (gave)
             before(`mut ${purrType(type)} ${gave} = ${zeroOf(type)};`);
         const edited = edit;
@@ -5409,7 +8442,7 @@ export class Code {
         else
             for (const l of lines)
                 before(l);
-        const value = { code: gave, type };
+        const value = { code: gave, type, ...gives };
         this.done.set(node, value);
         return value;
     }
@@ -5419,16 +8452,39 @@ export class Code {
             const up = at.parent;
             if (this.block || !up)
                 return false;
-            if (ts.isParenthesizedExpression(up) || ts.isNonNullExpression(up) || ts.isAsExpression(up) || ts.isPrefixUnaryExpression(up))
+            if (this.ownLines.has(at))
+                return true;
+            if (ts.isConditionalExpression(up) && up.condition === at)
+                continue;
+            if (ts.isSpreadAssignment(up) || ts.isPropertyAssignment(up) || ts.isObjectLiteralExpression(up) && up.properties[0] === at)
+                continue;
+            if (ts.isParenthesizedExpression(up) || ts.isNonNullExpression(up) || ts.isAsExpression(up) || ts.isSpreadElement(up) || ts.isPrefixUnaryExpression(up) || ts.isPostfixUnaryExpression(up)
+                || (ts.isPropertyAccessExpression(up) || ts.isElementAccessExpression(up) || ts.isCallExpression(up)) && up.expression === at)
+                continue;
+            if (ts.isCallExpression(up) && up.arguments[0] === at && !ts.isOptionalChain(up) && ts.isPropertyAccessExpression(up.expression)) {
+                // this.show({ ...this.slot, n: this.next() }), this.bag.push({ ...this.slot, n: this.next() }) where next() puts no other list there
+                const on = up.expression.expression, { naming } = this.ctx.helpers;
+                if (this.stays(on) || !callsIn(on) && this.isList(on) && !naming.movesIn(at, on) && !naming.shifts(at, on))
+                    continue;
+            }
+            if (ts.isCallExpression(up) && !ts.isOptionalChain(up) && up.arguments.indexOf(at) > 0 && ts.isPropertyAccessExpression(up.expression)
+                && this.stays(up.expression.expression) && up.arguments.slice(0, up.arguments.indexOf(at)).every(e => this.keepsValue(e)))
+                continue;
+            // `${name} has ${this.nearest()?.hp}`
+            if (ts.isTemplateSpan(up) ? up.parent.templateSpans.slice(0, up.parent.templateSpans.indexOf(up)).every(s => this.keepsValue(s.expression)) : ts.isTemplateExpression(up))
                 continue;
             if (ts.isBinaryExpression(up)) {
-                if (isAssignment(up.operatorToken.kind) ? up.right === at : up.left === at)
+                const op = up.operatorToken.kind, isEither = op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken;
+                // (What is after ||=, &&= and ??= may not be worked out)
+                if (isAssignment(op) ? up.right === at && !isShort(up) && !callsIn(up.left) : up.left === at || !isEither && this.keepsValue(up.left))
                     continue;
                 return false;
             }
+            if (ts.isConditionalExpression(up) && up.condition === at)
+                continue;
             if (ts.isVariableDeclaration(up))
-                return ts.isVariableDeclarationList(up.parent) && ts.isVariableStatement(up.parent.parent) && up.parent.declarations[0] === up;
-            return (ts.isExpressionStatement(up) || ts.isReturnStatement(up) || ts.isIfStatement(up)) && up.expression === at;
+                return ts.isVariableDeclarationList(up.parent) && ts.isVariableStatement(up.parent.parent); // (Each on a line of its own, the one before it first)
+            return (ts.isExpressionStatement(up) || ts.isReturnStatement(up) || ts.isIfStatement(up) || ts.isForOfStatement(up)) && up.expression === at;
         }
     }
     /**
@@ -5449,7 +8505,7 @@ export class Code {
             if (name === "pointAtHeight") {
                 const [height] = this.args(node, 1);
                 // null where the ray never reaches that height: a float3? in Purr, checked as TypeScript checks it
-                return { code: `purrRayAtHeight(${value.code}, ${this.typed(height, FLOAT)})`, type: VEC3, optional: "null" };
+                return { code: `purrRayAtHeight(${value.code}, ${this.typed(height, FLOAT)})`, type: VEC3, optional: "ray" };
             }
             throw this.refuse("PTS0002", node.expression, `A Ray has origin, direction and pointAtHeight(y), not ${name}`);
         }
@@ -5504,7 +8560,7 @@ export class Code {
     }
     /** The event class `node` names, or undefined. */
     eventAt(node) {
-        if (!ts.isIdentifier(node) || this.find(node.text))
+        if (!(ts.isIdentifier(node) ? !this.find(node.text) : ts.isPropertyAccessExpression(node)))
             return undefined;
         const cls = this.classes.classOf(this.checker.getSymbolAtLocation(node));
         return cls?.kind === "event" ? cls : undefined;
@@ -5519,6 +8575,12 @@ export class Code {
             throw this.refuse("PTS0002", args[0] ?? node, target === null
                 ? "Match.send needs the event class first: Match.send(Round, { number: 2 })"
                 : "send needs the event class first: target.send(Hit, { damage: 2 })");
+        }
+        const hears = target !== null ? undefined : this.classes.all.flatMap(c => c.methods).find(m => m.eventOf === named && (!m.isStatic || m.params.some(p => p.component !== undefined)));
+        if (hears) {
+            const { name: cls } = hears.owner, one = cls.charAt(0).toLowerCase() + cls.slice(1);
+            throw this.refuse("PTS0002", node, `${cls}.${hears.name} hears a ${named.name} sent to its own ${cls}, and this one is sent to the whole match. ` +
+                `Send it to one, ${one}.send(${named.name}, { ... }), or ${hears.isStatic ? `take only the event in ${hears.name}` : `make ${hears.name} static`}.`);
         }
         const given = args[1];
         const fields = [];
@@ -5570,9 +8632,18 @@ export class Code {
             this.args(node, 0);
             return { code: "Random.NextFloat()", type: FLOAT };
         }
+        if (name === "hypot" && node.arguments.length) {
+            const { arguments: sides } = node, letters = sides.map((_, i) => `s${i}`), spread = sides.find(ts.isSpreadElement);
+            if (spread)
+                throw this.refuse("PTS0002", node, `Math.hypot can't take ${spread.getText()}. Name each side: Math.hypot(x, y).`);
+            this.customSupport.set(`purrHypot${sides.length}`, [`float purrHypot${sides.length}(${letters.map(s => `float ${s}`).join(", ")}) { return Math.Sqrt(${letters.map(s => `${s} * ${s}`).join(" + ")}); }`]);
+            return { code: `purrHypot${sides.length}(${sides.map(a => this.operand(this.numeric(a, want), FLOAT, a)).join(", ")})`, type: FLOAT };
+        }
         const fn = MATH[name];
         if (!fn)
             throw this.refuse("PTS0002", node, `Math.${name} isn't supported in simulated code`);
+        if (fn.args === 2 && fn.any && node.arguments.length !== 2 || node.arguments.some(ts.isSpreadElement) && fn.any)
+            return this.most(name, fn.purr, node, want);
         const args = this.args(node, fn.args).map(a => this.numeric(a, want));
         const [first] = args;
         if (fn.whole && first.type.k === "int" && first.whole === undefined)
@@ -5591,9 +8662,57 @@ export class Code {
         const code = `${fn.purr}(${args.map((a, i) => this.operand(a, type, node.arguments[i])).join(", ")})`;
         // Of whole numbers, min, max, abs and sign are whole: an i32 takes them as int(...)
         const whole = intable && args.every(isWhole);
-        if (fn.whole || whole)
+        if (fn.whole || whole || name === "sign")
             return { code, type, rounded: type.k === "float" };
         return { code, type };
+    }
+    /** `THREE.MathUtils.clamp(x, 0, 1)`, by Three.js's own formula. */
+    threeMath(of, node, want) {
+        const args = this.args(node, [of.least ?? of.takes.length, of.takes.length]).map(a => this.numeric(a, of.keeps && want?.k === "int" ? INT : undefined));
+        const whole = !!of.keeps && args.every(a => a.type.k === "int"), type = whole ? INT : FLOAT, name = threePurr(of.name, whole);
+        const given = args.map((a, i) => this.operand(a, type, node.arguments[i]));
+        if (given.length < of.takes.length)
+            given.push("1.0"); // pingpong's length
+        this.support.add(name);
+        return { code: `${name}(${given.join(", ")})`, type, ...(of.keeps && !whole && args.every(isWhole) ? { rounded: true } : {}) };
+    }
+    /** `Math.max(a, b, c)` and `Math.max(0, ...this.scores)`. */
+    most(name, purr, node, want) {
+        const args = node.arguments, alone = args.length ? args.find(a => !ts.isSpreadElement(a)) : node, known = alone ? undefined : this.classes.outside.value(node);
+        if (typeof known === "number") {
+            this.classes.outside.use(node);
+            return this.number(`${known}`, node, want); // Math.max(...STEPS)
+        }
+        if (!alone || alone === node) { // (Of nothing at all it's -Infinity, which the match hasn't)
+            throw this.refuse("PTS0002", node, alone ? `Math.${name} needs a value. Write Math.${name}(a, b).` : `${args[0].expression.getText()} may be empty. Write Math.${name}(0, ${args.map(a => a.getText()).join(", ")}).`);
+        }
+        const values = args.map(a => ts.isSpreadElement(a) ? this.spreadList(a) : this.numeric(a, want));
+        const type = values.every(v => v.type.k === "int" || v.type.k === "list" && v.type.of.k === "int" || isWhole(v)) && values.some(v => v.type.k !== "float") ? INT : FLOAT;
+        const codes = values.map((v, i) => {
+            const a = args[i];
+            if (v.type.k !== "list")
+                return this.operand(v, type, a);
+            if (!isNumber(v.type.of))
+                throw this.refuse("PTS0002", a, `Expected numbers, got ${spoken(v.type)}`);
+            return this.coerce(v, { k: "list", of: type }, a);
+        });
+        // In the order they're written: a call among them may change a list after it
+        const parts = codes.map((code, i) => values[i].type.k !== "list" ? `[${code}]` : !i && args[1] && callsIn(args[1]) ? code + saidCopy : code), rounded = type.k === "float" && values.every(isWhole);
+        if (!args.some(ts.isSpreadElement))
+            return { code: codes.reduce((a, b) => `${purr}(${a}, ${b})`), type, ...(rounded ? { rounded } : {}) };
+        this.support.add("purrJoined");
+        const of = name === "max" ? "purrMostOf" : "purrLeastOf";
+        this.support.add(of);
+        return { code: `${of}<${purrType(type)}>(${parts.reduce((all, more) => `purrJoined<${purrType(type)}>(${all}, ${more})`)})`, type };
+    }
+    /** The list that `...items` spreads. */
+    spreadList(e, want) {
+        const value = this.listedFrom(e.expression) ?? this.eachOf(this.expression(e.expression, want));
+        if (value.optional)
+            throw this.mayBeMissing(value, e.expression);
+        if (value.type.k === "list")
+            return value;
+        throw this.refuse("PTS0002", e, `[...] can only copy a list, and this is ${spoken(value.type)}. Loop over it, and push what it has.`);
     }
     numeric(node, want) {
         const value = counted(this.expression(node, want));
@@ -5703,7 +8822,7 @@ export class Code {
             this.args(node, 0);
             return { code: this.ctx.started(plain), type };
         }
-        const args = this.makerArgs(by, node, `new ${plain.cls.name}(...)`).join(", ");
+        const args = this.makerArgs(by, node).join(", ");
         if (struct.family)
             return { code: `${this.ctx.make(plain)}(${args})`, type };
         const variant = this.tree.variant(by.maker, by.cls, "function");
@@ -5711,39 +8830,41 @@ export class Code {
         return { code: `${variant.purr}(${args})`, type };
     }
     /** What `new Machine(3)` or `super(3)` hands the constructor of `by`, its defaults too. */
-    makerArgs(by, node, said) {
+    makerArgs(by, node) {
         const { params, node: made } = by.maker;
-        let least = params.length;
-        while (least > 0 && params[least - 1].node.initializer)
-            least--;
-        const given = this.args(node, [least, params.length]);
+        const given = this.args(node, [leastGiven(params), params.length]);
         return params.map((p, i) => {
-            const start = p.node.initializer;
-            if (!given[i] && !(start && isConstant(this.classes, start))) {
-                throw this.refuse("PTS0002", start ?? node, `Give ${p.name} a constant to start from, like 0, or pass it to each ${said}.`);
-            }
-            const from = given[i] ?? start;
-            if (p.type.k === "struct" && p.type.of.plain)
-                return this.handed(from, p.type, [made], i);
-            const value = this.expression(from, p.type);
+            const type = handedType(p), start = p.given ? undefined : p.start; // (One that isn't a constant is worked out in the constructor)
+            const from = start && nothing(given[i] ?? start) === "undefined" ? start : given[i] ?? start;
+            if (!from)
+                return zeroOf(type);
+            if (type.k === "struct" && type.of.plain)
+                return this.handed(from, type, [made], i);
+            const value = this.expression(from, type);
             if (by.kept.has(p.name))
                 this.notShared(from, value);
             if (given[i])
-                this.notHalvedGiven(from, p.type, [made], i);
-            return this.coerce(value, p.type, from);
+                this.notHalvedGiven(from, type, [made], i);
+            if (start && value.optional && !value.there)
+                return `${held(value, STRENGTH["??"] + 1)} ?? ${this.coerce(this.expression(start, type), type, start, STRENGTH["??"])}`;
+            return this.coerce(value, type, from);
         });
     }
     /** `super(speed);` in a constructor of a family's class: the one above it, then this class's own starts and the fields its parameters are. */
     superConstruct(node, indent) {
-        const plain = this.method.inits;
-        if (!plain)
+        const plain = this.method.inits, { begins } = this.method;
+        if (!plain && !begins)
             throw this.refuse("PTS0002", node, "super(...) only works in the constructor of a class the match keeps");
         if (!ts.isExpressionStatement(node.parent) || node.parent.parent !== this.method.node.body) {
             throw this.refuse("PTS0002", node, "Put super(...) on a line of its own in the constructor, outside any if or loop");
         }
+        if (!plain) {
+            this.begin(node, indent);
+            return;
+        }
         const by = maker(plain.above);
         if (by) {
-            const args = this.makerArgs(by, node, "super(...)"), variant = this.tree.variant(by.maker, by.cls, "function");
+            const args = this.makerArgs(by, node), variant = this.tree.variant(by.maker, by.cls, "function");
             this.ctx.use(variant);
             this.out.line(indent, `${variant.purr}(${["purrMe", ...args].join(", ")});`, node);
             // What its constructor ran before is set again where a class under it says so, as JavaScript starts its fields after
@@ -5754,18 +8875,112 @@ export class Code {
                 for (const start of this.ctx.starts(at))
                     this.out.line(indent, start.code, start.at);
         }
-        else
+        else {
             this.args(node, 0);
+            this.because(node, "the class above has no constructor");
+        }
         this.keepGiven(indent);
+    }
+    /**
+     * What a simulated class's constructor runs at `super(...)`, or alone where none is written: the constructor above it, the
+     * class's own starts and the fields its parameters are, in the order JavaScript does it.
+     */
+    begin(node, indent) {
+        const { starts, kept, keptFirst } = this.method.begins, above = makerOf(this.owner.base);
+        const before = this.out.lines.length;
+        let refused = null;
+        const each = (run) => {
+            try {
+                run();
+            }
+            catch (e) {
+                if (!(e instanceof Refused))
+                    throw e;
+                refused ??= e;
+            }
+        };
+        const keep = () => {
+            for (const { param, field, owner } of kept) {
+                this.need(owner, 2);
+                this.out.line(indent, `${this.componentName(owner)}.${field.purr} = ${this.find(param.name).purr};`, param.node);
+            }
+        };
+        if (above)
+            each(() => {
+                const args = node ? this.makerGiven(above, node) : this.method.params.map(p => this.find(p.name).purr);
+                const variant = this.tree.variant(above, this.runsFor, "function");
+                this.ctx.use(variant);
+                this.out.line(indent, `${variant.purr}(${args.join(", ")});`, node ?? this.owner.node.name ?? this.owner.node);
+            });
+        else if (node)
+            each(() => this.args(node, 0));
+        if (keptFirst)
+            keep();
+        for (const start of starts)
+            each(() => this.startField(start, indent));
+        if (!keptFirst)
+            keep();
+        if (refused)
+            throw refused;
+        if (node && this.out.lines.length === before)
+            this.because(node, "the class above has no constructor");
+    }
+    /** What `new Enemy(3)` or `super(3)` hands the constructor `maker`. */
+    makerGiven(maker, node) {
+        const written = writtenOf(maker);
+        if (writerOf(maker)?.begins.refused)
+            throw new Refused("a parameter of its constructor is refused, which is said there");
+        return this.handedTo(maker, handsOf(this.tree, maker), node, written ? [written] : []);
+    }
+    /** `shots = this.barrels * 2;`: the line of the constructor that gives the field its start, which sees none of its parameters. */
+    startField({ field, owner, value }, indent) {
+        const { node, type, purr } = field, start = field.worked ? node.initializer : undefined;
+        this.need(owner, 2);
+        const place = `${this.componentName(owner)}.${purr}`;
+        if (!start) {
+            this.out.line(indent, `${place} = ${value ?? zeroOf(type)};`, node);
+            return;
+        }
+        const { line, root } = this, scopes = this.scopes.splice(0);
+        this.scopes.push(new Map());
+        this.line = { node, indent };
+        this.root = start;
+        this.workedOut.push(start);
+        try {
+            const given = this.expression(start, type);
+            this.notShared(start, given);
+            this.notHalved(given.type, () => this.ctx.sharing.halvedBy(node, start));
+            this.out.line(indent, `${place} = ${this.coerce(given, type, start)};`, node);
+        }
+        finally {
+            this.line = line;
+            this.root = root;
+            this.scopes.splice(0, this.scopes.length, ...scopes);
+        }
     }
     /** `constructor(private speed: f32)`: the fields its parameters are. */
     keepGiven(indent) {
+        const { kept } = this.method.inits ?? this.method.makes.plain;
         for (const p of this.method.params) {
-            if (this.method.inits.kept.has(p.name))
+            if (kept.has(p.name))
                 this.out.line(indent, `purrMe.${purrWord(p.name)} = ${this.find(p.name).purr};`, p.node);
         }
     }
+    /** `new Set(items)`: each of them once. */
+    setOf(items, want, from) {
+        const { of } = items.type, type = want ?? this.classes.setOf(of, from);
+        if (type?.k !== "set")
+            throw new Refused();
+        if (!sameType(type.of, of))
+            throw this.refuse("PTS0001", from, `Expected ${spoken({ k: "list", of: type.of })}, got ${spoken(items.type)}`);
+        const name = `purrOnce_${purrType(type).replace(/\W+/g, "_")}`;
+        this.customSupport.set(name, [`${purrType(type)} ${name}(${purrType(items.type)} all)`, "{", `    mut ${purrType(type)} items = default;`, "    foreach (var one in all) items.Add(one);", "    return items;", "}"]);
+        return { code: `${name}(${items.code})`, type };
+    }
     construct(node, want) {
+        const made = this.classes.classOf(this.checker.getSymbolAtLocation(node.expression));
+        if (made?.kind === "simulated")
+            return this.make(made, node);
         const shared = this.classes.shared;
         if (shared.types.size) {
             const name = shared.name(this.checker, this.checker.getSymbolAtLocation(node.expression));
@@ -5781,13 +8996,17 @@ export class Code {
         if (ts.isIdentifier(node.expression) && !this.find(node.expression.text)) {
             if (node.expression.text === "Map") {
                 const args = this.args(node, [0, 1]);
-                const fromAst = this.classes.containerFromInit(node, node, false);
+                const fromAst = want?.k === "map" && !node.typeArguments ? undefined : this.classes.containerFromInit(node, node, false);
                 if (fromAst === null)
                     throw new Refused();
+                const pairs = pairsOf(node), filled = fromAst ?? want;
+                if (pairs && filled?.k === "map") {
+                    return { code: pairs.length ? `[${pairs.map(([key, value]) => `${keyText(this.stored(key, filled.key))}: ${this.stored(value, filled.value)}`).join(", ")}]` : "default", type: filled };
+                }
                 if (args.length === 1) {
-                    const copied = this.expression(args[0], fromAst ?? want);
-                    if (copied.type.k !== "map") {
-                        throw this.refuse("PTS0002", args[0], "new Map(...) can only copy another Map. Add entries with .set(k, v).");
+                    const copied = !this.isMap(args[0]) ? null : this.expression(args[0], fromAst ?? want);
+                    if (copied?.type.k !== "map") {
+                        throw this.refuse("PTS0002", args[0], "new Map(...) takes pairs like [[\"a\", 1]], or another Map. Add the rest with set.");
                     }
                     if (fromAst && !sameType(fromAst, copied.type)) {
                         throw this.refuse("PTS0001", args[0], `Expected ${spoken(fromAst)}, got ${spoken(copied.type)}`);
@@ -5802,25 +9021,29 @@ export class Code {
             }
             if (node.expression.text === "Set") {
                 const args = this.args(node, [0, 1]);
-                const fromAst = this.classes.containerFromInit(node, node, false);
+                const fromAst = want?.k === "set" && !node.typeArguments ? undefined : this.classes.containerFromInit(node, node, false);
                 if (fromAst === null)
                     throw new Refused();
                 const type = fromAst?.k === "set" ? fromAst : want?.k === "set" ? want : null;
                 if (args.length === 1) {
                     const arg = skipOuter(args[0]);
+                    if (ts.isArrayLiteralExpression(arg) && arg.elements.some(ts.isSpreadElement))
+                        return this.setOf(this.listJoined(arg.elements, type?.k === "set" ? { k: "list", of: type.of } : undefined), type, arg);
                     if (ts.isArrayLiteralExpression(arg)) {
                         if (!type) {
                             throw this.refuse("PTS0001", node, "Add this Set's type, like new Set<i32>([1, 2])");
                         }
                         const items = arg.elements.map(e => {
-                            if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) {
-                                throw this.refuse("PTS0002", e, "new Set([...]) can't use a spread or an empty place. Add the rest with .add(k).");
+                            if (ts.isOmittedExpression(e)) {
+                                throw this.refuse("PTS0002", e, "A Set can't have empty places. Give each one a value.");
                             }
                             return this.coerce(this.expression(e, type.of), type.of, e);
                         });
                         return { code: items.length ? `[${items.join(", ")}]` : "default", type };
                     }
-                    const copied = this.expression(args[0], type ?? undefined);
+                    const copied = (this.isSet(arg) ? null : this.listedFrom(arg)) ?? this.eachOf(this.expression(args[0], type ?? undefined));
+                    if (copied.type.k === "list")
+                        return this.setOf(copied, type, args[0]);
                     if (copied.type.k !== "set") {
                         throw this.refuse("PTS0002", args[0], "new Set(...) takes a list literal like [1, 2], another Set to copy, or nothing");
                     }
@@ -5880,9 +9103,10 @@ export class Code {
         }
         const parts = own === "Vec2" ? 2 : own === "Vec3" ? 3 : own === "Quat" ? 4 : 0;
         if (!parts) {
-            const cls = this.classes.classOf(this.checker.getSymbolAtLocation(node.expression));
-            throw this.refuse("PTS0002", node, cls ? `Use ${cls.name}.spawn({ ... }) instead of new`
-                : `new ${node.expression.getText()} isn't supported in simulated code. Create it in View(() => ...) or @view.`);
+            throw this.refuse("PTS0002", node, made?.kind === "event" ? `An event can't be made with new. Use Match.send(${made.name}, { ... }).`
+                : made ? `An input can't be made with new. Take it as a parameter: move(input: ${made.name}).`
+                    : node.expression.getText() === "Array" ? noArray("new Array")
+                        : `new ${node.expression.getText()} isn't supported in simulated code. Create it in View(() => ...) or @view.`);
         }
         const args = this.args(node, [0, parts]);
         if (own === "Quat" && args.length !== 4 && args.length !== 0) {
@@ -5894,6 +9118,100 @@ export class Code {
         return own === "Quat"
             ? { code: `quaternion(${values.join(", ")})`, type: QUAT }
             : { code: `float${parts}(${values.join(", ")})`, type: parts === 2 ? VEC2 : VEC3 };
+    }
+    /** `new Enemy(3)`: an entity of the class, which its constructor runs on where it has one. */
+    make(cls, node) {
+        this.canSpawn(cls, node);
+        const maker = makerOf(cls), type = { k: "entity", of: cls };
+        const spawned = `Spawn(${[...this.componentsMade(cls), "Transform"].join(", ")})`;
+        if (!maker) {
+            this.args(node, 0);
+            return { code: spawned, type };
+        }
+        const args = this.makerGiven(maker, node), name = this.classes.functions.of(`${cls.name}_new`, `new ${cls.name}`);
+        const params = maker.params.map(p => ({ type: purrType(handedType(p)), name: purrLocal(p.name, this.classes.all) }));
+        this.makingFunction(name, `new ${cls.name}`, purrType(type), [{ cls, maker, args: params.map(p => p.name) }], params, [], []);
+        return { code: `${name}(${[...args, spawned].join(", ")})`, type };
+    }
+    /** Refuses making one of `cls` where this code can't, or where the class can't be made. */
+    canSpawn(cls, node) {
+        if (this.isInput)
+            throw this.refuse("PTS0002", node, "An input's sample can only read devices");
+        if (this.worker)
+            throw this.workerSpawn(cls.name, node);
+        if (!cls.isAbstract)
+            return;
+        const how = (name) => ts.isNewExpression(node) ? `new ${name}(...)` : `${name}.spawn({ ... })`;
+        const under = this.tree.subtree(cls).filter(c => !c.isAbstract).map(c => how(c.name));
+        throw this.refuse("PTS0002", node, `${cls.name} is abstract and can't be spawned. Spawn a subclass` + (under.length ? `: ${under.join(", ")}` : `, like class Harvester extends ${cls.name}`));
+    }
+    /** The components an entity of `cls` spawns with, its own first: each with its fields as `set` has them, and none yet in those that its constructor starts. */
+    componentsMade(cls, set = new Map(), but = new Set()) {
+        const parts = [];
+        for (let at = cls; at; at = at.base) {
+            if (but.has(at))
+                continue;
+            const fields = [...emptyUntilMade(at).map(f => `${f.purr} = ${zeroOf(f.type)}`), ...set.get(at) ?? []];
+            parts.push(fields.length ? `${at.name} { ${fields.join(", ")} }` : at.name);
+        }
+        return parts;
+    }
+    /**
+     * The function that runs the constructors of `parts` on an entity just spawned, and then sets the fields a spawn gives,
+     * which TypeScript has only once there is an object. Its place, which the spawn gives it from the start, is set again
+     * where they may have moved it. Handed what `params` are, the values, and the entity last, which it gives back.
+     */
+    makingFunction(name, named, type, parts, params, values, places) {
+        const lines = [];
+        const [placed, ...placeFields] = places;
+        if (placed)
+            lines.push(`${placed} purrPlace = purrWorld.Get<${placed}>(purrMade);`);
+        for (const { cls, maker, args } of parts) {
+            const variant = this.tree.variant(maker, cls, "function");
+            this.ctx.use(variant);
+            lines.push(`${variant.purr}(${args.join(", ")}) at ${type === `Entity<${cls.name}>` ? "purrMade" : `Entity<${cls.name}>(purrMade)`};`);
+        }
+        if (placed)
+            lines.push(`purrWorld.Edit<${placed}>(purrMade, purrAt) { ${placeFields.map(f => `purrAt.${f} = purrPlace.${f};`).join(" ")} }`);
+        for (const owner of new Set(values.map(v => v.owner))) {
+            lines.push(`purrWorld.Edit<${owner.name}>(purrMade, purrSet) { ${values.filter(v => v.owner === owner).map(v => `purrSet.${v.field.purr} = ${v.name};`).join(" ")} }`);
+        }
+        const takes = [...params.map(p => `${p.type} ${p.name}`), ...values.map(v => `${purrType(v.field.type)} ${v.name}`), `${type} purrMade`];
+        this.customSupport.set(name, Object.assign([
+            `${type} ${name}(${takes.join(", ")})${placed || values.length ? " given (mut World purrWorld)" : ""}`,
+            "{",
+            ...lines.map(line => `    ${line}`),
+            "    return purrMade;",
+            "}",
+        ], { is: { named, at: parts[0].maker.begins.written ?? parts[0].cls.node.name } }));
+    }
+    /**
+     * A spawn that runs the constructors of `parts`, whose parameters it can't give: `Enemy.spawn({ hp: 5, position: at })`.
+     * `spawned`: the entity with its place, `component` and its fields that `pose` gives, and what goes on it after.
+     */
+    spawnMade(node, of, type, parts, values, place, spawned) {
+        for (const { cls, maker } of parts) {
+            const needs = maker.params.filter(p => !p.loose), { helpers } = this.ctx;
+            if (needs.length) {
+                const names = needs.map(p => p.name), defaults = needs.length === 1 ? "it a default" : "them defaults";
+                throw this.refuse("PTS0002", node, `spawn can't give ${names.join(" and ")} to ${cls.name}'s constructor. ` +
+                    (type.k === "entity" ? `Use new ${cls.name}(${names.join(", ")}), or give ${defaults}.` : `Give ${defaults}.`));
+            }
+            const calls = (name) => (n) => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === name;
+            const owned = place.owner ? helpers.asMade(maker, calls("giveOwnership")) : null;
+            if (owned)
+                throw this.refuse("PTS0002", node, `${cls.name}'s constructor sets the owner too. Set it in one place.`);
+            const under = place.fields.length ? helpers.asMade(maker, calls("setParent")) : null;
+            if (under)
+                throw this.refuse("PTS0002", node, `${cls.name}'s constructor sets a parent, so this ${/position/i.test(place.fields[0]) ? "position" : /scale/i.test(place.fields[0]) ? "scale" : "rotation"} is unclear. Set it on the next line.`);
+        }
+        const moves = place.fields.length > 0 && parts.some(p => this.ctx.helpers.asMade(p.maker, setsPose));
+        const places = moves ? [place.component, ...place.fields] : [];
+        const wanted = [of, "spawn", ...values.map(v => v.name)].join("_");
+        const name = this.classes.functions.of(wanted, `${of}.spawn ${values.map(v => `${v.owner.name}.${v.field.name}`).join()} ${places.join()}`);
+        // (Each constructor works out the values that it isn't given)
+        this.makingFunction(name, `${of}.spawn`, purrType(type), parts.map(p => ({ ...p, args: handsOf(this.tree, p.maker).map(h => zeroOf(h.type)) })), [], values, places);
+        return `${name}(${[...values.map(v => v.code), spawned].join(", ")})`;
     }
     spawnPose(given, physics) {
         const pose = new Map();
@@ -5937,17 +9255,10 @@ export class Code {
         return { code: `${fn}(${spawn.code}, ${up}, ${world})`, type: spawn.type };
     }
     spawn(cls, node) {
-        if (this.isInput)
-            throw this.refuse("PTS0002", node, "An input's sample can only read devices");
-        if (this.worker)
-            throw this.workerSpawn(cls.name, node);
-        if (cls.isAbstract) {
-            const under = this.tree.subtree(cls).filter(c => !c.isAbstract).map(c => `${c.name}.spawn({ ... })`);
-            throw this.refuse("PTS0002", node, `${cls.name} is abstract and can't be spawned. Spawn a subclass` + (under.length ? `: ${under.join(", ")}` : `, like class Harvester extends ${cls.name}`));
-        }
-        const [given] = this.args(node, [0, 1]);
+        this.canSpawn(cls, node);
+        const [given] = this.args(node, [0, 1]), maker = makerOf(cls);
         // Each field to the class that declares it: Elite { rank = 2 }, Harvester, Unit { hp = 40 }
-        const fields = new Map();
+        const fields = new Map(), values = [];
         const { parent, world, position, rotation, scale } = this.spawnPose(given, false);
         let owner = null;
         let inChunk = null;
@@ -5973,9 +9284,14 @@ export class Code {
                 else {
                     const found = this.tree.field(name, cls);
                     if (!found) {
-                        throw this.refuse("PTS0002", p.name, this.tree.isLocal(name, cls)
+                        const holds = this.tree.pageTyped(name, cls);
+                        throw this.refuse("PTS0002", p.name, holds ? `spawn can't set ${name}, it's this machine's. ${instead(holds, `Set it in ${madeIn(holds, cls.name)}.`)}` : this.tree.isLocal(name, cls)
                             ? `${name} is @local, so spawn can't set it`
                             : `${cls.name} has no field ${name}. spawn takes its fields, position, rotation and owner.`);
+                    }
+                    if (maker) {
+                        values.push(this.spawnValue(found, value));
+                        continue;
                     }
                     const list = fields.get(found.owner) ?? [];
                     list.push(`${found.field.purr} = ${this.typed(value, found.field.type)}`);
@@ -5983,11 +9299,7 @@ export class Code {
                 }
             }
         }
-        const parts = [];
-        for (let at = cls; at; at = at.base) {
-            const list = fields.get(at);
-            parts.push(list?.length ? `${at.name} { ${list.join(", ")} }` : at.name);
-        }
+        const parts = this.componentsMade(cls, fields);
         const place = [position && `localPosition = ${this.typed(position, VEC3)}`, rotation && `localRotation = ${this.typed(rotation, QUAT)}`,
             scale && `localScale = ${this.typed(scale, VEC3)}`].filter(Boolean);
         parts.push(place.length ? `Transform { ${place.join(", ")} }` : "Transform");
@@ -5995,8 +9307,15 @@ export class Code {
             parts.push(`Owner { player = ${owner} }`);
         if (inChunk)
             parts.push(`Visibility { group = ${inChunk}.group }`);
-        const spawned = this.parentSpawn({ code: `Spawn(${parts.join(", ")})`, type: { k: "entity", of: cls } }, parent, world);
-        return { ...spawned, pendingSpawn: cls.name };
+        const type = { k: "entity", of: cls }, spawned = `Spawn(${parts.join(", ")})`;
+        const code = maker ? this.spawnMade(node, cls.name, type, [{ cls, maker }], values, {
+            component: "Transform", fields: [...position ? ["localPosition"] : [], ...rotation ? ["localRotation"] : [], ...scale ? ["localScale"] : []], owner: !!owner,
+        }, spawned) : spawned;
+        return this.parentSpawn({ code, type }, parent, world);
+    }
+    /** A field that a spawn sets once the constructor has run, by the name its function has it. */
+    spawnValue({ field, owner }, value) {
+        return { field, owner, name: purrLocal(field.name, this.classes.all), code: this.typed(value, field.type) };
     }
     // ----------------------------------------------------------------------------------------- defineEntity & physics
     /** `Crate.spawn({ position: ..., crate: { hp: 50 } })` -> `Spawn(...)` (wrapped in `purrAttachParts_Crate` if compound). */
@@ -6015,6 +9334,10 @@ export class Code {
         let ownerExpr = null;
         let inChunkExpr = null;
         const slotOverrides = new Map();
+        // `link: new PurrNavMeshLink({ ... })` is a new one, and `link: { ... }` defineEntity's with these of its settings
+        const anew = new Set();
+        let wholeLink, linkGiven;
+        const optionsOf = (slot) => anew.has(slot.key) ? new Map() : slot.options;
         if (given) {
             if (!ts.isObjectLiteralExpression(given)) {
                 throw this.refuse("PTS0002", given, `${ent.name}.spawn takes an object literal`);
@@ -6040,6 +9363,17 @@ export class Code {
                             `${ent.slots.map(s => s.key).join(", ") || "(none)"}, position, rotation, angle, owner or inChunk.`);
                     }
                     const obj = skipOuter(val);
+                    if (isNavSlot(slot)) {
+                        const said = { options: new Map() };
+                        if (!this.settingsRead(slot.kind, obj, said))
+                            this.settingsWhole(slot.kind, obj, said);
+                        if (said.whole || this.newNav(obj))
+                            anew.add(key);
+                        if (slot.kind === "link")
+                            [wholeLink, linkGiven] = [said.whole, anew.has(key) ? obj : undefined];
+                        slotOverrides.set(key, said.options);
+                        continue;
+                    }
                     if (!ts.isObjectLiteralExpression(obj)) {
                         throw this.refuse("PTS0002", val, `Give ${key} an object literal: ${ent.name}.spawn({ ${key}: { ... } })`);
                     }
@@ -6056,11 +9390,18 @@ export class Code {
         }
         const parts = [ent.name];
         // 1. Simulated component slots (including their inheritance chains)
-        const emittedSim = new Set();
+        const emittedSim = new Set(), makers = makersOf(ent), values = [];
         for (const slot of ent.slots) {
             if (slot.kind !== "simulated")
                 continue;
-            const overrides = slotOverrides.get(slot.key);
+            const overrides = slotOverrides.get(slot.key), maker = makerOf(slot.cls);
+            // An entity has one component of a class, which two classes under it share
+            let shares = slot.cls;
+            while (shares && !emittedSim.has(shares))
+                shares = shares.base;
+            if (maker && makerOf(shares)) {
+                throw this.refuse("PTS0002", node, `${shares.name}'s constructor would run twice for ${ent.name}. Remove ${slot.key}, or that constructor.`);
+            }
             const fields = new Map();
             if (overrides) {
                 for (const [fName, fVal] of overrides) {
@@ -6068,23 +9409,26 @@ export class Code {
                     if (!found) {
                         throw this.refuse("PTS0002", fVal, `${slot.cls.name} has no field ${fName}`);
                     }
+                    if (maker) {
+                        const value = this.spawnValue(found, fVal);
+                        // (Two slots may each have a field of the name)
+                        while (values.some(v => v.name === value.name))
+                            value.name += "_";
+                        values.push(value);
+                        continue;
+                    }
                     const list = fields.get(found.owner) ?? [];
                     list.push(`${found.field.purr} = ${this.typed(fVal, found.field.type)}`);
                     fields.set(found.owner, list);
                 }
             }
-            for (let at = slot.cls; at; at = at.base) {
-                if (emittedSim.has(at))
-                    continue;
+            parts.push(...this.componentsMade(slot.cls, fields, emittedSim));
+            for (let at = slot.cls; at; at = at.base)
                 emittedSim.add(at);
-                const list = fields.get(at);
-                parts.push(list?.length ? `${at.name} { ${list.join(", ")} }` : at.name);
-            }
         }
         // 2. Pose & Body (Body + CollisionFilter + BodySettings, CharacterController + kinematic Body + Capsule, OR Transform)
         const bodySlot = ent.slots.find((s) => s.kind === "physics" && s.tsName === "Body");
         const controllerSlot = ent.slots.find((s) => s.kind === "physics" && s.tsName === "CharacterController");
-        const attached = new Set();
         const bodyOptions = new Map(bodySlot?.options);
         if (bodySlot) {
             const merged = new Map(bodySlot.options);
@@ -6129,7 +9473,7 @@ export class Code {
             for (const [k, expr] of merged) {
                 const f = spec.fields[k];
                 if (!f)
-                    throw this.refuse("PTS0002", expr, `Physics${bodySlot.dim}D.Body has no option ${k}`);
+                    throw this.refuse("PTS0002", expr, noPhysicsMember(bodySlot.dim, "Body", "option", k));
                 const rendered = this.renderPhysicsField(expr, f);
                 if (f.target === "self")
                     bodyFields.push(`${f.purr} = ${rendered}`);
@@ -6138,6 +9482,8 @@ export class Code {
                 else
                     settingsFields.push(`${f.purr} = ${rendered}`);
             }
+            if (this.ctx.pixels && bodySlot.dim === 2)
+                pixelsDefaults("Body", bodyFields);
             parts.push(bodyFields.length ? `${PACKAGE}Body { ${bodyFields.join(", ")} }` : `${PACKAGE}Body`);
             if (filterFields.length)
                 parts.push(`${PACKAGE}CollisionFilter { ${filterFields.join(", ")} }`);
@@ -6173,7 +9519,6 @@ export class Code {
                 else
                     ctrlFields.push(`${f.purr} = ${rendered}`);
             }
-            attached.add("Capsule");
             parts.push(capsuleFields.length ? `${PACKAGE}Capsule { ${capsuleFields.join(", ")} }` : `${PACKAGE}Capsule`);
             parts.push(ctrlFields.length ? `${PACKAGE}CharacterController { ${ctrlFields.join(", ")} }` : `${PACKAGE}CharacterController`);
         }
@@ -6199,24 +9544,17 @@ export class Code {
                             `${ent.name}. Set it in defineEntity, or give ${slot.key} only enabled here.`);
                     }
                 }
-                if (slot.part) {
+                if (slot.part?.kept) {
                     const off = given?.get("enabled") ?? slot.options.get("enabled");
-                    parts.push(this.keptPart(slot, slot.part.kept, this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, new Map(off ? [["enabled", off]] : [])), kept));
+                    parts.push(this.keptPart(slot, slot.part.kept, this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, new Map(off ? [["enabled", off]] : [])), kept, this.classes.digs ? this.dugMaker(ent, slot) : undefined));
                     hasExtraParts = true;
                     continue;
                 }
                 const { boxes, chains } = this.tilemapShapes(ent, slot);
-                if (chains.length)
+                if (!slot.part && boxes.length)
+                    parts.push(boxes[0]);
+                if (boxes.length + chains.length > (slot.part || !boxes.length ? 0 : 1))
                     hasExtraParts = true;
-                for (const box of boxes) {
-                    if (!attached.has("Box")) {
-                        attached.add("Box");
-                        parts.push(box);
-                    }
-                    else {
-                        hasExtraParts = true;
-                    }
-                }
                 continue;
             }
             const merged = new Map(slot.options);
@@ -6225,7 +9563,6 @@ export class Code {
                 for (const [k, v] of ov)
                     merged.set(k, v);
             if (!slot.part) {
-                attached.add(slot.purr);
                 parts.push(this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, merged));
                 continue;
             }
@@ -6236,11 +9573,11 @@ export class Code {
             const made = isWheel(slot) ? this.wheelComponent(ent, slot, ov, bodyOptions) : this.renderPhysicsComponent(slot.dim, slot.tsName, slot.purr, merged);
             parts.push(this.keptPart(slot, slot.part.kept, made, kept));
         }
-        // 3b. PurrNavMeshAgent and PurrAnimator slots
-        for (const slot of ent.slots) {
-            if (slot.kind !== "agent")
-                continue;
-            const merged = new Map(slot.options);
+        // 3b. PurrNavMeshAgent, PurrNavMeshObstacle, PurrNavMeshLink and PurrAnimator slots
+        const agentSlot = navSlot(ent.slots, "agent"), obstacleSlot = navSlot(ent.slots, "obstacle"), linkSlot = navSlot(ent.slots, "link");
+        for (const slot of agentSlot ? [agentSlot] : []) {
+            const { component, members, options, refused } = NAV_PARTS.agent;
+            const merged = new Map(optionsOf(slot));
             const ov = slotOverrides.get(slot.key);
             for (const [k, v] of ov ?? [])
                 merged.set(k, v);
@@ -6251,17 +9588,36 @@ export class Code {
             }
             const own = [], way = [];
             for (const [k, expr] of merged) {
-                const member = AGENT_OPTIONS.includes(k) ? AGENT_MEMBERS[k] : undefined;
+                const member = options.includes(k) ? members[k] : undefined;
                 if (!member) {
-                    throw this.refuse("PTS0002", expr, Object.hasOwn(AGENT_REFUSED, k) ? `PurrNavMeshAgent.${k} ${AGENT_REFUSED[k]}`
-                        : Object.hasOwn(AGENT_MEMBERS, k) ? `A new PurrNavMeshAgent takes no ${k}. Set it in a method that asks for the agent, like @on(Events.Spawned) start(agent: PurrNavMeshAgent).`
-                            : `PurrNavMeshAgent has no option ${k}. It has ${AGENT_OPTIONS.join(", ")}.`);
+                    throw this.refuse("PTS0002", expr, Object.hasOwn(refused, k) ? `PurrNavMeshAgent.${k} ${refused[k]}`
+                        : Object.hasOwn(members, k) ? `A new PurrNavMeshAgent takes no ${k}. Set it in a method that asks for the agent, like @on(Events.Spawned) start(agent: PurrNavMeshAgent).`
+                            : `PurrNavMeshAgent has no option ${k}. It has ${options.join(", ")}.`);
                 }
-                (member.way ? way : own).push(`${member.way ?? member.made ?? member.field} = ${this.typed(expr, member.type)}`);
+                const given = this.typed(expr, member.type);
+                (member.way ? way : own).push(`${member.way ?? member.made ?? member.field} = ${this.navKnown("agent", k, member, expr) ? given : navHeld(member, given)}`);
             }
             if (way.length)
                 own.push(`way = Navigation.Walker { ${way.join(", ")} }`);
-            parts.push(own.length ? `${AGENT_COMPONENT} { ${own.join(", ")} }` : AGENT_COMPONENT);
+            parts.push(own.length ? `${component} { ${own.join(", ")} }` : component);
+        }
+        if (obstacleSlot) {
+            const over = slotOverrides.get(obstacleSlot.key) ?? new Map(), walks = agentSlot && slotOverrides.get(agentSlot.key);
+            const enabled = over.get("enabled") ?? over.get("carving") ?? walks?.get("enabled"), options = optionsOf(obstacleSlot);
+            if (agentSlot && enabled) {
+                const itself = this.classes.inItsOwnWay(ent.name, agentSlot, new Map([...optionsOf(agentSlot), ...walks ?? []]), obstacleSlot, new Map([...options, ...over]));
+                if (itself)
+                    throw this.refuse("PTS0004", enabled, itself);
+            }
+            if (over.has("carving"))
+                this.classes.setsCarving = true;
+            else if (!options.has("carving"))
+                this.carvingAsked(over);
+            parts.push(this.obstacleMade(options, over));
+        }
+        if (linkSlot) {
+            const options = new Map([...optionsOf(linkSlot), ...slotOverrides.get(linkSlot.key) ?? []]);
+            parts.push(`${LINK_PART.component} { info = ${this.linkMade({ options, whole: wholeLink }, linkGiven ?? linkSlot.node, true)} }`);
         }
         for (const slot of ent.slots) {
             if (slot.kind !== "animator")
@@ -6307,13 +9663,23 @@ export class Code {
             this.needs.attachParts.add(ent);
             spawned = `purrAttachParts_${ent.name}(${[spawned, ...kept].join(", ")})`;
         }
-        return { ...this.parentSpawn({ code: spawned, type: { k: "defined", of: ent } }, parent, world), pendingSpawn: ent.name };
+        const type = { k: "defined", of: ent };
+        if (makers.length) {
+            const body = !!bodySlot || !!controllerSlot;
+            spawned = this.spawnMade(node, ent.name, type, makers, values, {
+                component: body ? `${PACKAGE}Body` : "Transform",
+                fields: body ? [...positionExpr ? ["position"] : [], ...rotationExpr ? ["rotation"] : [], ...angleExpr ? ["angle"] : []]
+                    : [...positionExpr ? ["localPosition"] : [], ...rotationExpr ? ["localRotation"] : [], ...scale ? ["localScale"] : []],
+                owner: !!ownerExpr,
+            }, spawned);
+        }
+        return this.parentSpawn({ code: spawned, type }, parent, world);
     }
     /** The component that keeps a part, spawned with it as `made` says: the part's name is put in `names`, for purrAttachParts_. */
-    keptPart(slot, component, made, names) {
+    keptPart(slot, component, made, names, maker = this.partMaker(slot)) {
         const part = `purrPart${++this.temps}`;
         names.push(part);
-        return `${component} { of = ${this.partMaker(slot)}(${componentValue(made)}, out var ${part}) }`;
+        return `${component} { of = ${maker}(${componentValue(made)}, out var ${part}) }`;
     }
     /** The function that spawns a kind of collider as a part, and hands it back twice: to the component that keeps it, and by `out`. */
     partMaker(slot) {
@@ -6322,6 +9688,26 @@ export class Code {
             `Entity<${type}> ${name}(${type} shape, out Entity<${type}> part)`,
             "{",
             `    part = Spawn(${PACKAGE}Part, shape);`,
+            "    return part;",
+            "}",
+        ]);
+        return name;
+    }
+    /** ...and the one that spawns a TilemapCollider whose tiles code changes, with its cells as defineEntity has them (DUG_TILES). */
+    dugMaker(ent, slot) {
+        const { columns, rows, tileSize, offset, solid, extraFields } = this.tilemapGrid(slot);
+        const its = `Purr_${ent.name}_${slot.key}`, name = `purrPart_PurrTiles_${ent.name}_${slot.key}`;
+        const fields = [...extraFields.filter(f => !f.startsWith("off =")), "off = shape.off"];
+        if (this.ctx.pixels)
+            pixelsDefaults("Pieces", fields);
+        this.customSupport.set(name, [
+            ...tilemapRows(its, columns, rows, tileSize, solid, floatText),
+            "",
+            `Entity<PurrTiles> ${name}(PurrTiles shape, out Entity<PurrTiles> part)`,
+            "{",
+            `    part = Spawn(${PACKAGE}Part, PurrTiles { off = shape.off, columns = ${columns}, rows = ${rows} },`,
+            `        Tiles.Tilemap { layout = Tiles.Layout.${its}, baked = Tiles.Cells.${its}, most = int3(${columns}, ${rows}, 1) }, ${PACKAGE}Pieces { ${fields.join(", ")} },`,
+            `        Tiles.TileColliders { all = [Tiles.TileSource { move = float2(${floatText(offset[0])}, ${floatText(offset[1])}) }], join = Tiles.TileJoin.Solid });`,
             "    return part;",
             "}",
         ]);
@@ -6347,21 +9733,19 @@ export class Code {
             if (f.target === "self")
                 fields.push(`${f.purr} = ${this.renderPhysicsField(expr, f)}`);
         }
+        if (this.ctx.pixels && dim === 2)
+            pixelsDefaults(purrName, fields);
         return PACKAGE + (fields.length ? `${purrName} { ${fields.join(", ")} }` : purrName);
     }
-    /**
-     * Evaluates a compile-time constant TilemapCollider into `Box { ... }` and `Chain { ... }` Purr strings. Boxes side by
-     * side have seams that what slides over them catches on, so a level's surface is its outline, in chains, which have
-     * none; its boxes are inside of that, where the tiles are solid still. A chain is no trigger and doesn't meet another,
-     * so the tiles of a trigger, and of a body that isn't static or kinematic, are boxes alone, whole.
-     */
-    tilemapShapes(ent, slot) {
+    /** What a TilemapCollider's options say, each a constant: its grid, and its `extraFields`, a collider's in Purr. */
+    tilemapGrid(slot) {
         const colsExpr = slot.options.get("columns");
         const rowsExpr = slot.options.get("rows");
         const tileSizeExpr = slot.options.get("tileSize");
         const solidExpr = slot.options.get("solid");
-        if (!colsExpr || !rowsExpr || !tileSizeExpr || !solidExpr) {
-            throw this.refuse("PTS0002", slot.node, "Physics2D.TilemapCollider requires columns, rows, tileSize and solid");
+        if (!colsExpr || !rowsExpr || !tileSizeExpr || !solidExpr && !(this.classes.digs && slot.part)) {
+            throw this.refuse("PTS0002", slot.node, "Physics2D.TilemapCollider requires columns, rows, tileSize and solid" +
+                (solidExpr ? "" : `, unless code builds its tiles: ${slot.key}.setSolid(col, row, true)`));
         }
         const columns = this.constNumber(colsExpr);
         const rows = this.constNumber(rowsExpr);
@@ -6372,7 +9756,7 @@ export class Code {
             || rows === null || !Number.isInteger(rows) || rows <= 0 || !tileSize || !offset) {
             throw this.refuse("PTS0002", slot.node, "Physics2D.TilemapCollider's columns, rows, tileSize and offset must be constants");
         }
-        const solid = this.constBoolArray(solidExpr);
+        const solid = solidExpr ? this.constBoolArray(solidExpr) : Array(columns * rows).fill(false);
         if (!solid || solid.length < columns * rows) {
             throw this.refuse("PTS0002", solidExpr, `Physics2D.TilemapCollider's solid must be a constant array of at least ${columns * rows} booleans or 0/1 numbers`);
         }
@@ -6387,6 +9771,16 @@ export class Code {
         const enabled = slot.options.get("enabled");
         if (enabled)
             extraFields.push(`off = ${this.renderPhysicsField(enabled, physicsComponentSpec(2, "TilemapCollider").fields.enabled)}`);
+        return { columns, rows, tileSize, offset, solid, extraFields };
+    }
+    /**
+     * Evaluates a compile-time constant TilemapCollider into `Box { ... }` and `Chain { ... }` Purr strings. Boxes side by
+     * side have seams that what slides over them catches on, so a level's surface is its outline, in chains, which have
+     * none; its boxes are inside of that, where the tiles are solid still. A chain is no trigger and doesn't meet another,
+     * so the tiles of a trigger, and of a body that isn't static or kinematic, are boxes alone, whole.
+     */
+    tilemapShapes(ent, slot) {
+        const { columns, rows, tileSize, offset, solid, extraFields } = this.tilemapGrid(slot);
         const body = ent.slots.find(s => s.kind === "physics" && s.tsName === "Body");
         const type = body?.options.get("type");
         const word = type && this.unwrapConst(type);
@@ -6409,6 +9803,8 @@ export class Code {
                 `offset = float2(${floatText(ox)}, ${floatText(oy)})`,
                 ...extraFields,
             ];
+            if (this.ctx.pixels)
+                pixelsDefaults("Box", fields);
             return `${PACKAGE}Box { ${fields.join(", ")} }`;
         });
         return { boxes, chains };
@@ -6432,6 +9828,17 @@ export class Code {
             const n = this.constNumber(e.operand);
             return n === null ? null : -n;
         }
+        if (ts.isBinaryExpression(e)) {
+            const a = this.constNumber(e.left), b = this.constNumber(e.right), op = e.operatorToken.kind;
+            if (a !== null && b !== null) {
+                if (op === ts.SyntaxKind.PlusToken)
+                    return a + b;
+                if (op === ts.SyntaxKind.MinusToken)
+                    return a - b;
+                if (op === ts.SyntaxKind.AsteriskToken)
+                    return a * b;
+            }
+        }
         return null;
     }
     constVec2(expr) {
@@ -6450,6 +9857,16 @@ export class Code {
                 return [x, y];
         }
         return null;
+    }
+    constVec3(expr) {
+        const e = this.unwrapConst(expr);
+        const named = /^float3\((.+)\)$/.exec(VECTOR_CONSTANTS[e.getText().replace(/\s+/g, "")] ?? "");
+        if (named)
+            return named[1].split(", ").map(Number);
+        if (!ts.isNewExpression(e) || ownName(this.checker, this.checker.getSymbolAtLocation(e.expression)) !== "Vec3")
+            return null;
+        const [x, y, z] = [0, 1, 2].map(i => { const side = e.arguments?.[i]; return side ? this.constNumber(side) : 0; });
+        return x === null || y === null || z === null ? null : [x, y, z];
     }
     constBoolArray(expr) {
         const e = this.unwrapConst(expr);
@@ -6763,6 +10180,8 @@ export class Code {
         if (opts.has("hertz") && "enableSpring" in spec.fields && !opts.has("enableSpring")) {
             specificFields.push("enableSpring = true");
         }
+        if (this.ctx.pixels && dim === 2)
+            pixelsDefaults(spec.purr, specificFields);
         const specific = specificFields.length ? `${PACKAGE}${spec.purr} { ${specificFields.join(", ")} }` : PACKAGE + spec.purr;
         const measured = measuredFields.length ? `, Measured { ${measuredFields.join(", ")} }` : "";
         return { code: `Spawn(${PACKAGE}Joint { ${jointFields.join(", ")} }, ${specific}${measured})`, type: { k: "entity", of: null } };
@@ -6786,36 +10205,44 @@ export class Code {
             if (this.classes.setsLayers)
                 filterStr += `, ${PACKAGE}FiltersAsBody`;
         }
-        const attached = new Set();
+        const filters = filterStr ? filterStr.slice(2).split(/, (?=\w*(?:CollisionFilter|FiltersAsBody)\b)/) : [];
         const params = [];
         const lines = [];
+        let tilemaps = 0;
         for (const slot of ent.slots) {
             if (slot.kind !== "physics" || slot.tsName === "Body" || slot.tsName === "CharacterController")
                 continue;
             if (slot.tsName === "TilemapCollider") {
+                // One collider to whatever meets it, by one entity: what the code's name for it is, the first of its shapes, or the
+                // entity's own (PieceOf)
+                let of = "owner";
+                if (slot.part?.kept) {
+                    of = purrLocal(slot.key, this.classes.all);
+                    params.push(`Entity<${PACKAGE}${slot.purr}> ${of}`);
+                    lines.push(`${of}.Add(${PACKAGE}Part { of = owner });`);
+                    if (this.classes.digs) { // Its shapes are the match's to make, of its cells (dugMaker)
+                        for (const comp of filters)
+                            lines.push(`${of}.Add(${comp});`);
+                        continue;
+                    }
+                }
                 const { boxes, chains } = this.tilemapShapes(ent, slot);
-                if (slot.part) {
-                    const tiles = purrLocal(slot.key, this.classes.all);
-                    params.push(`Entity<${PACKAGE}${slot.purr}> ${tiles}`);
-                    lines.push(`${tiles}.Add(${PACKAGE}Part { of = owner });`);
-                    for (const shape of [...boxes, ...chains])
-                        lines.push(`Spawn(${PACKAGE}Part { of = owner }, ${shape}, PurrTile { of = ${tiles} }${filterStr});`);
-                    continue;
+                const shapes = [...boxes, ...chains];
+                if (slot.part && !slot.part.kept && shapes.length > 1) {
+                    of = `purrTiles${++tilemaps}`;
+                    lines.push(`var ${of} = Spawn(${PACKAGE}Part { of = owner }, ${shapes.shift()}${filterStr});`);
                 }
-                for (const box of boxes) {
-                    if (!attached.has("Box"))
-                        attached.add("Box");
-                    else
-                        lines.push(`Spawn(${PACKAGE}Part { of = owner }, ${box}${filterStr});`);
-                }
-                for (const chain of chains)
-                    lines.push(`Spawn(${PACKAGE}Part { of = owner }, ${chain}${filterStr});`);
+                else if (!slot.part && boxes.length)
+                    shapes.shift();
+                const tile = slot.part?.kept ? `, PurrTile { of = ${of} }` : "";
+                const piece = slot.part && of === "owner" ? "" : `, ${PACKAGE}PieceOf { collider = ${of} }`;
+                for (const shape of shapes)
+                    lines.push(`Spawn(${PACKAGE}Part { of = owner }, ${shape}${tile}${piece}${filterStr});`);
                 continue;
             }
-            if (!slot.part) {
-                attached.add(slot.purr);
-            }
-            else if (slot.part.kept) {
+            if (!slot.part)
+                continue;
+            if (slot.part.kept) {
                 const part = purrLocal(slot.key, this.classes.all);
                 params.push(`Entity<${isWheel(slot) ? WHEEL_COMPONENT : PACKAGE + slot.purr}> ${part}`);
                 lines.push(`${part}.Add(${PACKAGE}Part { of = owner });`);
@@ -6823,8 +10250,8 @@ export class Code {
                     if (this.classes.setsLayers)
                         lines.push(`${part}.Add(${PACKAGE}FiltersAsBody);`);
                 }
-                else if (filterStr)
-                    for (const comp of filterStr.slice(2).split(/, (?=\w*(?:CollisionFilter|FiltersAsBody)\b)/))
+                else
+                    for (const comp of filters)
                         lines.push(`${part}.Add(${comp});`);
             }
             else {
@@ -6857,13 +10284,16 @@ export class Code {
         }
         if (method.isAbstract) {
             throw this.refuse("PTS0002", node, this.runsFor.isAbstract
-                ? `${this.method.name} can't call abstract ${method.name} here. Call it from @simulate or @on(...) in each subclass.`
+                ? `${this.method.name} can't ${does(method).replace(" ", " abstract ")} here. ${doIt(method)} from @simulate or @on(...) in each subclass.`
                 : `Implement ${method.owner.name}.${method.name} in ${this.runsFor.name}.`);
         }
-        const args = this.args(node, method.params.length).flatMap((a, i) => {
-            const p = method.params[i];
-            if (!p.component || p.type.k === "wheel")
-                return [this.handed(a, p.type, this.ctx.helpers.bodiesOf(method), i)];
+        const given = this.args(node, [leastGiven(method.params), method.params.length]);
+        const args = handsOf(this.tree, method).flatMap(({ type, of: p }, i) => {
+            const a = given[i];
+            if (!a)
+                return [zeroOf(type)];
+            if (!p?.component || p.type.k === "wheel")
+                return [this.handed(a, type, this.ctx.helpers.bodiesOf(method), i)];
             // super.drive(body): a component of this entity's, which the method above is given as this one is
             const id = skipOuter(a);
             const local = ts.isIdentifier(id) ? this.find(id.text) : undefined;
@@ -6879,7 +10309,7 @@ export class Code {
         // A line of this.wear(1) is right for the classes whose wear changes something: purr isn't asked about this one's
         const unused = how === "this" && this.statementCall === node && !method.isAsync && method.returns.k !== "void"
             && "any" in this.tree.dispatch(this.owner, method.name);
-        return { code: `${unused ? "_ = " : ""}${variant.purr}(${args.join(", ")})`, type: method.returns };
+        return { code: `${unused ? "_ = " : ""}${variant.purr}(${args.join(", ")})`, type: method.returns, ...(isSaidWhole(method.node.type) ? { rounded: true } : {}) };
     }
     /** `super.tick()`: the body above, compiled for the class this code runs for (`Unit_tick_Harvester_base`). */
     superCall(name, node, awaited = false) {
@@ -7052,22 +10482,59 @@ export class Code {
         }
         throw this.refuse("PTS0002", node, `Visibility has no ${name}. Use createGroup, set, destroyGroup, setGroup, setComponent or resetComponent.`);
     }
-    /** `Navigation.setGround(this, mesh)`, and what's asked of the ground every object was given: findPath, nearest and raycast. */
+    /** `Navigation.setGround(this, mesh)`, `Navigation.setObstacle(this, { radius: 1 })`, `Navigation.setLinks(this, links)`, and what's asked of the ground every object was given: findPath, nearest and raycast. */
     groundCall(name, node, callee) {
         if (this.isInput)
             throw this.refuse("PTS0002", node, "An input's sample can only read devices");
-        if (!["setGround", "findPath", "nearest", "raycast"].includes(name)) {
-            throw this.refuse("PTS0002", callee.name, `Navigation has no ${name}. Use setGround, findPath, nearest or raycast.`);
+        if (!["setGround", "setObstacle", "removeObstacle", "setLinks", "findPath", "nearest", "raycast"].includes(name)) {
+            throw this.refuse("PTS0002", callee.name, `Navigation has no ${name}. Use setGround, setObstacle, removeObstacle, setLinks, findPath, nearest or raycast.`);
         }
-        if (this.worker)
-            throw this.workerCant(node, `use Navigation.${name}, which is the match's`, "Pass it a Navigation.NavMesh, and ask that.");
+        if (this.worker) {
+            throw this.workerCant(node, `use Navigation.${name}, which is the match's`, /^(?:set|remove)/.test(name) ? "Call it in a @simulate or @command method."
+                : "Pass it a Navigation.NavMesh, and ask that.");
+        }
+        if (name === "setObstacle") {
+            const [on, given] = this.args(node, 2);
+            const flat = this.flatEntity(on);
+            if (flat)
+                throw this.refuse("PTS0004", on, `${flat} has a Physics2D.Body, and an obstacle is in the way on ground in 3D. Give it to an entity with no body, or a Physics3D.Body.`);
+            this.classes.givesObstacles = true;
+            this.classes.groundAsks.set(node, "Navigation.setObstacle puts it in nobody's way");
+            return { code: `Navigation.SetObstacle(${this.entityExpr(on)}, ${this.typed(given, OBSTACLE_SETTINGS)})`, type: VOID };
+        }
+        if (name === "removeObstacle") {
+            this.classes.removesObstacles.push(node);
+            return { code: `${this.entityExpr(this.args(node, 1)[0])}.Remove(${NAV_PARTS.obstacle.component})`, type: VOID };
+        }
+        if (name === "setLinks") {
+            const [on, given] = this.args(node, 2), list = skipOuter(given);
+            const flat = this.flatEntity(on);
+            if (flat)
+                throw this.refuse("PTS0004", on, `${flat} has a Physics2D.Body, and a link leads over ground in 3D. Give it to an entity with no body, or a Physics3D.Body.`);
+            if (ts.isObjectLiteralExpression(list) || this.newNav(list)) {
+                throw this.refuse("PTS0002", given, `Navigation.setLinks takes a list of them, however many there are: Navigation.setLinks(${on.getText()}, [${given.getText()}])`);
+            }
+            if (ts.isArrayLiteralExpression(list) && !list.elements.length)
+                this.classes.removesLinks.push(node);
+            else {
+                this.classes.givesLinks = true;
+                this.classes.groundAsks.set(node, "Navigation.setLinks leads nowhere");
+            }
+            return { code: `Navigation.SetLinks(${this.entityExpr(on)}, ${this.typed(given, { k: "list", of: LINK_SETTINGS })})`, type: VOID };
+        }
         if (name === "setGround") {
-            const [on, mesh] = this.args(node, 2);
+            const [on, mesh, radius, step] = this.args(node, [2, 4]);
             this.classes.laysGround = true;
             const flat = this.flatEntity(on);
             if (flat)
                 throw this.refuse("PTS0004", on, `${flat} has a Physics2D.Body, and ground is in 3D. Give it to an entity with no body, or a Physics3D.Body.`);
-            return { code: `Navigation.SetGround(${this.entityExpr(on)}, ${this.typed(mesh, NAV_MESH)})`, type: VOID };
+            const wide = radius && this.constNumber(radius);
+            if (radius && typeof wide === "number" && wide < 0)
+                throw this.refuse("PTS0002", radius, `The radius of those who walk the ground can't be below 0, and this is ${wide}. Use 0.5 for most, or leave it out.`);
+            const high = step && this.constNumber(step);
+            if (step && typeof high === "number" && high < 0)
+                throw this.refuse("PTS0002", step, `How high those who walk the ground step up can't be below 0, and this is ${high}. Use 0.4 for most, or leave it out.`);
+            return { code: `Navigation.SetGround(${this.entityExpr(on)}, ${this.typed(mesh, NAV_MESH)}${radius ? `, false, ${this.typed(radius, FLOAT)}` : ""}${step ? `, 2.0, ${this.typed(step, FLOAT)}` : ""})`, type: VOID };
         }
         this.classes.groundAsks.set(node, `Navigation.${name} finds nothing`);
         const args = this.args(node, name === "nearest" ? [1, 2] : [2, 3]), points = name === "nearest" ? 1 : 2;
@@ -7438,9 +10905,6 @@ export class Code {
         if (!cls || (cls !== bt.owner && !this.tree.isUnder(cls, bt.owner))) {
             throw this.refuse("PTS0002", arg, `${bt.name}.reset takes a ${bt.owner.name}: the entity to start over from the tree's root`);
         }
-        if (other.pendingSpawn) {
-            throw this.refuse("PTS0002", node, `This spawn is queued, and it starts from the tree's root: remove ${node.getText()}`);
-        }
         if (this.statementCall !== node) {
             throw this.refuse("PTS0002", node, `reset gives nothing back, so call it on its own line: ${node.getText()};`);
         }
@@ -7490,12 +10954,18 @@ export class Code {
             throw this.refuse("PTS0002", node, `${method.name} is a @viewCall: it runs after the tick and gives nothing back. Call it on its own line: ${node.getText()};`);
         }
         const params = root.params;
-        let least = params.length;
-        while (least > 0 && params[least - 1].node.initializer)
-            least--;
-        const args = this.args(node, [least, params.length]);
+        const args = this.args(node, [leastGiven(params), params.length]);
         const { event, line } = viewCallEvent(root);
-        const values = params.map((p, i) => `a${i} = ${this.typed(args[i] ?? p.node.initializer, p.type)}`);
+        const values = params.map((p, i) => {
+            const start = p.node.initializer, given = start && nothing(args[i] ?? start) === "undefined" ? start : args[i] ?? start;
+            const none = start && given && given !== start ? noneIn(this.checker.getTypeAtLocation(given)) : null, may = orNone(p.type, "undefined");
+            if (none === "either" && may?.k === "maybe") {
+                throw this.refuse("PTS0002", given, `${given.getText()} can be null or undefined, and the match can't tell which. Add ?? with a value.`);
+            }
+            if (none === "undefined" && may?.k === "maybe")
+                return `a${i} = ${this.typed(given, may)} ?? (${this.typed(start, p.type)})`;
+            return `a${i} = ${given ? this.typed(given, p.type) : zeroOf(p.type)}`;
+        });
         return { code: `Send(${event} { ${[`self = ${self}`, `line = ${line}`, ...values].join(", ")} })`, type: VOID };
     }
     /** A method the match's code may call: one with no mark. */
@@ -7546,21 +11016,51 @@ export class Code {
         if (method.isAbstract && !("any" in picked)) {
             throw this.refuse("PTS0002", node, `${name} is abstract, and no class under ${cls.name} that can spawn implements it. Implement it in a subclass.`);
         }
-        const args = this.args(node, method.params.length).map((a, i) => this.handed(a, method.params[i].type, this.ctx.helpers.bodiesOf(method), i));
+        const args = this.handedTo(method, handsOf(this.tree, method), node, this.ctx.helpers.bodiesOf(method));
         if ("any" in picked)
             this.ctx.useAny(picked.any);
         else
             this.ctx.use(picked.direct);
         // `other?.hurt(1);` is the test that there is one: the call runs where there is
-        const asked = !!node.expression.questionDotToken && !entity.row && (this.statementCall === node || this.asksLate(node));
-        if (asked && this.statementCall === node && method.returns.k !== "void" && !this.placed(node.expression.expression)) {
-            // A line that leaves what the call gives has purrc work out what's in the Maybe twice
+        const { expression: on, questionDotToken } = node.expression;
+        const asked = !!questionDotToken && !entity.row && (this.statementCall === node || method.returns.k === "entity" || this.asksLate(node)), late = this.runsLate(on, node.arguments);
+        if (whole && (late || asked && this.statementCall === node && method.returns.k !== "void" && !this.placed(on))) {
+            // (A line that leaves what the call gives has purrc work out what's in the Maybe twice)
             const once = `purrOnce${++this.temps}`;
             this.out.line(this.line.indent, `var ${once} = ${entity.code};`, node);
             entity = { ...entity, code: once };
         }
-        const code = `${"any" in picked ? picked.any.purr : picked.direct.purr}(${args.join(", ")}) at ${asked ? `Maybe(${entity.code})` : entity.code}`;
+        const called = "any" in picked ? picked.any.purr : picked.direct.purr, at = asked ? `Maybe(${entity.code})` : entity.code;
+        if (late && !whole && !asked)
+            return { code: `${this.calledOn(called, cls, method)}(${[this.coerce(entity, { k: "entity", of: cls }, on), ...args].join(", ")})`, type: method.returns };
+        const code = `${called}(${args.join(", ")}) at ${at}`;
         return { code: whole ? code : `(${code})`, type: method.returns };
+    }
+    /**
+     * Whether what a method is called on has to be worked out before what it's handed, as JavaScript does and Purr's `F(2) at
+     * target` doesn't: `this.pick().hurt(this.hp)`, whose pick may change this.hp.
+     */
+    runsLate(on, given) {
+        const worksOut = (n) => callsThreeMath(this.checker, n) || ts.isPropertyAccessExpression(n.expression) && (n.expression.expression.getText() === "Math" ? n.expression.name.text !== "random"
+            : ["get", "has"].includes(n.expression.name.text) && this.isMap(n.expression.expression));
+        const runs = (n) => !this.done.has(n) && (ts.isNewExpression(n) || !!writes(n) || ts.isCallExpression(n) && !worksOut(n) || !!ts.forEachChild(n, runs));
+        const settled = (e) => {
+            e = skipOuter(e);
+            return ts.isLiteralExpression(e) || ts.isIdentifier(e) || e.kind === ts.SyntaxKind.ThisKeyword || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword
+                || e.kind === ts.SyntaxKind.NullKeyword || ts.isPrefixUnaryExpression(e) && settled(e.operand);
+        };
+        return runs(on) && !given.every(settled);
+    }
+    /** The function that calls `called`, a method of `cls`, on the entity it's handed first. */
+    calledOn(called, cls, method) {
+        const name = this.classes.functions.of(`${called}_on`, `${called} on`), hands = handsOf(this.tree, method);
+        this.customSupport.set(name, [
+            `${purrType(method.returns)} ${name}(${[`Entity<${cls.name}> purrOn`, ...hands.map((h, i) => `${purrType(h.type)} purrGiven${i}`)].join(", ")})`,
+            "{",
+            `    return ${called}(${hands.map((_, i) => `purrGiven${i}`).join(", ")}) at purrOn;`,
+            "}",
+        ]);
+        return name;
     }
     /**
      * `x instanceof Harvester`: whether the World's entity has Harvester's component (a class under the reference's),
@@ -7569,18 +11069,19 @@ export class Code {
     instanceOf(node) {
         const named = this.classes.familyOf(node.right);
         if (named) {
-            const value = this.expression(node.left), { struct } = named.plain;
-            if (value.optional)
-                throw this.mayBeMissing(value, node.left);
+            let value = this.expression(node.left);
+            const { struct } = named.plain;
             if (value.type.k !== "struct" || value.type.of !== struct) {
                 throw this.refuse("PTS0002", node, `${node.left.getText()} is ${spoken(value.type)}, so it can never be ${articled(named.plain.cls.name)}`);
             }
-            if (named.kinds.length === struct.family.kinds.length)
-                return this.isThere(value, struct, true);
-            if (named.kinds.length > 1 && !this.placed(node.left)) {
-                throw this.refuse("PTS0002", node.left, `Keep this in a variable first, and test that: const it = ${node.left.getText()};`);
+            const whole = named.kinds.length === struct.family.kinds.length;
+            if ((value.optional || !whole && named.kinds.length > 1) && !this.placed(node.left)) {
+                if (this.first(node.left))
+                    value = this.keptOnce(node.left, value);
+                else
+                    throw this.refuse("PTS0002", node.left, `Keep this in a variable first, and test that: const it = ${node.left.getText()};`);
             }
-            return this.isKind(value, struct, named.kinds);
+            return whole ? this.isThere(value, struct, true) : this.isKind(value, struct, named.kinds);
         }
         const cls = this.classAt(node.right);
         if (!cls) {
@@ -7595,7 +11096,10 @@ export class Code {
         if (skipOuter(node.left).kind === ts.SyntaxKind.ThisKeyword) {
             throw this.refuse("PTS0002", node, `this instanceof ${cls.name} isn't supported. Override a method in ${cls.name} instead.`);
         }
-        const value = this.expression(node.left);
+        let value = this.expression(node.left);
+        if (value.optional && value.type.k === "entity") { // Nothing is of no class
+            value = { code: value.there ? `(${value.there} ? ${value.code} : default)` : `(${held(value, STRENGTH["??"] + 1)} ?? default)`, type: value.type };
+        }
         if (value.type.k === "entity" && !value.type.of) {
             this.needs.world = Math.max(this.needs.world, 1);
             return { code: `purrWorld.Has<${cls.name}>(${value.code})`, type: BOOL };
@@ -7616,51 +11120,19 @@ export class Code {
         const op = node.operatorToken.kind;
         const text = node.operatorToken.getText();
         if (isAssignment(op))
-            throw this.refuse("PTS0002", node, "Put this assignment on its own line in simulated code");
-        if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
-            // As a value it is one of the two, so each is a bool already
-            const side = (e) => {
-                const value = this.expression(e, BOOL), { type } = value;
-                if (!value.optional && (isNumber(type) || type.k === "enum" || type.k === "text" || type.k === "entity" || type.k === "struct")) {
-                    throw this.refuse("PTS0002", e, `A condition must be a boolean, and this is ${spoken(type)}. Compare it, like x !== 0 or other !== null.`);
-                }
-                return this.truth(e, value, true);
-            };
-            return joined(side(node.left), text, side(node.right), BOOL);
-        }
+            return this.assignedIn(node);
+        if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken)
+            return this.eitherIn(node, want);
         if (op === ts.SyntaxKind.InstanceOfKeyword)
             return this.instanceOf(node);
-        if (op === ts.SyntaxKind.QuestionQuestionToken) {
-            const given = this.expression(node.left, want), left = given.missing?.value ?? given;
-            const family = !left.optional && left.type.k === "struct" ? left.type.of.family : undefined;
-            if (!left.optional && (given.missing || family)) {
-                // this.state?.name() ?? "none", this.next ?? new Idle(), this.target?.hp ?? 0
-                if (given.missing?.once)
-                    throw this.inConstFirst(given.missing.once);
-                const asked = [...given.missing?.tests ?? []];
-                if (family || left.type.k === "entity") {
-                    if (!this.placed(node.left))
-                        throw this.inConstFirst(node.left);
-                    asked.push(family ? this.isThere(left, left.type.of, true).code : this.namesOne(node.left, left, true).code);
-                }
-                const right = this.expression(node.right, left.type);
-                const type = this.common(left, right, node);
-                if (type.k === "entity") {
-                    const both = this.eitherEntity(left, right, type);
-                    return { code: `(${asked.join(" && ")} ? ${this.arm(left, both, node.left)} : ${this.arm(right, both, node.right)})`, type: both };
-                }
-                return { code: `(${asked.join(" && ")} ? ${this.operand(left, type, node.left)} : ${this.operand(right, type, node.right)})`, type,
-                    rounded: type.k === "float" && isWhole(left) && isWhole(right) };
-            }
-            if (!left.optional) {
-                throw this.refuse("PTS0002", node.operatorToken, "?? only works on a value that may be missing: map.get(key) ?? fallback, ray.pointAtHeight(y) ?? fallback");
-            }
-            const right = this.expression(node.right, left.type);
-            return { code: `(${held(left, STRENGTH["??"] + 1)} ?? ${this.coerce(right, left.type, node.right, STRENGTH["??"])})`, type: left.type };
+        if (op === ts.SyntaxKind.QuestionQuestionToken)
+            return this.otherwise(node, this.asItIs(node.left, want && valueOf(want)), want);
+        if (op === ts.SyntaxKind.AsteriskAsteriskToken) {
+            const [base, by] = [node.left, node.right].map(e => this.numeric(e)), whole = isWhole(base) && by.whole !== undefined && by.whole >= 0;
+            return { code: `Math.Pow(${this.operand(base, FLOAT, node.left)}, ${this.operand(by, FLOAT, node.right)})`, type: FLOAT, ...(whole ? { rounded: true } : {}) };
         }
-        if (op === ts.SyntaxKind.CommaToken || op === ts.SyntaxKind.InKeyword
-            || op === ts.SyntaxKind.AsteriskAsteriskToken) {
-            throw this.refuse("PTS0002", node.operatorToken, `${text} isn't supported in simulated code` + (op === ts.SyntaxKind.AsteriskAsteriskToken ? ". Use Math.pow(a, b)." : ""));
+        if (op === ts.SyntaxKind.CommaToken || op === ts.SyntaxKind.InKeyword) {
+            throw this.refuse("PTS0002", node.operatorToken, `${text} isn't supported in simulated code`);
         }
         const equality = isEquality(op);
         if (equality) {
@@ -7675,43 +11147,295 @@ export class Code {
             for (const [none, one] of [[node.right, node.left], [node.left, node.right]]) {
                 if (!isUndef(none))
                     continue;
-                const value = this.expression(one);
+                const has = nothing(none) === "undefined" || isNull(none) && isEither(op) ? this.hasMethod(one) : null; // `state.leave !== undefined`
+                if (has)
+                    return equal ? not(has) : has;
+                const value = this.asItIs(one), asked = skipOuter(none).kind === ts.SyntaxKind.NullKeyword ? "null" : "undefined";
                 if (value.missing)
-                    return this.chainIsNone(value.missing, one, equal, skipOuter(none).kind === ts.SyntaxKind.NullKeyword, isNull(none), node);
-                if (value.optional)
-                    return beside(value, equal ? "==" : "!=", "null");
+                    return this.chainIsNone(value, value.missing, one, equal, asked === "null", isNull(none), node);
+                if (value.reached && !isEither(op)) {
+                    const none = this.isNone(value, true), is = asked === "undefined" ? `!${value.reached}` : `(${value.reached} && ${none.code})`;
+                    return { code: equal ? is : asked === "undefined" ? value.reached : `!${is}`, type: BOOL };
+                }
+                if (value.optional) {
+                    this.asksRight(node, one, noneOf(value), asked);
+                    return this.isNone(value, equal);
+                }
+                const place = skipOuter(one);
+                if (namesNone(value.type) && asked === "undefined" && !isNull(none) && ts.isElementAccessExpression(place)) {
+                    // this.units[i] === undefined: past the list's end, where null is one of its own
+                    if (!this.steadily(place))
+                        throw this.inConstFirst(place);
+                    const there = { code: inList(this.receiver(place.expression), this.index(place.argumentExpression)), type: BOOL };
+                    return equal ? not(there) : there;
+                }
+                if (namesNone(value.type) && value.code !== "default" && !this.ofChain(one)) {
+                    // (One that no line leaves empty is so where its object was destroyed, whichever word asks)
+                    const said = this.declaredNone(one) ?? (asked === "undefined" ? this.classes.nones.of(one) ?? "undefined" : null);
+                    if (asked === "undefined" || said === "undefined" && !ts.isElementAccessExpression(skipOuter(one)))
+                        this.asksRight(node, one, said ?? "null", asked);
+                    if (asked === "undefined") {
+                        return value.type.k === "struct" ? this.isThere(value, value.type.of, !equal) : value.type.k === "entity" || value.type.k === "defined" ? this.namesOne(one, value, !equal)
+                            : this.truth(one, value, !equal);
+                    }
+                }
                 // A const of a chain, where null and undefined are both none: which of the two isn't known
                 if (op !== ts.SyntaxKind.EqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsToken && this.ofChain(one)) {
                     throw this.refuse("PTS0002", node, `${one.getText()} may be null or undefined, which the match can't tell apart. Use ${one.getText()} ${equal ? "==" : "!="} null, which is both.`);
                 }
                 if (value.type.k === "struct" && value.type.of.family && isNull(none))
                     return this.isThere(value, value.type.of, !equal);
+                if (!namesNone(value.type)) {
+                    if (value.filled || this.always(one, value.type))
+                        return this.known(one, value, !equal);
+                    throw this.neverNone(one, value.type, asked, equal ? "===" : "!==");
+                }
                 break;
             }
         }
         // Literals beside each other are whole numbers where only those will do: 5 % 3, 1 << 2 | 1
         const whole = want?.k === "int" && !equality && !isComparison(op) || op === ts.SyntaxKind.PercentToken || isBitwise(op) ? INT : undefined;
-        const left = this.expression(node.left, whole);
-        const right = this.expression(node.right, isNumber(left.type) ? whole : left.type);
-        if (equality && (left.missing || right.missing))
-            return this.chainsEqual(node, left, right);
+        const alike = equality && this.samePlace(node, op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken);
+        if (alike)
+            return alike;
+        if (equality)
+            for (const side of [node.left, node.right])
+                this.ask(side);
+        // "best: " + (this.best ?? "none")
+        const joins = op === ts.SyntaxKind.PlusToken && (this.checker.getTypeAtLocation(node).flags & ts.TypeFlags.StringLike) !== 0;
+        const left = joins ? this.joinedOn(node.left) : this.expression(node.left, whole);
+        const right = joins ? this.joinedOn(node.right, isNumber(left.type) ? undefined : left.type) : this.expression(node.right, isNumber(left.type) ? whole : left.type);
+        if (equality && (left.missing || right.missing || left.optional || right.optional)) {
+            return this.equalOnce(node, left, right) ?? this.chainsEqual(node, this.asked(left, node.left), this.asked(right, node.right));
+        }
         if (equality)
             for (const [e, { type }, other] of [[node.left, left, node.right], [node.right, right, node.left]]) {
-                // A const of a chain is false or none where the chain found nothing, and undefined is equal to neither false nor null
-                if (!this.ofChain(e))
-                    continue;
+                // A const of a chain names none where the chain found nothing, and undefined isn't null
                 const loose = op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-                if (type.k !== "bool" && (type.k !== "entity" || loose || !this.absentToo(other)))
+                if (type.k !== "entity" || loose || !this.ofChain(e) || !this.absentToo(other))
                     continue;
-                throw this.refuse("PTS0002", e, `${e.getText()} may be undefined, which is equal to ${type.k === "bool" ? "neither true nor false" : "no reference, null too"}. ` +
-                    `Give what it is then where it's made, with ?? ${type.k === "bool" ? "false" : "null"}.`);
+                throw this.refuse("PTS0002", e, `${e.getText()} may be undefined, which is equal to no reference, null too. Give what it is then where it's made, with ?? null.`);
             }
         return this.pair(node, left, right);
+    }
+    /** `given ?? node.right`, `given` being what the first of `node`'s two is. */
+    otherwise(node, given, want) {
+        const left = given.missing?.value ?? given;
+        // `this.first ?? this.second`, `this.best ?? null`: one that may be missing itself
+        const second = () => this.expression(node.right, want?.k === "maybe" ? want : nothing(node.right) ? orNone(left.type, nothing(node.right)) ?? left.type : left.type);
+        const family = !left.optional && left.type.k === "struct" ? left.type.of.family : undefined;
+        if (!left.optional && (given.missing || family || left.type.k === "entity")) {
+            // this.state?.name() ?? "none", this.next ?? new Idle(), this.target?.hp ?? 0
+            if (given.missing?.once)
+                throw this.inConstFirst(given.missing.once);
+            const asked = [...given.missing?.tests ?? []];
+            if (family?.tag === "kind" && !given.missing && !this.placed(node.left)) { // this.find(3) ?? new Slot()
+                const right = second(), type = this.common(left, right, node);
+                this.support.add("purrSomeKind");
+                return { code: `(purrSomeKind<${purrType(type)}>(${this.coerce(left, type, node.left)}) ?? ${this.coerce(right, type, node.right, STRENGTH["??"])})`, type };
+            }
+            if (family || left.type.k === "entity") {
+                if (!this.placed(node.left) && !family && !given.missing) { // this.nearest() ?? this
+                    const right = second(), type = this.common(left, right, node), both = this.eitherEntity(left, right, type);
+                    this.namesOne(node.left, left, true);
+                    this.support.add("purrSomeEntity");
+                    return { code: `(purrSomeEntity<${purrType(both)}>(purrWorld, ${this.arm(left, both, node.left)}) ?? ${this.arm(right, both, node.right)})`, type: both };
+                }
+                if (!this.placed(node.left))
+                    throw this.inConstFirst(node.left);
+                asked.push(family ? this.isThere(left, left.type.of, true).code : this.namesOne(node.left, left, true).code);
+            }
+            const right = second();
+            const type = this.common(left, right, node);
+            if (right.optional && !namesNone(type)) {
+                const may = orNone(type, noneOf(right)), there = `(${asked.join(" && ")} ? ${this.coerce(left, may, node.left)} : null)`;
+                return { code: right.code === "null" ? there : `(${there} ?? ${this.coerce(right, may, node.right, STRENGTH["??"])})`, type, optional: noneOf(right) };
+            }
+            if (type.k === "entity") {
+                const both = this.eitherEntity(left, right, type);
+                return { code: `(${asked.join(" && ")} ? ${this.arm(left, both, node.left)} : ${this.arm(right, both, node.right)})`, type: both };
+            }
+            return { code: `(${asked.join(" && ")} ? ${this.operand(left, type, node.left)} : ${this.operand(right, type, node.right)})`, type,
+                rounded: type.k === "float" && isWhole(left) && isWhole(right) };
+        }
+        if (left.filled) {
+            this.typed(node.right, left.type);
+            return { ...left, filled: undefined };
+        }
+        if (!left.optional) {
+            if (this.always(node.left, left.type)) {
+                this.leftOut(node.right, "it never runs");
+                return left;
+            }
+            throw this.neverOther(node.left, left.type, node.operatorToken.getText());
+        }
+        const right = second();
+        if (right.optional && !namesNone(left.type)) {
+            if (right.code === "null")
+                return { ...left, optional: noneOf(right) };
+            const may = orNone(left.type, noneOf(right));
+            if (!may)
+                throw this.mayBeMissing(right, node.right);
+            return { code: `(${this.coerce(left, may, node.left, STRENGTH["??"] + 1)} ?? ${this.coerce(right, may, node.right, STRENGTH["??"])})`, type: left.type, optional: noneOf(right) };
+        }
+        if (left.there)
+            return { code: `(${left.there} ? ${left.code} : ${this.coerce(right, left.type, node.right)})`, type: left.type, ...(left.rounded && isWhole(right) ? { rounded: true } : {}) };
+        if (left.type.k === "int" && right.type.k === "float" && !isWhole(right)) { // this.hp || 0.5
+            this.support.add("purrFloat");
+            return { code: `(purrFloat(${left.code}) ?? ${this.coerce(right, FLOAT, node.right, STRENGTH["??"])})`, type: FLOAT };
+        }
+        return { code: `(${held(left, STRENGTH["??"] + 1)} ?? ${this.coerce(right, left.type, node.right, STRENGTH["??"])})`, type: left.type, ...(left.rounded && isWhole(right) ? { rounded: true } : {}) };
+    }
+    /** `this.name || "none"`, `this.target && this.target.hp`: the one of the two that JavaScript's truth of the first picks, as it is. */
+    eitherIn(node, want) {
+        const { left, right } = node, or = node.operatorToken.kind === ts.SyntaxKind.BarBarToken, whole = this.checker.getTypeAtLocation(node);
+        if (whole.flags & ts.TypeFlags.BooleanLike) {
+            const [first, second] = [left, right].map(e => this.truth(e, this.asItIs(e, BOOL), true));
+            return joined(first, or ? "||" : "&&", second, BOOL);
+        }
+        if (or) {
+            return this.otherwise(node, this.truthy(left, want && valueOf(want)), want); // (Of objects it's written as `??`: rewritten.ts)
+        }
+        const asked = this.asItIs(left, want && valueOf(want)), first = asked.missing ? this.settled(asked, left, true) : asked, { type } = first;
+        const second = (as) => {
+            const then = this.expression(right, want ?? as);
+            if (then.type.k === "void")
+                throw this.refuse("PTS0002", node, `${right.getText()} gives nothing. Call it on a line of its own.`);
+            if (!saysCopies && isKept(then.type))
+                throw this.refuse("PTS0002", node, `&& can't give ${spoken(then.type)}. Use ${left.getText()} ? ${right.getText()} : null.`);
+            return then;
+        };
+        if (!isAsked(type)) {
+            if (!first.optional && !namesNone(type)) { // A list, a vector: it's there
+                const is = this.truth(left, first, true);
+                if (is.code !== "true")
+                    throw this.inConstFirst(left);
+                return second(undefined);
+            }
+            const is = held(this.truth(left, first, true), STRENGTH["?"] + 1), then = second(undefined), none = noneIn(whole) ?? "either";
+            if (namesNone(then.type)) {
+                const nobody = then.type.k === "struct" ? `${then.type.of.name} { }` : "default";
+                return { code: `(${is} ? ${then.type.k === "entity" ? this.arm(then, then.type, right) : this.coerce(then, then.type, right)} : ${nobody})`, type: then.type };
+            }
+            const may = orNone(then.type, none);
+            if (!may)
+                throw this.mayBeMissing({ ...then, optional: none }, node);
+            return { code: `(${is} ? ${this.coerce(then, may, right)} : null)`, type: then.type, optional: none };
+        }
+        if (this.placed(left)) {
+            const is = held(this.truth(left, first, true), STRENGTH["?"] + 1), then = second(type), one = this.oneOf(node, is, [right, then], [left, first], want);
+            return { ...one, code: `(${one.code})`, strength: undefined };
+        }
+        if (first.optional)
+            throw this.inConstFirst(left);
+        const then = this.present(second(type), right), as = this.common(then, first, node);
+        return { code: `(${this.truthOf("purrNo", as)}(${this.operand(first, as, left)}) ?? ${this.coerce(then, as, right, STRENGTH["??"])})`, type: as };
+    }
+    /** What `node` is where JavaScript takes it for true, and none elsewhere: what `||` gives before it looks at its other side. */
+    truthy(node, want) {
+        const at = skipOuter(node), both = ts.isBinaryExpression(at) && at.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? at : null;
+        if (both) { // near && this.hp || 3
+            const is = held(this.condition(both.left), STRENGTH["?"] + 1), then = this.truthy(both.right, want), { type } = then;
+            if (namesNone(type))
+                return { ...then, code: `(${is} ? ${this.coerce(then, type, both.right)} : ${type.k === "struct" ? `${type.of.name} { }` : "default"})`, strength: undefined };
+            const may = orNone(type, "either");
+            if (!may)
+                throw this.mayBeMissing({ ...then, optional: "either" }, node);
+            return { code: `(${is} ? ${this.coerce(then, may, both.right)} : null)`, type, optional: "either", ...(then.rounded ? { rounded: true } : {}) };
+        }
+        if (ts.isBinaryExpression(at) && at.operatorToken.kind === ts.SyntaxKind.BarBarToken) { // near || this.on && 3 || 4
+            const [first, second] = [this.truthy(at.left, want), this.truthy(at.right, want)];
+            if (isAsked(first.type) && sameType(first.type, second.type)) {
+                return { code: `(${held(first, STRENGTH["??"] + 1)} ?? ${second.code})`, type: first.type, optional: "either", ...(first.rounded && second.rounded ? { rounded: true } : {}) };
+            }
+        }
+        const value = this.asItIs(node, want), { type } = value;
+        if (!isAsked(type))
+            return value;
+        // (One found by a call reads as zero where there is none)
+        const given = value.missing?.once ? this.coerce(value.missing.value, type, node) : this.coerce(value, orNone(type, "either"), node);
+        return { code: `${this.truthOf("purrSome", type)}(${given})`, type, optional: "either", ...(value.rounded || value.whole !== undefined ? { rounded: true } : {}) };
+    }
+    /** The function that gives a number, a text, a boolean or an enum's value on where JavaScript takes it for true (`purrSome`), or for false. */
+    truthOf(which, type) {
+        const name = `${which}${type.k === "int" ? "Int" : type.k === "float" ? "Float" : type.k === "text" ? "Text" : type.k === "bool" ? "Bool" : "Enum"}`;
+        this.support.add(name);
+        return isEnum(type) ? `${name}<${purrType(type)}>` : name;
+    }
+    /** One of two values, by `is`: `near ? 3 : this.hp`. */
+    oneOf(node, is, [first, a], [second, b], want) {
+        const type = this.common(a, b, node), strength = STRENGTH["?"];
+        if (!namesNone(type) && (a.optional || b.optional || want?.k === "maybe" && (a.missing || b.missing))) {
+            const may = orNone(type, noneOfEither(a, b));
+            if (!may)
+                throw this.mayBeMissing(a.optional ? a : b, a.optional ? first : second);
+            const code = `${is} ? ${this.coerce(a, may, first)} : ${this.coerce(b, may, second)}`, optional = noneOfEither(a, b);
+            if (a.code === "null" || b.code === "null")
+                return { code, type, strength, optional };
+            this.support.add("purrMay"); // (Purr takes two arms for a `T?` only where one is wanted)
+            return { code: `purrMay<${purrType(type)}>(${code})`, type, optional };
+        }
+        if (type.k === "entity") {
+            const both = this.eitherEntity(a, b, type);
+            return { code: `${is} ? ${this.arm(a, both, first)} : ${this.arm(b, both, second)}`, type: both, strength };
+        }
+        return { code: `${is} ? ${this.operand(a, type, first)} : ${this.operand(b, type, second)}`, type, strength, rounded: inmost(type).k === "float" && isWhole(a) && isWhole(b) };
     }
     /** Whether `node` names a const of a chain that may have found nothing, `const armed = target?.armed`. */
     ofChain(node) {
         const at = skipOuter(node), made = ts.isIdentifier(at) ? this.checker.getSymbolAtLocation(at)?.valueDeclaration : undefined;
         return !!made && ts.isVariableDeclaration(made) && !!made.initializer && ts.isOptionalChain(skipOuter(made.initializer)) && this.maybeUndefined(node);
+    }
+    /** Whether `node` always has a value, here and in TypeScript: `??` never gives its other side, and it is never undefined. */
+    always(node, type) {
+        return this.classes.outside.value(node) !== undefined || alwaysThere(this.checker, this.classes.options, node, type) && !this.classes.nones.unsaid(node);
+    }
+    /** `is`, the answer to what is asked of `node`, once what `node` calls has run: `this.bump() !== undefined` is true, and bumps. */
+    known(node, value, is) {
+        if (this.placed(node))
+            return { code: `${is}`, type: BOOL };
+        this.support.add("purrRan");
+        return { code: `purrRan(${value.code}, ${is})`, type: BOOL };
+    }
+    /** What is wrong with asking whether `node` is `asked` where the match can't answer as TypeScript does, and what to write instead. */
+    neverNone(node, type, asked, equal) {
+        const name = node.getText();
+        if (type.k === "player" && asked === "null")
+            return this.refuse("PTS0002", node, `${name} is ${spoken(type)}, which is never null in simulated code. Use ${name} ${equal} noPlayer.`);
+        return this.refuseUnset(node, type, type.k === "player" ? `${name} is noPlayer when empty, never undefined. Use ${equal} noPlayer.` : `${name} is never ${asked}. Remove the check.`);
+    }
+    /** ...with `node ?? other` and `node ??= other`. */
+    neverOther(node, type, operator) {
+        return this.refuseUnset(node, type, type.k === "player" ? `${node.getText()} is noPlayer when empty, never undefined. Check === noPlayer instead of ${operator}.` : `${operator} doesn't work on ${spoken(type)}. Use an if.`);
+    }
+    /** ...in the words of its declaration where that is what's wrong, or with `else_`. */
+    refuseUnset(node, type, else_) {
+        const unset = this.unsetSaid(node, type), from = this.problems.length, refused = this.refuse("PTS0002", node, unset?.said ?? else_), last = this.problems[from];
+        if (last && unset?.declare)
+            this.problems[from] = { ...last, declare: unset.declare };
+        return refused;
+    }
+    /** What is wrong with asking whether `node` has a value where it's declared as one that has, and nothing gives it one: `hp!: i32`. */
+    unsetSaid(node, type) {
+        const made = unsetAt(this.checker, this.classes.options, node), unsaid = made ? null : this.unsaid(node, type);
+        if (!made)
+            return unsaid;
+        const name = made.name.getText(), as = made.type?.getText() ?? this.checker.typeToString(this.checker.getTypeAtLocation(made));
+        const to = ts.isPropertyDeclaration(made) ? `${name}?: ${as}` : `${name}: ${as} | undefined`;
+        return { said: `${node.getText()} is ${startOf(type)} until it's set, never undefined. Write ${to}.`, ...made.type ? declared(made.name, made.type, to) : {} };
+    }
+    /** ...where a line gives it what may be missing, and its type doesn't say so: `const name: string = this.names[i]!`. */
+    unsaid(node, type) {
+        const none = alwaysThere(this.checker, this.classes.options, node, type) && this.classes.nones.unsaid(node), at = skipOuter(node);
+        if (!none)
+            return null;
+        const made = ts.isCallExpression(at) ? this.checker.getResolvedSignature(at)?.declaration : this.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(at) ? at.name : at)?.valueDeclaration;
+        const given = made?.type, as = given?.getText() ?? this.checker.typeToString(this.checker.getTypeAtLocation(node));
+        const said = `${node.getText()} can't be ${none} by its type. Declare it ${as} | ${none}.`;
+        if (given)
+            return { said, ...declared(given, given, `${ts.isFunctionTypeNode(given) ? `(${as})` : as} | ${none}`) };
+        // (`const first = this.names[0]!`. What a loop or a pattern names takes no type)
+        return { said, ...made && ts.isVariableDeclaration(made) && ts.isIdentifier(made.name) && ts.isVariableStatement(made.parent.parent) ? declared(made.name, made.name, `${made.name.text}: ${as} | ${none}`) : {} };
     }
     /** `left op right` of two values: arithmetic, a comparison, text joined. */
     pair(node, left, right) {
@@ -7760,7 +11484,7 @@ export class Code {
             throw this.refuse("PTS0002", node, `Can't use ${text} on ${kind}. Compare their sizes and entries.`);
         }
         // An enum's value is its number, but beside another of the enum it is compared with
-        const named = left.type.k === "enum" && sameType(left.type, right.type) && (equality || isComparison(op));
+        const named = isEnum(left.type) && sameType(left.type, right.type) && (equality || isComparison(op));
         const a = named ? left : counted(left), b = named ? right : counted(right);
         const leftValue = a.whole !== undefined && b.type.k === "int" ? this.expression(node.left, INT) : a;
         const rightValue = b.whole !== undefined && leftValue.type.k === "int" ? this.expression(node.right, INT) : b;
@@ -7774,7 +11498,7 @@ export class Code {
                 return this.beside(node, leftValue, purr, rightValue, type, BOOL);
             }
             const isEntLike = (t) => t.k === "entity" || t.k === "defined";
-            const wheels = (a, b) => (a.type.k === "wheel" || a.type.k === "agent") && (b.type.k === a.type.k || b.code === "default");
+            const wheels = (a, b) => (a.type.k === "wheel" || isNav(a.type)) && (b.type.k === a.type.k || b.code === "default");
             const same = wheels(leftValue, rightValue) || wheels(rightValue, leftValue) || (leftValue.type.k === "enum" ? sameType(leftValue.type, rightValue.type) : leftValue.type.k === rightValue.type.k)
                 || (isEntLike(leftValue.type) && (isEntLike(rightValue.type) || rightValue.code === "default"))
                 || (isEntLike(rightValue.type) && (isEntLike(leftValue.type) || leftValue.code === "default"));
@@ -7788,7 +11512,7 @@ export class Code {
             return joined(this.present(leftValue, node.left), purr, this.present(rightValue, node.right), BOOL);
         }
         const comparison = isComparison(op);
-        if (comparison && leftValue.type.k === "enum" && sameType(leftValue.type, rightValue.type)) {
+        if (comparison && isEnum(leftValue.type) && sameType(leftValue.type, rightValue.type)) {
             return joined(leftValue, text, rightValue, BOOL);
         }
         if (!isNumber(leftValue.type) || !isNumber(rightValue.type)) {
@@ -7803,8 +11527,12 @@ export class Code {
             return this.beside(node, leftValue, text, rightValue, type, BOOL);
         }
         if (isBitwise(op)) {
-            const bwLeft = left.whole !== undefined ? this.expression(node.left, INT) : leftValue;
-            const bwRight = right.whole !== undefined ? this.expression(node.right, INT) : rightValue;
+            const isCut = /^(?:\||>>)$/.test(text) && ts.isNumericLiteral(skipOuter(node.right)) && this.constNumber(node.right) === 0; // `x | 0`
+            const whole = (value, e, cut) => value.whole !== undefined ? this.expression(e, INT) : value.type.k === "float" && (cut || isRoundedBy(e)) ? this.cut(value, e) : value;
+            const bwLeft = whole(left.whole !== undefined ? left : leftValue, node.left, isCut);
+            if (isCut && leftValue.type.k === "float" && bwLeft.type.k === "int")
+                return bwLeft;
+            const bwRight = whole(right.whole !== undefined ? right : rightValue, node.right, false);
             if (bwLeft.type.k !== "int" || bwRight.type.k !== "int") {
                 throw this.refuse("PTS0002", node, `${text} needs whole numbers. Declare them as i32, like hp: i32.`);
             }
@@ -7816,12 +11544,6 @@ export class Code {
             return { code: `float(${this.operand(leftValue, INT, node.left)}) / ${under}`, type: FLOAT, strength: least,
                 ratio: { over: this.operand(leftValue, INT, node.left, least), under } };
         }
-        if (op === ts.SyntaxKind.PercentToken && type.k !== "int") {
-            const hint = isWhole(leftValue) && isWhole(rightValue)
-                ? "Declare whole-number locals as i32, for example const index: i32 = Math.floor(x)."
-                : WHOLE_REMAINDER;
-            throw this.refuse("PTS0002", node, `% needs two i32 values. ${hint}`);
-        }
         if (![ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken,
             ts.SyntaxKind.PercentToken].includes(op)) {
             throw this.refuse("PTS0002", node.operatorToken, `${text} isn't supported in simulated code`);
@@ -7832,6 +11554,14 @@ export class Code {
             ...(type.k === "float" && wholeResult ? { rounded: true } : {}),
             ...(type.k === "int" && text === "-" ? { less: this.beside(node, leftValue, "<", rightValue, type, BOOL).code } : {}),
         };
+    }
+    /** `value`, a fraction that `|`, `>>` or `~` takes: whole, and round to the other end past 32 bits, as in JavaScript. */
+    cut(value, e) {
+        const { ratio } = value = this.present(value, e);
+        if (ratio)
+            return { code: `${ratio.over} / ${ratio.under}`, type: INT, strength: STRENGTH["/"], number: true }; // (As Math.trunc of two i32s: an f32 would lose some of them)
+        this.support.add("purrCut");
+        return { code: `purrCut(${value.code})`, type: INT, number: true };
     }
     /** `left op right` of two numbers worked in `as`. */
     beside(node, left, op, right, as, type) {
@@ -7862,33 +11592,97 @@ export class Code {
         for (const { missing } of [left, right])
             if (missing?.once)
                 throw this.inConstFirst(missing.once);
+        const strict = !isEither(node.operatorToken.kind);
+        // (A reference that is none reads as one, and is what == takes nothing for)
+        if (!strict && [left, right].every(v => v.type.k === "entity"))
+            return this.pair(node, this.settled(left, node.left), this.settled(right, node.right));
         const is = this.pair(node, left.missing?.value ?? left, right.missing?.value ?? right);
         const a = left.missing ? allOf(left.missing.tests) : null, b = right.missing ? allOf(right.missing.tests) : null;
         if (a && b) {
+            // Both with no value are equal, but for null beside undefined, which only == takes for one
+            const [one, other] = [noneOf(left), noneOf(right)];
+            if (strict && (one === "either" || other === "either")) {
+                throw this.refuse("PTS0002", node, `${(one === "either" ? node.left : node.right).getText()} can be null or undefined, and the match can't tell which. Use ${equal ? "==" : "!="}.`);
+            }
+            if (strict && one !== other) {
+                return equal ? joined(joined(a, "&&", b, BOOL), "&&", is, BOOL) : joined(not({ ...joined(a, "&&", b, BOOL), code: `(${joined(a, "&&", b, BOOL).code})`, strength: undefined }), "||", is, BOOL);
+            }
+            // (Both sides run, whether the other has a value or not: equalOnce)
+            if (!this.steadily(node.left) || !this.steadily(node.right))
+                throw this.inConstFirst(this.steadily(node.left) ? node.right : node.left);
             const none = joined({ code: `(${a.code})`, type: BOOL }, equal ? "==" : "!=", { code: `(${b.code})`, type: BOOL }, BOOL);
             return { code: `${joined(a, "&&", b, BOOL).code} ? ${is.code} : ${none.code}`, type: BOOL, strength: STRENGTH["?"] };
         }
         const there = (a ?? b), late = !this.placed(a ? node.right : node.left);
         const test = equal ? there : not(there), op = equal ? "&&" : "||";
+        if (late && this.handsOn(skipOuter(a ? node.left : node.right)) === "runs")
+            throw this.inConstFirst(a ? node.left : node.right);
         return late ? joined(is, op, test, BOOL) : joined(test, op, is, BOOL);
     }
+    /**
+     * `this.items[this.next()] === 3`, `this.other?.hp === this.next?.bump()`: one that may be missing, where either side has a
+     * call in it. Each side is worked out once and in its turn, and a function of the match's compares what they gave. Null
+     * where chainsEqual does.
+     */
+    equalOnce(node, left, right) {
+        if (this.steadily(node.left) && this.steadily(node.right) || left.missing?.once || right.missing?.once)
+            return null;
+        const strict = !isEither(node.operatorToken.kind), both = (left.missing || left.optional) && (right.missing || right.optional);
+        if (both && strict && (noneOf(left) === "either" || noneOf(right) === "either"))
+            return null;
+        // (`other?.hp === this.next()` asks after both: chainsEqual)
+        if (!both && (left.missing ? this.placed(node.right) || !this.handsOn(skipOuter(node.left)) : right.missing && (this.placed(node.left) || !this.handsOn(skipOuter(node.right)))))
+            return null;
+        if (!strict && [left, right].every(v => v.type.k === "entity"))
+            return null;
+        const whole = (v) => v.type.k === "int" || v.whole !== undefined, number = (v) => isNumber(v.type) || isEnum(v.type);
+        const type = sameType(left.type, right.type) && !(whole(left) && whole(right)) ? left.type
+            : left.type.k === "entity" && right.type.k === "entity" ? { k: "entity", of: null }
+                : isEnum(left.type) && right.whole !== undefined ? left.type : isEnum(right.type) && left.whole !== undefined ? right.type
+                    : number(left) && number(right) ? [left, right].every(v => whole(v) || isEnum(v.type)) ? INT : FLOAT : null;
+        if (!type || !number({ code: "", type }) && !["bool", "text", "player", "entity"].includes(type.k) && !isWordType(type))
+            return null;
+        const given = (v, e) => v.missing ? `(${allOf(v.missing.tests).code} ? ${this.coerce(v.missing.value, type, e, STRENGTH["?"] + 1)} : null)`
+            : !v.optional ? this.coerce(v, type, e) : this.numberOf(v.there ? `(${v.there} ? ${v.code} : null)` : v.code, v.type, type);
+        const [a, b] = [given(left, node.left), given(right, node.right)];
+        // (`default` beside a T? is nothing in Purr, not noPlayer)
+        const one = b === "default" ? [a, b] : a === "default" ? [b, a] : null, same = one ? "purrIs" : both && strict && noneOf(left) !== noneOf(right) ? "purrBoth" : "purrSame";
+        this.support.add(same);
+        const is = { code: `${same}<${purrType(type)}>(${(one ?? [a, b]).join(", ")})`, type: BOOL };
+        return [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(node.operatorToken.kind) ? is : not(is);
+    }
+    /** The code of an `of` that may be missing, as an `as` that may be: an enum's number, a whole number as an f32. */
+    numberOf(code, of, as) {
+        if (isEnum(of) && isNumber(as)) {
+            this.support.add("purrWhole");
+            code = `purrWhole<${purrType(of)}>(${code})`;
+            of = INT;
+        }
+        if (of.k !== "int" || as.k !== "float")
+            return code;
+        this.support.add("purrFloat");
+        return `purrFloat(${code})`;
+    }
     /** `target?.next === undefined`, `target?.next == null` (`either`): of a chain, with nothing on its other side. */
-    chainIsNone(chain, one, equal, nullWritten, either, node) {
+    chainIsNone(value, chain, one, equal, nullWritten, either, node) {
         if (chain.once)
             throw this.inConstFirst(chain.once);
-        const there = allOf(chain.tests), { type } = chain.value, family = type.k === "struct" ? type.of.family : undefined;
+        let there = allOf(chain.tests);
+        const { type } = chain.value, family = type.k === "struct" ? type.of.family : undefined;
         const strict = nullWritten && !(ts.isBinaryExpression(node) && [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(node.operatorToken.kind));
         if (!either || type.k !== "entity" && !family) {
             if (strict) {
                 throw this.refuse("PTS0002", node, `${one.getText()} is undefined where there is no ${this.familyIn(skipOuter(one))}, and never null. Use ${equal ? "===" : "!=="} undefined.`);
             }
-            return equal ? not(there) : there;
+            // (What it calls runs, though only whether there is one is asked)
+            const ran = this.placed(one) ? null : this.known(one, chain.value, !equal);
+            return equal ? ran ? joined(not(there), "||", ran, BOOL) : not(there) : ran ? joined(there, "&&", ran, BOOL) : there;
         }
-        const names = (yes) => family ? this.isThere(chain.value, type.of, yes) : this.namesOne(one, chain.value, yes);
+        const names = (of, yes) => family ? this.isThere(of, type.of, yes) : this.namesOne(one, of, yes);
         // == null is of a chain that finds nothing too, which reads as none
         if (!strict)
-            return names(!equal);
-        return equal ? joined(there, "&&", names(false), BOOL) : joined(not(there), "||", names(true), BOOL);
+            return names(value, !equal);
+        return equal ? joined(there, "&&", names(chain.value, false), BOOL) : joined(not(there), "||", names(chain.value, true), BOOL);
     }
     prefix(node, want) {
         if (node.operator === ts.SyntaxKind.ExclamationToken) {
@@ -7896,7 +11690,8 @@ export class Code {
             if (ts.isBinaryExpression(under) && (under.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || under.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
                 return not(this.condition(node.operand));
             }
-            return this.truth(node.operand, this.expression(node.operand, BOOL), false);
+            const has = this.hasMethod(node.operand);
+            return has ? not(has) : this.truth(node.operand, this.asItIs(node.operand, BOOL), false);
         }
         if (node.operator === ts.SyntaxKind.MinusToken) {
             if (ts.isNumericLiteral(node.operand))
@@ -7906,19 +11701,114 @@ export class Code {
                 throw this.mayBeUndefined(node.operand);
             if (isNumber(value.type) || isVector(value.type)) {
                 const code = held(value, STRENGTH["!"]);
-                return { code: code.startsWith("-") ? `-(${code})` : `-${code}`, type: value.type, strength: STRENGTH["!"] };
+                return { code: code.startsWith("-") ? `-(${code})` : `-${code}`, type: value.type, strength: STRENGTH["!"], ...(value.type.k === "float" && isWhole(value) ? { rounded: true } : {}) };
             }
             throw this.refuse("PTS0002", node, `- needs a number, and this is ${spoken(value.type)}`);
         }
         if (node.operator === ts.SyntaxKind.PlusToken)
             return this.numeric(node.operand, want);
         if (node.operator === ts.SyntaxKind.TildeToken) {
-            const value = counted(this.expression(node.operand, INT));
+            const twice = skipOuter(node.operand); // `~~x`
+            const cut = ts.isPrefixUnaryExpression(twice) && twice.operator === ts.SyntaxKind.TildeToken ? counted(this.expression(twice.operand, INT)) : null;
+            if (cut?.type.k === "float")
+                return this.cut(cut, twice.operand);
+            let value = counted(this.expression(node.operand, INT));
+            if (value.type.k === "float" && isRoundedBy(node.operand))
+                value = this.cut(value, node.operand);
             if (value.type.k !== "int")
                 throw this.refuse("PTS0002", node, "~ needs a whole number. Declare it as i32.");
             return { code: `~${held(this.present(value, node.operand), STRENGTH["!"])}`, type: INT, strength: STRENGTH["!"] };
         }
-        throw this.refuse("PTS0002", node, "Put ++ and -- on their own line in simulated code");
+        return this.stepped(node);
+    }
+    /** `items[i++]`, `--this.lives`: Purr's own, which reads and writes in its turn, left to right as in TypeScript. */
+    stepped(node) {
+        const text = node.operator === ts.SyntaxKind.PlusPlusToken ? "++" : "--", first = ts.isPrefixUnaryExpression(node), at = skipOuter(node.operand);
+        if (ts.isElementAccessExpression(at) && this.acts(at.argumentExpression))
+            this.heldBefore(at.expression, [at.argumentExpression]);
+        const place = this.writtenIn(node, node.operand), { type } = place;
+        if (!isNumber(type))
+            throw this.refuse("PTS0002", node, `${text} only works on numbers, and this is ${spoken(type)}.`);
+        const was = this.expression(node.operand), rounded = was.rounded ? { rounded: true } : {};
+        if (place.kind === "plain")
+            return { code: first ? `${text}${place.code}` : `${place.code}${text}`, type, strength: STRENGTH[first ? "!" : "."], ...rounded };
+        const now = this.setIn(place, `${was.code} ${text[0]} 1`);
+        if (!first)
+            this.support.add("purrWas");
+        return { code: first ? now : `purrWas(${was.code}, ${now})`, type, ...rounded };
+    }
+    /** `if ((this.best = this.next()) > 0)`, `this.vx = this.vy = 0`: the place first, then the value, which is what it gives. */
+    assignedIn(node) {
+        const { left, right } = node, operator = node.operatorToken.getText(), place = this.writtenIn(node, left), { type } = place;
+        if (operator === "??=" || operator === "||=" || operator === "&&=")
+            return this.settledIn(node, operator, place);
+        const text = operator === "+=" && type.k === "text", value = text ? this.joinedOn(right, type) : this.expression(right, type);
+        if (operator === "=") {
+            return this.read(node, { code: this.setIn(place, type.k === "entity" ? this.arm(value, type, right) : this.coerce(value, type, right)), type, ...(type.k === "float" && isWhole(value) ? { rounded: true } : {}) });
+        }
+        const by = text ? this.asText(value, right).code : this.changeBy(left, operator, right, type, value, node);
+        if (operator === "**=")
+            return { code: this.setIn(place, `Math.Pow(${this.expression(left).code}, ${by})`), type };
+        return { code: this.setIn(place, `${this.expression(left).code} ${operator.slice(0, -1)} (${by})`), type };
+    }
+    /** `const n = (this.n ||= this.next())`: what is there, or what is put there where that is asked for, which alone works it out. */
+    settledIn(node, operator, place) {
+        const { left, right } = node, { type } = place;
+        if (type.k === "maybe")
+            throw this.refuse("PTS0002", node, "Put this assignment on its own line in simulated code");
+        const was = this.expression(left);
+        if (operator === "??=") {
+            if (!this.always(left, type))
+                throw this.neverOther(left, type, "??=");
+            this.leftOut(right, "it never runs");
+            this.effects?.excuse(node);
+            return was;
+        }
+        const is = held(this.truth(left, this.asItIs(left), true), STRENGTH["?"] + 1), value = this.expression(right, type), set = this.setIn(place, this.coerce(value, type, right));
+        return { code: `(${is} ? ${operator === "||=" ? `${was.code} : ${set}` : `${set} : ${was.code}`})`, type, ...(was.rounded && isWhole(value) ? { rounded: true } : {}) };
+    }
+    /** What gives `value` and has `place` have it by then. */
+    setIn(place, value) {
+        const own = place.kind === "plain" && place.type.k === "maybe" ? /^(\w+)\.(\w+)$/.exec(place.code) : null;
+        if (own) { // Purr hands no `T?` field over to be changed, so what has it is
+            const of = this.plain?.name ?? this.owner.name, name = this.classes.functions.of(`purrSet_own_${of}_${own[2]}`, `purrSet own ${of}.${own[2]}`);
+            this.customSupport.set(name, setsOwnField(name, of, own[2], purrType(place.type)));
+            return `${name}(${own[1]}, ${value})`;
+        }
+        if (place.kind === "plain") {
+            const set = place.in ? "purrSetAt" : place.type.k === "maybe" ? "purrSetMaybe" : "purrSet";
+            this.support.add(set);
+            return `${set}<${purrType(valueOf(place.type))}>(${place.in ? `${place.in.list}, ${place.in.at}` : place.code}, ${value})`;
+        }
+        const { component, field } = place, name = this.classes.functions.of(`purrSet_${component}_${field.replaceAll(".", "_")}`, `purrSet ${component}.${field}`);
+        this.customSupport.set(name, setsField(name, component, field, purrType(place.type)));
+        return `${name}(purrWorld, ${place.entity}, ${value})`;
+    }
+    /** The place that `node`, a part of a line, writes. What more than that an assignment's own line does is left to one. */
+    writtenIn(node, at) {
+        const alone = () => this.refuse("PTS0002", node, ts.isBinaryExpression(node) ? "Put this assignment on its own line in simulated code" : "Put ++ and -- on their own line in simulated code");
+        const place = skipOuter(at), given = ts.isBinaryExpression(node) ? node : null, only = given?.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+        const on = ts.isPropertyAccessExpression(place) || ts.isElementAccessExpression(place) ? skipOuter(place.expression) : null;
+        this.ownParameter(place);
+        if (!on && !ts.isIdentifier(place) || on && ts.isPropertyAccessExpression(place)
+            && (place.name.text === "length" || this.navOf(on) || this.isWheel(on) || ts.isPropertyAccessExpression(on) && this.isWheel(skipOuter(on.expression)) || this.classes.parenting && ["position", "rotation"].includes(place.name.text)
+                || ts.isIdentifier(on) && ownName(this.checker, this.checker.getSymbolAtLocation(on)) === "Match"))
+            throw alone();
+        if (!only && given && on && !this.placed(place) && this.first(node))
+            this.holdStill(place); // const n = this.rows[this.next()] ||= 9
+        const target = only ? this.place(at) : this.target(at), edit = target.kind === "edit" ? target : null;
+        if (given && target.element && (!target.in || target.in.list.includes("[")))
+            throw alone(); // (A `++` is Purr's own, there too)
+        if (target.guard || target.not || target.asLong || target.set || !VALUES.has(valueOf(target.type).k) && !(saysCopies && KEPT.has(valueOf(target.type).k)) || edit && !(/^\w+$/.test(edit.component) && /^[\w.]+$/.test(edit.field)))
+            throw alone();
+        if (target.kind === "plain" && target.type.k === "maybe" && on && (on.kind !== ts.SyntaxKind.ThisKeyword || !this.plain && this.instanceField(this.owner, place.name.text, place).owner !== this.owner))
+            throw alone();
+        // (What it was is read beside it, which finds the place again)
+        if (!only && (given || edit) && !this.placed(place))
+            throw alone();
+        if (given && on)
+            this.staysDuring(on, [given.right], true);
+        return target;
     }
     /** The type two numbers are worked in: i32 when both are (or an i32 with an integer literal), f32 otherwise. */
     arith(a, b) {
@@ -7933,7 +11823,7 @@ export class Code {
             [a, b] = [counted(a), counted(b)];
         if (isNumber(a.type) && isNumber(b.type))
             return this.arith(a, b);
-        const nothing = (of, other) => (["entity", "defined", "rayHit", "wheel", "agent"].includes(of.type.k) || of.type.k === "struct" && !!of.type.of.family)
+        const nothing = (of, other) => (["entity", "defined", "rayHit", "wheel", "agent", "obstacle", "link"].includes(of.type.k) || of.type.k === "struct" && !!of.type.of.family)
             && other.code === "default";
         if (nothing(a, b))
             return a.type;
@@ -7952,15 +11842,15 @@ export class Code {
             return { k: "entity", of: null };
         return this.tree.isUnder(a.type.of, b.type.of) ? b.type : a.type;
     }
-    /** One of two references as `type`. A system's own `this` is any entity in Purr, so its class is said: `Entity<Hero>(this)`. */
+    /** One of two references as `type`. A system's own `this` is any entity in Purr, as one just made is, so its class is said: `Entity<Hero>(this)`. */
     arm(value, type, node) {
-        if (type.of && /^\(*this\)*$/.test(value.code))
+        if (type.of && /^(?:\(*this\)*$|Spawn\()/.test(value.code))
             return `Entity<${type.of.name}>(${this.coerce(value, { k: "entity", of: null }, node)})`;
         return this.coerce(value, type, node);
     }
     /** A value that may be missing used as a value: what to write instead. */
     mayBeMissing(value, node) {
-        if (value.optional === "null") {
+        if (value.optional === "ray") {
             // The fix, in the developer's own line: `const p = <it>; if (p) <the line, with p in its place>`
             const text = node.getText();
             const named = ts.isIdentifier(skipOuter(node)) ? text : "p";
@@ -7975,11 +11865,12 @@ export class Code {
                 `from it or runs level with it). Check it first: ${declare}if (${named}) ${use}${use.endsWith(";") ? "" : ";"} ` +
                 `Or give a fallback: ${text} ?? Vec3.zero`);
         }
-        return this.refuse("PTS0002", node, `This may be undefined. Use ${node.getText()} ?? fallback, or check !== undefined first.`);
+        const none = noneOf(value);
+        return this.refuse("PTS0002", node, `This can be ${none === "undefined" ? "undefined" : "null"}. Add ?? with a fallback, or check ${asks(none, false)} first.`);
     }
     /** A value where a number of `type` is: an i32 in an f32's place as it is (Purr widens it). */
     operand(value, type, node, least = STRENGTH["?"]) {
-        if (value.optional && isNumber(type))
+        if (value.optional && !namesNone(type))
             throw this.mayBeMissing(value, node);
         value = this.settled(value, node);
         if (isNumber(type))
@@ -7996,6 +11887,12 @@ export class Code {
     }
     /** A value given to a place of `type` (a variable, a field, a parameter): said where it can't be. `least`: how tight the place needs it. */
     coerce(value, type, node, least = STRENGTH["?"]) {
+        if (type.k === "maybe")
+            return this.orNothing(value, type, node, least);
+        if (value.optional && namesNone(type)) { // A reference that names nothing is what the match has for none
+            const none = value.type.k === "struct" ? `${value.type.of.name} { }` : "default";
+            value = { code: value.there ? `(${value.there} ? ${value.code} : ${none})` : `(${held(value, STRENGTH["??"] + 1)} ?? ${none})`, type: value.type };
+        }
         if (value.optional)
             throw this.mayBeMissing(value, node);
         value = this.settled(value, node);
@@ -8015,11 +11912,19 @@ export class Code {
                 return word;
             throw this.refuse("PTS0001", node, `Expected ${wordsOf(type).list}, got ${spoken(value.type)}`);
         }
+        // A link itself, where a link's settings go: those it has now
+        if (type.k === "linkSettings" && value.type.k === "link") {
+            this.needs.world = Math.max(this.needs.world, 1);
+            return `purrWorld.Get<${LINK_PART.component}>(${value.code}).info`;
+        }
+        const own = ownEnum(type);
+        if (own && value.type.k !== type.k)
+            throw this.refuse("PTS0001", node, `Expected one of ${own.said}'s names (${ownEnumNames(own)}), got ${spoken(value.type)}`);
         if (type.k === "rayHit" && value.code === "default")
             return "default";
         if (type.k === "struct" && type.of.family && value.code === "default")
             return `${type.of.name} { }`;
-        if ((type.k === "defined" || type.k === "wheel" || type.k === "agent") && value.code === "default")
+        if ((type.k === "defined" || type.k === "wheel" || isNav(type)) && value.code === "default")
             return "default";
         if (type.k === "int") {
             if (value.type.k === "int")
@@ -8030,13 +11935,24 @@ export class Code {
                 return `int(${value.code})`;
             if (value.type.k === "float") {
                 // A variable: it can be declared whole, which says what it holds where it's made
-                const named = ts.isIdentifier(node) && this.find(node.text) ? node.text : null;
+                const named = ts.isIdentifier(node) && !/^given\d+$/.test(node.text) && this.find(node.text) ? node.text : null;
                 throw this.refuse("PTS0005", node, `${node.getText()} may be a fraction, and an i32 is needed. Use Math.trunc(${node.getText()}), or floor, round or ceil` +
                     (named ? `, or make ${named} an i32 where it's declared (let ${named}: i32)` : "") + ".");
             }
         }
         if (type.k === "float" && isNumber(value.type))
             return value.whole !== undefined ? floatText(value.whole) : value.code;
+        // A list of i32s where one of f32s goes, and one of f32s that are all whole where one of i32s does
+        if (type.k === "list" && value.type.k === "list") {
+            const [to, from] = [type, value.type].map(inmost), as = to.k === "float" && from.k === "int" ? "purrFloats" : to.k === "int" && from.k === "float" && value.rounded ? "purrInts" : null;
+            if (as && depth(type) === depth(value.type)) {
+                this.support.add(as);
+                const each = (of, t, n) => t.of.k === "list" ? `${of}.Select<${purrType(t.of)}>(purrRow${n}) { return ${each(`purrRow${n}`, t.of, n + 1)}; }` : `${as}(${of})`;
+                return each(held(value, STRENGTH["."]), type, 1);
+            }
+        }
+        if (type.k === "struct" && type.of !== (value.type.k === "struct" ? value.type.of : null))
+            this.givenAs(type, value, node);
         if (type.k === "entity" && value.type.k === "defined") {
             if (!type.of)
                 return value.code;
@@ -8055,6 +11971,11 @@ export class Code {
                 return `Entity<${type.of.name}>(${value.code})`;
             throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
         }
+        if (type.k === "struct" && value.type.k === "struct" && type.of !== value.type.of) {
+            const part = this.cutTo(value, value.type.of, type.of, node);
+            if (part)
+                return part;
+        }
         if ((type.k === "list" || type.k === "map" || type.k === "set" || type.k === "enum" || type.k === "struct" || type.k === "rayHit" || type.k === "shared") && value.type.k === type.k && !sameType(type, value.type)) {
             throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
         }
@@ -8065,6 +11986,32 @@ export class Code {
             throw this.refuse("PTS0001", node, `Expected { ${fields.join(", ")} }, got ${spoken(value.type)}. Write { ${fields.map(f => f + ": ...").join(", ")} } here.`);
         }
         throw this.refuse("PTS0001", node, `Expected ${spoken(type)}, got ${spoken(value.type)}`);
+    }
+    /** Says what stops `value`, an object of a class, from being read as what the interface `type` asks for (given-as.ts). */
+    givenAs(type, value, node) {
+        const call = node.parent;
+        if (!ts.isCallExpression(call) || !call.arguments.includes(node))
+            return;
+        const given = this.ctx.helpers.given.of(call, node);
+        if (!given || "names" in given)
+            return;
+        if (given.why === "again")
+            throw this.inConstFirst(node);
+        const said = node.getText();
+        if (given.why === "later")
+            throw this.refuse("PTS0002", node, `${given.by.getText()} changes ${said} after it's given. Do it on a line before: const first = ${given.by.getText()};`);
+        const name = given.to.name.getText(), is = spoken(value.type), cls = this.checker.getTypeAtLocation(node).getSymbol().name;
+        throw this.refuse("PTS0001", node, `${call.expression.getText()} does more than read ${name}, so it can't take ${is} as ${spoken(type)}. Declare it as ${name}: ${cls}.`);
+    }
+    /** The `to` in `value`, a `from` with every field that one has (`interface Gun extends Item`): null where it hasn't. */
+    cutTo(value, from, to, node) {
+        const has = to.fields.every(f => from.fields.some(g => g.name === f.name && sameType(g.type, f.type) && maySkip(g.node) === maySkip(f.node)));
+        if (!has || from.family || to.family || from.plain || to.plain)
+            return null;
+        if (!this.steadily(node))
+            throw this.inConstFirst(node);
+        const of = held(value, STRENGTH["."]);
+        return `${to.name} { ${to.fields.map(f => `${purrWord(f.name)} = ${of}.${purrWord(f.name)}`).join(", ")} }`;
     }
     // ---------------------------------------------------------------------------------------------------- names
     self() {
@@ -8122,23 +12069,24 @@ export class Code {
         return undefined;
     }
     checkName(name, at) {
-        if (/^purr[A-Z0-9_]/.test(name)) {
+        if (RESERVED.test(name)) {
             throw this.refuse("PTS0006", at, `Rename ${name}. Names that start with purr and a capital letter are reserved.`);
         }
-        if (this.find(name)) {
-            throw this.refuse("PTS0002", at, `${name} is already declared in an outer scope. Rename one.`);
-        }
+        // (One around it is another variable, but for a component's, which the match's own code names too)
+        if (this.scopes[this.scopes.length - 1].has(name) || this.find(name)?.componentParam)
+            throw this.twice(name, at);
+    }
+    twice(name, at) {
+        return this.refuse("PTS0002", at, `${name} is already declared in an outer scope. Rename one.`);
     }
     declare(name, type, at, rounded = false, given = false, componentParam, optional = false) {
         this.checkName(name, at);
+        // Purr has one variable of a name at a time, and an input's Sample writes its fields by their bare names: one of the same name would hide it
+        const taken = (n) => this.isInput && this.method.owner.fields.some(f => f.purr === n)
+            || this.scopes.some(scope => [...scope.values()].some(l => l.purr === n || l.purr === `purrOwn_${n}`));
         let purr = purrLocal(name, this.classes.all);
-        // An input's Sample writes its fields by their bare names: a local of the same name would hide one
-        if (this.isInput) {
-            const taken = (n) => this.method.owner.fields.some(f => f.purr === n)
-                || this.scopes.some(scope => [...scope.values()].some(l => l.purr === n));
-            while (taken(purr))
-                purr += "_";
-        }
+        for (let i = 2; taken(purr); i++)
+            purr = this.isInput ? `${purr}_` : purrLocal(`${name}${/\d$/.test(name) ? "_" : ""}${i}`, this.classes.all);
         this.scopes[this.scopes.length - 1].set(name, {
             purr, type, ...(rounded ? { rounded } : {}), ...(given ? { given } : {}),
             ...(componentParam ? { componentParam } : {}), ...(optional ? { optional } : {}),
@@ -8152,7 +12100,8 @@ export class Code {
             const use = also ? this.ctx.helpers.pageUse(this.method, node) : null;
             if (use && !use.plain) {
                 code = "PTS0003";
-                message = `${this.method.name} ${use.said}, which belongs to the page, and it also ${also}. Put the page's part in View(() => ...), or in a method of its own.`;
+                message = this.method.begins ? constructorCant(use, this.method.owner.name) : use.local && !use.local.sets && (use.local.holds.kind === "device" || use.local.holds.own) ? notInMatch(this.method.name, use.local.name, use.local.holds)
+                    : `${this.method.name} ${use.said}, which belongs to the page, and it also ${also}. Put the page's part in View(() => ...), or in a method of its own.`;
             }
         }
         if (!this.unknown.size || !this.ofUnknown(node))
@@ -8167,12 +12116,113 @@ export class Code {
         return uses(node);
     }
 }
-function isAssignment(kind) {
-    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+/** `to` for what is written from `from` to the end of `end`, as what a declaration has to be (Problem.declare). */
+function declared(from, end, to) {
+    const file = from.getSourceFile(), start = from.getStart(file), { line, character } = file.getLineAndCharacterOfPosition(start);
+    return file.isDeclarationFile ? {} : { declare: { file: file.fileName, line: line + 1, column: character + 1, from: file.text.slice(start, end.end), to } };
+}
+/** The methods that each simulated object has, which a call by their names runs. */
+const SIMULATEDS = new Set(["destroy", "snap", "send", "setParent", "giveOwnership", "removeOwnership"]);
+/** What to write for a list JavaScript's Array would make: `new Array(4)`, `Array(4).fill(0)`, `Array.from(...)`. */
+function noArray(written) {
+    return `${written} doesn't work here. Push each item to [] in a loop.`;
+}
+/** What to write for a `findAll()` outside a loop's head. `gathers`: whether a list can hold what it finds. */
+function loopedOver(name, node, gathers = false) {
+    const each = `for (const one of ${name}.findAll())`, on = node.parent, asked = ts.isPropertyAccessExpression(on) ? on.name.text : "";
+    return `${name}.findAll() only works in a loop. ` + (asked === "length" ? `Count them: let count = 0; ${each} count++;`
+        : gathers && (asked || ts.isSpreadElement(on)) ? `Gather them first: const all: ${name}[] = []; ${each} all.push(one);`
+            : `Write ${each}`);
+}
+/** What a list has, or the lists in it: the i32 of `i32[][]`. */
+function inmost(type) {
+    while (type.k === "list")
+        type = type.of;
+    return type;
+}
+/** How many lists in each other `type` is. */
+function depth(type) {
+    return type.k === "list" ? 1 + depth(type.of) : 0;
+}
+/** Whether `type` is a list of what TypeScript has one of in two places: of structs, of lists. */
+function hasObjects(type) {
+    return type.k === "list" && (type.of.k === "struct" || type.of.k === "list");
+}
+/** Whether `list` has an item at `at`. */
+function inList({ code, count = `${code}.count` }, at) {
+    if (/[?&|^<>=]/.test(at))
+        at = `(${at})`; // (What is held together less than a comparison is)
+    return /^\d+$/.test(at) ? `(${count} > ${at})` : `(${at} >= 0 && ${at} < ${count})`;
+}
+/** Whether `node` is asked for whether it has a value: `if (slot)`, `slot === undefined`, `slot ?? other`, `slot?.count`. */
+function asksWhether(node) {
+    if (asksBefore(node))
+        return true;
+    while (ts.isParenthesizedExpression(node.parent))
+        node = node.parent;
+    const up = node.parent;
+    if (ts.isPrefixUnaryExpression(up))
+        return up.operator === ts.SyntaxKind.ExclamationToken;
+    if (ts.isIfStatement(up) || ts.isWhileStatement(up) || ts.isDoStatement(up))
+        return up.expression === node;
+    if (ts.isConditionalExpression(up) || ts.isForStatement(up))
+        return up.condition === node;
+    if (!ts.isBinaryExpression(up))
+        return false;
+    const op = up.operatorToken.kind;
+    return op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken || (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.QuestionQuestionEqualsToken) && up.left === node
+        || isEquality(op) && !!nothing(up.left === node ? up.right : up.left);
+}
+/** What a constructor can't do with the page's, `uses document`, and where to do it. */
+function constructorCant({ said, local }, cls) {
+    const [, does, what] = /^(\w+?)s (.*)$/s.exec(said.replace(/ \([^()]*:\d+\)$/, "").replace(/, a @local field$/, "")) ?? ["", "use", said];
+    const where = !local ? "in a @view" : local.declared ? "where it's declared" : `in ${madeIn(local.holds, cls)}`;
+    if (local?.sets && what === local.name)
+        return `A constructor can't set ${what}, it's this machine's. Set it ${where}.`;
+    if (local && what === local.name)
+        return `A constructor can't use ${what}, it's this machine's. ${instead(local.holds, `Use it ${where}.`)}`;
+    return `A constructor can't ${does} ${what}. ${does[0].toUpperCase()}${does.slice(1)} it ${where}.`;
+}
+/** Whether a list's method `name` sorts it: `sort`, `toSorted`. The others turn it round. */
+function sorts(name) {
+    return name === "sort" || name === "toSorted";
+}
+/** `node` without the `!`s that say it has a value: in `this.best! ?? 3` it's asked for it all the same. */
+function unsaid(node) {
+    let at = node;
+    while (ts.isParenthesizedExpression(at))
+        at = at.expression;
+    return ts.isNonNullExpression(at) ? unsaid(at.expression) : node;
+}
+/** Whether `node` is asked for which of true, false and nothing it is: `armed === false`, `armed ?? true`. */
+function asksWhich(node) {
+    while (ts.isParenthesizedExpression(node.parent))
+        node = node.parent;
+    const up = node.parent, op = ts.isBinaryExpression(up) ? up.operatorToken.kind : undefined;
+    return op !== undefined && (isEquality(op) || (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.QuestionQuestionEqualsToken) && up.left === node);
+}
+/** Whether `node` is what a `?.` asks about: `this.path` of `this.path?.length`. */
+function asksBefore(node) {
+    while (ts.isParenthesizedExpression(node.parent))
+        node = node.parent;
+    const up = node.parent;
+    return (ts.isPropertyAccessExpression(up) || ts.isElementAccessExpression(up)) && up.expression === node && !!up.questionDotToken;
+}
+/** `a ?? b`, `a || b` and `a && b`, which are one of the two. */
+function isEitherOf(node) {
+    return ts.isBinaryExpression(node) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(node.operatorToken.kind);
+}
+/** Whether a struct's field has only whole numbers, by what all that make one give it (objects.ts). */
+function saysWhole(field) {
+    return ts.isPropertySignature(field) && isSaidWhole(field.type);
+}
+/** Whether an object may be written without the field `node`: `aim?: Vec3`. */
+export function maySkip(node) {
+    return (ts.isPropertySignature(node) || ts.isPropertyDeclaration(node) || ts.isParameter(node)) && !!node.questionToken;
 }
 /** An enum's value as the number it is, and any other as it is. */
 function counted(value) {
-    return value.type.k === "enum" && !value.optional ? { code: `int(${value.code})`, type: INT, missing: value.missing } : value;
+    return isEnum(value.type) && !value.optional ? { code: `int(${value.code})`, type: INT, missing: value.missing } : value;
 }
 function isNumber(type) {
     return type.k === "float" || type.k === "int";
@@ -8197,6 +12247,8 @@ function opMethod(op) {
 export function floatText(value) {
     if (Object.is(value, -0))
         return "-0.0";
+    if (Math.abs(value) === Infinity)
+        return value > 0 ? "3.4028235e38" : "-3.4028235e38"; // The largest float, as in simulated C#
     let text = String(value);
     // Large integers already have an exponent. toFixed preserves it, and appending .0 would corrupt it.
     if (/e\+/i.test(text))
@@ -8236,6 +12288,7 @@ export function purrText(text) {
 /** A type's zero as Purr writes it, for an element of a list written out. */
 export function zeroOf(type) {
     switch (type.k) {
+        case "maybe": return "null";
         case "int": return "0";
         case "float": return "0.0";
         case "bool": return "false";
@@ -8243,9 +12296,48 @@ export function zeroOf(type) {
         default: return "default";
     }
 }
+/** ...as a value that is there, where a place may have none and `default` would say that: null where Purr has no such words. */
+export function typedZero(type) {
+    switch (type.k) {
+        case "vec2": return "float2(0, 0)";
+        case "vec3": return "float3(0, 0, 0)";
+        case "int3": return "int3(0, 0, 0)";
+        case "list":
+        case "map":
+        case "set": return "[]";
+        case "struct":
+        case "shared":
+        case "geoMesh":
+        case "geoBounds": return `${purrType(type)} { }`;
+        default: return zeroOf(type) === "default" ? null : zeroOf(type);
+    }
+}
 /** Functions the lowering's code calls where TypeScript's meaning takes more than one of Purr's: written once. */
 export const SUPPORT = {
+    // A type's zero where `default` would say there is no value
+    purrZero: ["T purrZero<T>() { return default; }"],
+    purrTextOr: ['string purrTextOr<T>(T? x, string none) { return x == null ? none : $"{x!}"; }'],
+    // What a list has at a place that takes a call to work out. The place comes first, unless the list takes one too
+    purrAt: ["T? purrAt<T>(int at, List<T> list) { return at >= 0 && at < list.count ? list[at] : null; }"],
+    purrItemOf: ["T purrItemOf<T>(List<T> list, int at) { return list[at]; }"],
+    purrAtOf: ["T? purrAtOf<T>(List<T> list, int at) { return at >= 0 && at < list.count ? list[at] : null; }"],
+    // === of what may be missing: nothing is equal to nothing alone
+    purrRan: ["bool purrRan<T>(T ran, bool answer) { return answer; }"],
+    purrSame: ["bool purrSame<T>(T? a, T? b) { return a == null || b == null ? (a == null) == (b == null) : a! == b!; }"],
+    purrBoth: ["bool purrBoth<T>(T? a, T? b) { return a != null && b != null && a! == b!; }"],
+    purrIs: ["bool purrIs<T>(T? a, T b) { return a != null && a! == b; }"],
+    purrWhole: ["int? purrWhole<T>(T? x) { return x == null ? null : int(x!); }"],
+    purrFloat: ["float? purrFloat(int? x) { return x == null ? null : float(x!); }"],
+    // `x | 0`
+    purrCut: ["int purrCut(float x) { return Math.Abs(x) < 2147483648.0 ? int(x) : int(long(x % 4294967296.0)); }"],
+    // A number in a condition: 0 is false, and so is NaN, which is equal to nothing
+    purrTrue: ["bool purrTrue(float x) { return x != 0.0 && x == x; }"],
+    ...WRITES_SUPPORT,
+    ...TRUTH_SUPPORT,
     ...WHEEL_SUPPORT,
+    ...OBSTACLE_SUPPORT,
+    ...LINK_SUPPORT,
+    ...THREE_SUPPORT,
     // The page's camera (PurrPageCamera, written by the page each frame) asked about a place on the screen: in clip
     // space z goes from -1 at the near plane to 1 at the far one, as WebGL's and Three.js's
     purrRay: [
@@ -8377,13 +12469,118 @@ export const SUPPORT = {
         "    return text.Substring(from, Math.Max(to - from, 0));",
         "}",
     ],
+    purrSplit: [
+        "/// TypeScript's text.split(by): each character where `by` is empty.",
+        "List<string> purrSplit(string text, string by)",
+        "{",
+        "    if (by != \"\") return text.Split(by);",
+        "    mut List<string> all = [];",
+        "    foreach (var c in text) all.Add(\"\" + c);",
+        "    return all;",
+        "}",
+    ],
+    purrPadding: [
+        "/// What goes beside `text` to have `width` characters.",
+        "string purrPadding(string text, int width, string fill)",
+        "{",
+        "    int more = width - text.length;",
+        "    return more <= 0 || fill == \"\" ? \"\" : fill.Repeat(more / fill.length + 1).Substring(0, more);",
+        "}",
+    ],
+    purrPadStart: ["string purrPadStart(string text, int width, string fill) { return purrPadding(text, width, fill) + text; }"],
+    purrPadEnd: ["string purrPadEnd(string text, int width, string fill) { return text + purrPadding(text, width, fill); }"],
+    purrPlaces: [
+        "/// 0, 1 and on to count - 1, as TypeScript's Array(count).keys().",
+        "List<int> purrPlaces(int count)",
+        "{",
+        "    mut List<int> all = [];",
+        "    for (mut int i = 0; i < count; i++) all.Add(i);",
+        "    return all;",
+        "}",
+    ],
+    purrNoNames: ["List<string> purrNoNames() { return []; }"],
+    purrLetter: ['string? purrLetter(string text, int at) { return at >= 0 && at < text.length ? "" + text[at] : null; }'],
+    purrLetters: [
+        "/// The characters that TypeScript's for (const c of text) goes over.",
+        "List<string> purrLetters(string text)",
+        "{",
+        "    mut List<string> all = [];",
+        '    for (mut int i = 0; i < text.length; i++) all.Add("" + text[i]);',
+        "    return all;",
+        "}",
+    ],
+    purrFlat: [
+        "/// The items of every list in `lists`, in one.",
+        "List<purrItem> purrFlat<purrItem>(List<List<purrItem>> lists)",
+        "{",
+        "    mut List<purrItem> all = [];",
+        "    foreach (List<purrItem> one in lists) foreach (purrItem item in one) all.Add(item);",
+        "    return all;",
+        "}",
+    ],
+    purrSlice: [
+        "/// TypeScript's all.slice(start, end): a start or an end under 0 counts from the end.",
+        "List<purrItem> purrSlice<purrItem>(int start, int end, List<purrItem> all)",
+        "{",
+        "    int count = all.count;",
+        "    int from = start < 0 ? Math.Max(count + start, 0) : start;",
+        "    int to = end < 0 ? count + end : Math.Min(end, count);",
+        "    mut List<purrItem> some = [];",
+        "    for (mut int i = from; i < to; i++) some.Add(all[i]);",
+        "    return some;",
+        "}",
+    ],
+    purrJoinText: [
+        "/// TypeScript's all.join(between).",
+        "string purrJoinText(string between, List<string> all)",
+        "{",
+        '    mut string text = "";',
+        "    for (mut int i = 0; i < all.count; i++) text = i == 0 ? all[i] : text + between + all[i];",
+        "    return text;",
+        "}",
+    ],
     purrJoined: [
         "/// TypeScript's [...all, ...more].",
         "List<purrItem> purrJoined<purrItem>(List<purrItem> all, List<purrItem> more)",
         "{",
-        "    mut List<purrItem> joined = all;",
+        `    mut List<purrItem> joined = all${saidCopy};`,
         "    foreach (var item in more) joined.Add(item);",
         "    return joined;",
+        "}",
+    ],
+    purrFloats: [
+        "List<float> purrFloats(List<int> all)",
+        "{",
+        "    mut List<float> floats = [];",
+        "    foreach (var item in all) floats.Add(float(item));",
+        "    return floats;",
+        "}",
+    ],
+    purrInts: [
+        "/// A list of numbers that are all whole.",
+        "List<int> purrInts(List<float> all)",
+        "{",
+        "    mut List<int> ints = [];",
+        "    foreach (var item in all) ints.Add(int(item));",
+        "    return ints;",
+        "}",
+    ],
+    purrMostOf: [
+        "/// TypeScript's Math.max(...all), which has a value.",
+        "purrItem purrMostOf<purrItem>(List<purrItem> all)",
+        "{",
+        "    mut purrItem most = all[0];",
+        "    foreach (var item in all) most = Math.Max(most, item);",
+        "    return most;",
+        "}",
+    ],
+    purrLeastOf: [
+        "/// TypeScript's Math.min(...all), which has a value.",
+        "purrItem purrLeastOf<purrItem>(List<purrItem> all)",
+        "{",
+        "    mut purrItem least = all[0];",
+        "    foreach (var item in all) least = Math.Min(least, item);",
+        "    return least;",
         "}",
     ],
     purrInside: [
@@ -8719,6 +12916,14 @@ export function maker(plain) {
 function awaitIn(node) {
     return ts.isAwaitExpression(node) ? node : ts.isFunctionLike(node) ? undefined : ts.forEachChild(node, awaitIn);
 }
+/** Whether working `node` out runs code that may change something. */
+function callsIn(node) {
+    return ts.isCallExpression(node) || ts.isAwaitExpression(node) || !!writes(node) || !!ts.forEachChild(node, callsIn);
+}
+/** `list.push(x)` and what else may make a list longer. */
+function addsTo(n) {
+    return ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ["push", "splice"].includes(n.expression.name.text);
+}
 /** `list.push(x)`, which moves nothing that is in the list. */
 function isPush(n) {
     return ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "push";
@@ -8729,20 +12934,7 @@ function blockOf(node) {
         node = node.parent;
     return node;
 }
-function lineOf(node) {
-    const file = node.getSourceFile();
-    return file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
-}
-/** "Hero.ts:12" */
-function fileLine(node) {
-    return `${node.getSourceFile().fileName.replace(/^.*[\\/]/, "")}:${lineOf(node)}`;
-}
-function skipOuter(node) {
-    while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node))
-        node = node.expression;
-    return node;
-}
-/** Whether a case's statements end where the next case can't be reached from it. */
+/** Whether a case's statements end in a line that says so, as Purr has every case end. */
 function endsInJump(statements) {
     const last = statements[statements.length - 1];
     if (!last)
@@ -8750,5 +12942,32 @@ function endsInJump(statements) {
     if (ts.isBreakStatement(last) || ts.isReturnStatement(last) || ts.isContinueStatement(last))
         return true;
     return ts.isBlock(last) && endsInJump(last.statements);
+}
+/** "Hero.ts:12" */
+function fileLine(node) {
+    return `${node.getSourceFile().fileName.replace(/^.*[\\/]/, "")}:${lineOf(node)}`;
+}
+/** Whether `e` is `Math.floor(...)` or another that gives a whole number. */
+function isRoundedBy(e) {
+    const at = skipOuter(e);
+    return ts.isCallExpression(at) && /^Math\.(?:floor|ceil|round|trunc)$/.test(at.expression.getText());
+}
+/** `code`, a key before the `:` of a Map's literal, which a `?:` in it would end. */
+function keyText(code) {
+    return /^(?:-?[\w.]+|"(?:[^"\\]|\\.)*")$/.test(code) ? code : `(${code})`;
+}
+/** `[]`, which says nothing of what it holds. */
+function isEmptyList(node) {
+    const e = skipOuter(node);
+    return ts.isArrayLiteralExpression(e) && !e.elements.length;
+}
+/** What the place `left` is found by: `this.at` of `this.rows[this.at]!.hp` and of `this.ranks.get(this.at)!.hp`. */
+function placesIn(left) {
+    const e = skipOuter(left);
+    if (ts.isElementAccessExpression(e))
+        return [...placesIn(e.expression), e.argumentExpression];
+    if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "get")
+        return [...placesIn(e.expression.expression), ...e.arguments];
+    return ts.isPropertyAccessExpression(e) ? placesIn(e.expression) : [];
 }
 //# sourceMappingURL=code.js.map

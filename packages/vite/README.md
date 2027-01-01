@@ -31,6 +31,7 @@ export default defineConfig({
 | `tickRate` | `60` | Match ticks per second, a whole number of at least 1 |
 | `maxPlayers` | `16` | Most players in a match, the host included. The next one to join is refused with the reason `"full"` |
 | `title` | `package.json`'s `name` | The game's name |
+| `pixels` | `false` | For 2D games: the match counts in the page's pixels, y down, as Phaser and PixiJS do. A sprite's place on the page is its place in the match, and a meter is 100 pixels to `Physics2D` |
 | `mode` | `"debug"` for `vite dev`, `"distribution"` for `vite build` | `"debug"`, `"release"` (optimized, keeps names) or `"distribution"` (optimized and smallest) |
 | `timeout` | `5` | Seconds a silent player stays in the match before they're dropped, and that players wait for a silent host. A whole number from 2 to 3600 |
 | `lateJoiners` | `"checked"` | How a player who joins a [Consensus](https://purrnet.github.io/Cheetah/consensus.html?engine=web#late-joiners) match under way gets its state. `"checked"`: their page plays every tick since the start itself, so a cheater can't give them a false one, and takes a player's copy only if that would take longer than `lateJoinLimit`. `"always-checked"` never takes a copy. `"never-checked"` takes one right away, for the fastest joins |
@@ -38,9 +39,11 @@ export default defineConfig({
 | `maxRewind` | `0` (off) | Seconds of collider history for lag compensation (`{ rewind: true }` on bodies and queries) |
 | `prediction` | `"rollback"` | How clients keep up. `"rollback"` guesses other players' inputs and runs ticks again when a guess was wrong. `"delay"` never guesses, and delays input until it reaches the host in time. `"owned"` predicts what this player owns (and its children), and shows everything else from the host's confirmed ticks |
 | `predictionRange` | everything is predicted | With `"rollback"`, how far from this player's entities a client predicts, in world units. Entities farther away show their last confirmed state |
+| `earlyInputs` | `true` | With `"rollback"`, players hear each other's inputs a little before the tick they're for, as they reach the host or the relay. Clients then guess less, and other players look more up to date. Set it to `false` in a game where a changed client that sees an input a moment early would be unfair |
 | `hostMigration` | `false` | Moves the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state (`Visibility`, `Chunks`) |
 | `propagateOwnership` | `true` | Gives an entity's owner to its children too, and takes it from them with it |
 | `authenticator` | none: anyone may join | The module that checks who joins, like `"./src/auth.ts"`, exporting a class that extends `MatchAuthenticator` ([Who may join a match](https://purrnet.github.io/Cheetah/who-joins.html?engine=web)). Dedicated servers use the same one |
+| `telemetry` | `true` | Sends PurrNet anonymous usage data, from the dev server and the built game ([what is sent](https://purrnet.github.io/Cheetah/telemetry.html?engine=web)) |
 | `out` | `"src/game"` | Folder for the generated module the page imports, relative to the project root |
 | `purr` | this package's own | Path to a `purr` to build with, in place of the one this package fetches |
 
@@ -70,8 +73,8 @@ Keep the generated file out of source control. The shared code runs in the simul
 
 ## Matching the browser build
 
-`npx purr-server build` and `npx purr-server run` read `title`, `tickRate`, `maxPlayers`, `timeout`,
-`maxRewind`, `prediction`, `predictionRange`, `hostMigration`, `propagateOwnership` and `authenticator` from the production build's `purr(...)` in Vite config.
+`npx purr-server build` and `npx purr-server run` read `title`, `pixels`, `tickRate`, `maxPlayers`, `timeout`,
+`maxRewind`, `prediction`, `predictionRange`, `earlyInputs`, `hostMigration`, `propagateOwnership` and `authenticator` from the production build's `purr(...)` in Vite config.
 Explicit command-line or `buildDedicatedServer` options take precedence. Keep the simulation settings
 identical on both sides so the server accepts the browser's build.
 

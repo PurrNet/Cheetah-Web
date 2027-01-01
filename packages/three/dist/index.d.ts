@@ -17,7 +17,7 @@ export declare class Simulation extends ModelSimulation<Object3D> {
     /** @internal */
     static readonly optionNames: readonly string[];
     /** @internal */
-    static checkOwnOptions(options: ThreeLoadOptions): void;
+    static checkOwnOptions(options: ThreeLoadOptions, game?: Game): void;
     /** @internal */
     static create(game: Game, page: PurrPage, schema: Schema, options: ThreeLoadOptions): Simulation;
     protected readonly modelKind = "a Three.js Object3D, like a Mesh, a Group or model.clone()";
@@ -39,7 +39,7 @@ export declare class Simulation extends ModelSimulation<Object3D> {
      * calls of this or of `models`, the first one shows it.
      */
     instances<D extends EntityDefinition>(def: DefinedEntity<D>, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
-    instances<T extends Simulated>(type: abstract new () => T, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
+    instances<T extends Simulated>(type: abstract new (...args: never[]) => T, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
     instances<V>(component: Component<V>, geometry: BufferGeometry, material: Material | Material[]): InstancedMesh;
     protected makeParts(host: ModelPartsHost<Object3D>): ModelParts<Object3D>;
     /** The scene the camera is taken from as it's drawn (Three.js calls a Scene's onBeforeRender with it), and what it had. */

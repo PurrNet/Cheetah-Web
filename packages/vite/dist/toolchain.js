@@ -161,7 +161,7 @@ function ownPurr() {
         lock: `${folder}.lock`,
     };
 }
-function packageVersion() {
+export function packageVersion() {
     const read = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
     return String(read.version);
 }

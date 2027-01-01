@@ -21,6 +21,8 @@ export interface BuildServerOptions {
     readonly outDir?: string;
     /** The game's name. Default: the name in `package.json`, or `"game"`. */
     readonly title?: string;
+    /** The match counts in the page's pixels, y down. Default: false, which is in meters, y up. */
+    readonly pixels?: boolean;
     /** Match ticks per second. Default: 60. */
     readonly tickRate?: number;
     /** Most players in a match. Default: 16. */
@@ -33,6 +35,8 @@ export interface BuildServerOptions {
     readonly prediction?: "rollback" | "delay" | "owned";
     /** With `"rollback"`, how far from their own entities clients predict, in world units. Default: everything. */
     readonly predictionRange?: number;
+    /** With `"rollback"`, players hear each other's inputs a little before the tick they're for. Default: true. */
+    readonly earlyInputs?: boolean;
     /** Move the match to another player when the host leaves. */
     readonly hostMigration?: boolean;
     /** Give an entity's owner to its children too. Default: true. */
@@ -55,14 +59,19 @@ export interface BuildServerOptions {
     readonly dryRun?: boolean;
 }
 
+/** What `buildDedicatedServer` made. */
 export interface BuiltServer {
+    /** Path to the server program. Give it to `spawnDedicatedServer`. */
     readonly executable: string;
+    /** Path to the generated `game.purr`. */
     readonly purrFile: string;
+    /** The folder it was built in. */
     readonly outDir: string;
     /** The module the server checks who joins with, "" for none. */
     readonly authenticator: string;
 }
 
+/** How a built server runs. */
 export interface RunServerOptions {
     /** Path to the server built by `buildDedicatedServer`. */
     readonly executable: string;
@@ -123,10 +132,10 @@ export async function buildDedicatedServer(options: BuildServerOptions): Promise
         const lines = lowered.problems.map(p => saidAt(root, "error", p.file, p.line, p.column, p.message, p.code).text);
         throw new Error(`purr: the server can't build. Fix these errors:\n${lines.join("\n")}`);
     }
-    if (lowered.empty) {
+    if (lowered.empty && !shared.file) {
         throw new Error(
             "purr: the server can't build because the project has no simulated classes. " +
-            "Add one, like export class Player extends Simulated { ... }, in a file that tsconfig.json includes.",
+            "Add one, like export class Player extends Simulated { ... }, in a file that tsconfig.json includes, or write the game in .purr files.",
         );
     }
 
@@ -245,6 +254,9 @@ function validateBuildOptions(options: BuildServerOptions): void {
             throw new Error(`purr: a ${target.system} server can only be built on ${target.from.join(", ")}. Build it there, or choose one that ${here} can build: ${can}`);
         }
     }
+    if (options.pixels !== undefined && typeof options.pixels !== "boolean") {
+        throw new Error(`purr: pixels must be true or false, got ${JSON.stringify(options.pixels)}`);
+    }
     if (options.tickRate !== undefined && (!Number.isInteger(options.tickRate) || options.tickRate < 1)) {
         throw new Error(`purr: tickRate must be a whole number from 1, got ${JSON.stringify(options.tickRate)}`);
     }
@@ -262,6 +274,9 @@ function validateBuildOptions(options: BuildServerOptions): void {
     }
     if (options.predictionRange !== undefined && !isRange(options.predictionRange)) {
         throw new Error(`purr: predictionRange must be a number above 0, in world units, got ${JSON.stringify(options.predictionRange)}`);
+    }
+    if (options.earlyInputs !== undefined && typeof options.earlyInputs !== "boolean") {
+        throw new Error(`purr: earlyInputs must be true or false, got ${JSON.stringify(options.earlyInputs)}`);
     }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
         throw new Error(`purr: hostMigration must be true or false, got ${JSON.stringify(options.hostMigration)}`);

@@ -3,6 +3,12 @@
 
 import type { Shared } from "../shared.js";
 import ts from "@typescript/typescript6";
+import { extended, wasWritten } from "./accessors.js";
+import { fieldAbove, isNarrower, typeAbove } from "./again.js";
+import { Anys } from "./anys.js";
+import { bare } from "./changes.js";
+import { pairsOf } from "./filled.js";
+import { skipOuter } from "./lost.js";
 import {
     animatedClasses,
     parseAnimatorController,
@@ -10,19 +16,31 @@ import {
     type AnimatorUse,
     type SimAnimatorController,
 } from "./animator.js";
-import { AGENT_COMPONENT } from "./agents.js";
+import { NAV_PARTS, navNamed } from "./agents.js";
+import { isGiven } from "./gives.js";
+import { isConstant } from "./helpers.js";
 import { Families, isNull, type Declared, type Runs } from "./families.js";
+import { Nones } from "./nones.js";
+import { whyNameless } from "./objects.js";
+import { Outside } from "./outside.js";
+import { written } from "./sharing.js";
+import { isNothing, listPicked, mapCopied, orNothing, pickedBy, pickOf, placeIn, sourcesOf } from "./picks.js";
+import { isAll, listed, literalType } from "./literals.js";
 import {
-    ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BEHAVIOR_STATUS, BODY_TYPE, BOOL, CAR_DRIVE, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, NAV_GROUND, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, NAV_PATH_STATUS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID,
-    articled, CARRIED, docOf, PACKAGE, FunctionNames, problemAt, purrType, purrWord, sameType, schemaName, spoken,
-    AGENT, holdsText, holdsPart, WHEEL,
-    type MethodKind, type PType, type Problem, type SimTreeNode, type SimClass, type SimEntity, type SimEntitySlot, type SimPlain, type SimStruct,
+    ANIMATOR, ANIM_STATE_INFO, ANIM_TRANSITION_INFO, AUDIENCE, BODY_TYPE, BOOL, CAR_DRIVE, CHUNK, FLOAT, GEO_BOUNDS, GEO_MESH, INT, INT3, LINK_DATA, LINK_SETTINGS, NAV_GROUND, NAV_HIT, NAV_MESH, NAV_NEAREST, NAV_PATH, OBSTACLE_SETTINGS, PLAYER, PLAYER_CAMERA, QUAT, TEXT, VEC2, VEC3, VISIBILITY_GROUP, VOID,
+    articled, CARRIED, docOf, isEnum, OWN_ENUMS, ownEnumNamed, PACKAGE, FunctionNames, problemAt, purrType, purrWord, sameKept, sameType, schemaName, spoken,
+    holdsText, holdsPart, isNav, isNavSlot, NAV, navSlot, WHEEL,
+    type MethodKind, type PType, type Problem, type SimTreeNode, type NavKind, type NavSlot, type SimClass, type SimEntity, type SimEntitySlot, type SimPlain, type SimStruct,
     type SimField, type SimMethod, type SimParam,
 } from "./model.js";
 import {
     PHYSICS2D_EVENTS, PHYSICS3D_EVENTS, physicsComponentFromOwn, physicsComponentSpec, type PhysicsDim,
 } from "./physics.js";
+import { fieldsOf, onlyHas } from "./joined.js";
+import { bodyOf, instead, madeIn, PageTypes } from "./page-types.js";
 import { isWheel, trackedStruct, WHEEL_STRUCTS, wheelsOf, wheelStruct, type PhysicsSlot } from "./wheels.js";
+import { leftOut, noneIn, noneWritten, nothing, orNone, valueOf, type None } from "./maybe.js";
+import { GrowingMap, GrowingSet } from "./growing.js";
 import { BUILTIN, ENGINE, WORDS } from "./words.g.js";
 
 // The page binds a class and a struct by its own name, so unlike a field's it can't be written otherwise in the game
@@ -30,7 +48,7 @@ const reservedType = (name: string) => BUILTIN.has(name) || ENGINE.has(name) || 
 
 /** What a struct declared in TypeScript holds: values, references, containers and other structs. */
 const STRUCT_HOLDS: readonly string[] = ["float", "int", "bool", "vec2", "vec3", "int3", "quat", "player", "enum", "text", "list", "map", "set",
-                                        "entity", "defined", "struct", "shared"];
+                                        "entity", "defined", "struct", "shared", "linkSettings", ...Object.keys(OWN_ENUMS)];
 
 /** What an input's field can be marked, as Purr writes it, and what a late player's guessed input does with it. */
 const GUESSES: ReadonlyMap<string, { readonly purr: NonNullable<SimField["guess"]>; readonly does: string }> = new Map([
@@ -43,12 +61,35 @@ const GUESSES: ReadonlyMap<string, { readonly purr: NonNullable<SimField["guess"
 const ADDS_UP: ReadonlySet<string> = new Set(["float", "int", "bool", "vec2", "vec3", "int3"]);
 
 /** Where @purrnet/cheetah's own declarations are: what a name of the game's code is checked against. */
-const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation|nav-agent)\.(?:d\.ts|ts)$/;
+export const OWN_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/](authoring|types|math|physics3d|physics2d|simulation|geometry|chunks|behavior-trees|animator|visibility|navigation|nav-agent|nav-obstacle|nav-link|avoidance|packets)\.(?:d\.ts|ts)$/;
+
+/** ...and all of @purrnet/cheetah's: none of what it has is a page's by its type. */
+const FRAMEWORK_FILE = /[\\/]cheetah[\\/](?:dist|src)[\\/][\w-]+\.(?:d\.ts|ts)$/;
+
+/** Whether `node` is a getter, or a method that a simulated class's is read as. */
+function isGetter(node: ts.Node): boolean {
+    return ts.isGetAccessor(node) || wasWritten(node)?.as === "get";
+}
 
 /** Whether `node` is in a file of the game's own. */
 function isGames(node: ts.Node): boolean {
     const file = node.getSourceFile();
     return !file.isDeclarationFile && !OWN_FILE.test(file.fileName) && !/[\\/]node_modules[\\/]/.test(file.fileName);
+}
+
+/** What names `type`: what its alias does, and what `Readonly<Cell>` is of. */
+function nameOf(type: ts.Type): ts.Symbol | undefined {
+    const { aliasSymbol: alias, aliasTypeArguments: given } = type;
+    return alias?.name === "Readonly" && given?.length === 1 && alias.declarations?.[0]?.getSourceFile().isDeclarationFile ? nameOf(given[0]!) : alias ?? type.getSymbol();
+}
+
+/** What a variable names (Classes.named). `each`: one of those in `of`, which a loop goes over, or a copy of that: `for (const slot of [...this.bag])`. */
+export interface NamedPlace {
+    readonly of: ts.Expression;
+    readonly each: boolean;
+    readonly copied?: boolean;
+    /** All that the variable is ever given, each one of one list's objects or nothing: `let best = null; for (const p of this.ps) if (...) best = p;`. `of` is then whichever it has. */
+    readonly gets?: readonly ts.Expression[];
 }
 
 /** The name @purrnet/cheetah exports `symbol` as, or undefined for a symbol of anything else. */
@@ -63,16 +104,24 @@ export function ownName(checker: ts.TypeChecker, symbol: ts.Symbol | undefined):
     return symbol.name;
 }
 
+/** Whether holdsSimulated may find something in a file of this text. */
+export function mayHoldSimulated(text: string): boolean {
+    return SIMULATED_TEXT.test(text) || /\bextends\b|@\s*[\w(/]/.test(text);
+}
+
 /** A file's text names what the lowering reads: a base of the framework's, a defined entity or an animator controller. */
-export const SIMULATED_TEXT = /\b(Simulated|Input|MatchEvent|defineEntity|AnimatorController)\b|@(?:command|native)\b/;
+const SIMULATED_TEXT = /\b(Simulated|Input|MatchEvent|defineEntity|AnimatorController)\b|@(?:simulate|on|onChanged|command|viewCall|matchResult|native)\b/;
 
 /**
  * A file the lowering reads: one SIMULATED_TEXT finds, or one whose top-level class extends a simulated class of
- * another file (`class Coin extends Pickup`), which names none of those words.
+ * another file (`class Coin extends Pickup`), or that marks something by another name (`import { simulate as tick }`),
+ * which names none of those words.
  */
 export function holdsSimulated(checker: ts.TypeChecker, file: ts.SourceFile): boolean {
     if (SIMULATED_TEXT.test(file.text)) return true;
-    if (!/\bextends\b/.test(file.text)) return false;
+    if (!mayHoldSimulated(file.text)) return false;
+    const marked = (node: ts.Node): boolean => ts.canHaveDecorators(node) && !!ts.getDecorators(node)?.some(d => markOf(checker, d)) || !!ts.forEachChild(node, n => marked(n) || undefined);
+    if (file.statements.some(marked)) return true;
     for (const node of file.statements) {
         if (!ts.isClassDeclaration(node)) continue;
         const heritage = node.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
@@ -94,12 +143,33 @@ const HEARD = ["Spawned", "Destroyed", "PlayerJoined", "PlayerLeft", "Shown", "H
 /** What this machine alone hears: it starts or stops showing an entity. */
 const SHOWN = ["Shown", "Hidden"];
 
+/** The function a decorator is, `on` of `@(on)(Events.Started)`, and its call where it's handed something. */
+function decoratorOf(decorator: ts.Decorator): { callee: ts.Expression; call: ts.CallExpression | null } {
+    const expression = skipOuter(decorator.expression);
+    return ts.isCallExpression(expression) ? { callee: skipOuter(expression.expression), call: expression } : { callee: expression, call: null };
+}
+
+/** What @purrnet/cheetah calls a decorator, whatever name the file has for it, or undefined for one of anything else. */
+function markOf(checker: ts.TypeChecker, decorator: ts.Decorator): string | undefined {
+    const own = (node: ts.Node | undefined) => node && ownName(checker, checker.getSymbolAtLocation(node));
+    const known = own(decoratorOf(decorator).callee);
+    if (known) return known;
+    const is = checker.getResolvedSignature(decorator)?.declaration; // `const tick = simulate; ... @tick`
+    return is && ts.isFunctionDeclaration(is) ? own(is.name) : undefined;
+}
+
 /** A decorator of @purrnet/cheetah's on a member: its name, and what it's handed. */
 interface Mark {
     readonly name: string;
     readonly node: ts.Decorator;
+    /** Whether it has parentheses after it. */
+    readonly called: boolean;
     readonly args: readonly ts.Expression[];
 }
+
+/** What a constructor can't take: a part of an entity, which isn't there before it's made, and what only a method the match runs is handed. */
+const ENTITYS_OWN: ReadonlySet<PType["k"]> = new Set(["physicsComp", "animator"]);
+const NOT_MADE_WITH: ReadonlySet<PType["k"]> = new Set(["event", "input", "devices", "camera", "screen", "playerCamera", "obstacleSettings"]);
 
 /** What a class extends, among @purrnet/cheetah's: what it is to the match. */
 const BASES = { Simulated: "simulated", Input: "input", MatchEvent: "event" } as const;
@@ -110,15 +180,16 @@ type Reading = { -readonly [K in keyof SimPlain]: SimPlain[K] } & { readonly has
 export class Classes {
     readonly all: SimClass[] = [];
     /** Only enums referenced by the match, including imports from files with no simulated class. */
-    readonly enums = new Set<ts.EnumDeclaration>();
+    readonly enums = new GrowingSet<ts.EnumDeclaration>();
     /** The structs the match's code names, by their declarations, in the order they were first named. */
-    readonly structs = new Map<ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration, SimStruct>();
+    readonly structs = new GrowingMap<ts.TypeAliasDeclaration | ts.InterfaceDeclaration | ts.ClassDeclaration, SimStruct>();
     /** How many structs are being read (one names another), and those asked whether they hold themselves. */
     private structsOpen = 0;
     private readonly structsAsked = new Set<SimStruct>();
     readonly byNode = new Map<ts.ClassDeclaration, SimClass>();
     /** The plain classes under a base class or an interface, and what a call of their methods runs. */
     readonly families: Families;
+    readonly pageTypes: PageTypes;
     readonly entities: SimEntity[] = [];
     readonly byEntityNode = new Map<ts.VariableDeclaration, SimEntity>();
     readonly animatorControllers: SimAnimatorController[] = [];
@@ -140,11 +211,25 @@ export class Classes {
     /** A Body's member that is BodySettings' is named (`body.force`, `body.lockRotationX`), so every 3D body has them. */
     usesBodySettings = false;
     usesAnimator = false;
-    /** Whether the game has a PurrNavMeshAgent anywhere. */
-    usesAgent = false;
+    /** Which of PurrNavMeshAgent, PurrNavMeshObstacle and PurrNavMeshLink the game has anywhere. */
+    readonly usesNav = new Set<NavKind>();
+    /** Where the first of them is. */
+    navOrigin: ts.Node | null = null;
+    /** Whether the game's code sets an obstacle's `carving`, and each setting of one that has a hole, of one that's told of none, by what it does. */
+    setsCarving = false;
+    readonly carvingAsks = new Map<ts.Node, string>();
     /** Whether the game's code gives an object its ground (`Navigation.setGround`), and each line that asks for the match's, by what it does. */
     laysGround = false;
     readonly groundAsks = new Map<ts.Node, string>();
+    /** Whether code gives anything an obstacle, and where it takes one away. */
+    givesObstacles = false;
+    readonly removesObstacles: ts.Node[] = [];
+    /** ...and any links, and where it only takes them away. */
+    givesLinks = false;
+    readonly removesLinks: ts.Node[] = [];
+    /** The members of a link that code sets anywhere, and what's wrong with one that's made unless code sets one of `unless`. */
+    readonly setsLink = new Set<string>();
+    readonly linkAsks = new Map<ts.Node, { readonly why: string; readonly unless: readonly string[] }>();
     private readonly pendingBehaviorTrees: { cls: SimClass; node: ts.PropertyDeclaration; name: string }[] = [];
     /** The static marked @matchResult, whose class declares it, and whether the lowered code sets it. */
     matchResult: SimField | null = null;
@@ -169,7 +254,7 @@ export class Classes {
                 if (!marks.includes("command") || !marks.includes("local")) continue;
                 const flags = ts.getCombinedModifierFlags(node);
                 const signature = this.checker.getSignatureFromDeclaration(node);
-                if (signature && !(this.checker.getReturnTypeOfSignature(signature).flags & (ts.TypeFlags.Void | ts.TypeFlags.StringLike))) {
+                if (signature && !isAll(this.checker.getReturnTypeOfSignature(signature), ts.TypeFlags.Void | ts.TypeFlags.StringLike)) {
                     this.problems.push(problemAt("PTS0004", node, "Return void or a string for the console to display."));
                 }
                 if (marks.length !== 3 || !marks.includes("dev") || !node.body || node.asteriskToken ||
@@ -212,11 +297,24 @@ export class Classes {
     /** What each method is as a function of Purr's. */
     readonly functions: FunctionNames;
 
+    /** What a reference whose type doesn't say is where it names nothing. */
+    readonly nones: Nones;
+
+    /** The constants outside the classes. */
+    readonly outside: Outside;
+
+    private readonly anys: Anys;
+
     /** `files`: those with simulated code. `sources`: every file of the project's own, which may name a collider. */
     constructor(private readonly checker: ts.TypeChecker, private readonly files: readonly ts.SourceFile[], readonly shared: Shared,
-                private readonly sources: readonly ts.SourceFile[] = files) {
+                private readonly sources: readonly ts.SourceFile[] = files, readonly defines = true, readonly options: ts.CompilerOptions = { strict: true }) {
         this.functions = new FunctionNames(this.all);
+        this.nones = new Nones(checker, sources, options);
+        this.anys = new Anys(checker, sources);
+        this.outside = new Outside(checker, sources, e => this.enumValue(e), cls => this.byNode.has(cls));
         this.families = new Families(checker, symbol => this.gamesNode(symbol), () => this.byNode.keys(), sources);
+        this.pageTypes = new PageTypes(checker, isGames, ({ symbol }) => !!symbol && (!!this.classOf(symbol) || !!this.entityOf(symbol) || !!shared.name(checker, symbol)
+            || !!symbol.declarations?.some(d => FRAMEWORK_FILE.test(d.getSourceFile().fileName))));
         for (const file of files) this.scanLocalCommands(file);
         // The classes first, so a field or defineEntity may name one declared after it
         for (const file of files) ts.forEachChild(file, node => this.find(file, node));
@@ -260,6 +358,11 @@ export class Classes {
         }
     }
 
+    private useNav(nav: NavKind, at: ts.Node): void {
+        this.usesNav.add(nav);
+        this.navOrigin ??= at;
+    }
+
     /** Records that the game uses Physics3D or Physics2D; refuses mixing both in one game. */
     usePhysics(dim: PhysicsDim, at: ts.Node): void {
         if (this.physics === null) {
@@ -271,13 +374,15 @@ export class Classes {
         }
     }
 
-    private enumOf(symbol: ts.Symbol | undefined): PType | undefined {
+    enumOf(symbol: ts.Symbol | undefined): PType | undefined {
         if (!symbol) return undefined;
         if (symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
         const decl = symbol.valueDeclaration;
         if (!decl) return undefined;
         const node = ts.isEnumMember(decl) ? decl.parent : ts.isEnumDeclaration(decl) ? decl : undefined;
         if (!node || node.getSourceFile().isDeclarationFile || OWN_FILE.test(node.getSourceFile().fileName)) return undefined;
+        // enum Side { Left = "left" }: a text, in the match as on the page
+        if (node.members.length && node.members.every(m => typeof this.checker.getConstantValue(m) === "string")) return TEXT;
         this.enums.add(node);
         return { k: "enum", of: node };
     }
@@ -320,6 +425,43 @@ export class Classes {
         return known;
     }
 
+    /** What the match keeps one of `type`'s values as, of a type that says which there are: `"idle" | "run"`, `-1 | 0 | 1 | null`. Undefined for any other. */
+    private pickedOf(type: ts.Type, at: ts.Node): PType | null | undefined {
+        const of = literalType(this.checker.getNonNullableType(type), symbol => this.enumOf(symbol)), none = of && noneIn(type);
+        return none ? this.orNone(of!, none, at) : of;
+    }
+
+    /** The enum that an input could have for the texts it can't: `enum Action { Jump, Duck }`. */
+    private enumFor(type: ts.Type, name: string): string | null {
+        const texts = (type.isUnion() ? type.types : [type]).map(t => t.isStringLiteral() ? t.value : "");
+        const names = texts.map(v => v.charAt(0).toUpperCase() + v.slice(1).replace(/[^\w$]+(\w?)/g, (_, c: string) => c.toUpperCase()));
+        return names.every(n => /^[A-Za-z_$][\w$]*$/.test(n)) ? `enum ${type.aliasSymbol?.name ?? name.charAt(0).toUpperCase() + name.slice(1)} { ${names.join(", ")} }` : null;
+    }
+
+    /** The aliases that are being followed, and what each that was is. */
+    private readonly followed = new GrowingMap<ts.TypeAliasDeclaration, PType | null | undefined>();
+
+    /**
+     * What another name for a type is: `type Kind = "idle" | "run"`, `type Seed = i32`, `type Team = Runner[]`. Undefined for one of an
+     * object's fields or of several objects, which structOf has.
+     */
+    private aliased(symbol: ts.Symbol | undefined, node: ts.TypeNode, at: ts.Node): PType | null | undefined {
+        if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+        const alias = symbol?.declarations?.find(ts.isTypeAliasDeclaration);
+        if (!alias || !isGames(alias)) return undefined;
+        const picked = this.pickedOf(this.checker.getTypeAtLocation(node), at);
+        if (picked !== undefined || alias.typeParameters) return picked;
+        let type: ts.TypeNode = alias.type;
+        while (ts.isParenthesizedTypeNode(type)) type = type.type;
+        if (ts.isTypeLiteralNode(type) || ts.isIntersectionTypeNode(type)) return undefined;
+        if (ts.isUnionTypeNode(type) && type.types.filter(t => !isNull(t) && t.kind !== ts.SyntaxKind.UndefinedKeyword).length > 1) return undefined;
+        if (this.followed.has(alias)) return this.followed.get(alias);
+        this.followed.set(alias, null); // (One that names itself is none)
+        const of = this.typeOfNode(type, type);
+        this.followed.set(alias, of);
+        return of;
+    }
+
     /**
      * The struct a type's name declares: `type Cell = { x: i32; y: i32 }`, or an interface of
      * that shape. undefined for a name that is no such type; null after saying, at `at`, why a type of the game's
@@ -342,17 +484,7 @@ export class Classes {
                     `field, and an enum field that says which it is: type ${name} = { kind: ${name}Kind; ... }`));
                 return null;
             }
-            if (ts.isIntersectionTypeNode(type)) {
-                this.problems.push(problemAt("PTS0001", at, `${name} joins types with &, and a struct is written as one. Write every field in it: ` +
-                    `type ${name} = { ... }`));
-                return null;
-            }
-            // Another name for a type (type Seed = i32): the game's code has no name for it
-            const named = type.getText();
-            if (named.length > 40 || named.includes("\n")) return undefined;
-            this.problems.push(problemAt("PTS0001", at, `${name} is another name for ${named}, and simulated code names a type itself. Write ${named} here. ` +
-                `(A type of fields, type ${name} = { ... }, is a struct, which simulated code does name.)`));
-            return null;
+            if (!ts.isIntersectionTypeNode(type)) return undefined; // (aliased)
         }
         if (node.typeParameters?.length) {
             this.problems.push(problemAt("PTS0001", at, `${name} has a type parameter, and a struct's fields have one type each. Declare a type ` +
@@ -372,15 +504,16 @@ export class Classes {
             refuse("PTS0006", node.name, `Rename ${name}: the game keeps that name for its own. Use another, like ${name}Data.`);
         }
         if (ts.isInterfaceDeclaration(node)) {
-            if (node.heritageClauses?.length) {
-                refuse("PTS0001", node.heritageClauses[0]!, `A struct has its own fields only, so ${name} can't extend another type. Write every field in ${name}.`);
-            }
             const symbolOf = this.checker.getSymbolAtLocation(node.name);
             if ((symbolOf?.declarations?.length ?? 1) > 1) {
                 refuse("PTS0001", node.name, `${name} is declared more than once, and a struct is declared in one place. Write every field in one ${name}.`);
             }
         }
-        const members = ts.isInterfaceDeclaration(node) ? node.members : (node.type as ts.TypeLiteralNode).members;
+        const written = fieldsOf(this.checker, node), members = "what" in written ? [] : written;
+        if ("what" in written) {
+            refuse("PTS0001", written.at, written.twice ? `${name} has two types for ${written.what}. Give it one.`
+                : `${name} can't be made from ${written.what}. Write its fields in ${name}.`);
+        }
         for (const member of members) {
             if (ts.isMethodSignature(member) || (ts.isPropertySignature(member) && member.type
                 && (ts.isFunctionTypeNode(member.type) || ts.isConstructorTypeNode(member.type)))) {
@@ -398,11 +531,6 @@ export class Classes {
                 continue;
             }
             const field = member.name.text;
-            if (member.questionToken) {
-                refuse("PTS0001", member.name, `A struct has a value for every field, so ${name}.${field} can't be optional. Remove the ?, and give it ` +
-                    "a value where the struct is made.");
-                continue;
-            }
             if (schemaName(purrWord(field)) !== field) {
                 // The page reads a struct's values by its fields' names, so one can't be spelled otherwise in the game
                 refuse("PTS0006", member.name, `Rename ${name}.${field} using ASCII letters, digits and underscores, and no purr_ first, like ${field.replace(/^purr_/, "").replace(/[^A-Za-z0-9_]/g, "") || "value"}.`);
@@ -416,8 +544,12 @@ export class Classes {
                 refuse("PTS0001", member.name, `${name}.${field} needs a type, like : f32 or : Vec3`);
                 continue;
             }
+            if (this.cantHoldPages(member, name)) {
+                struct.broken = true;
+                continue;
+            }
             const before = this.problems.length;
-            const type = this.typeOfNode(member.type, member.name);
+            const written = this.typeOfNode(member.type, member.name), type = member.questionToken ? this.mayBeLeftOut(written, member.name) : written;
             if (!type) {
                 struct.broken = true;
                 if (this.problems.length === before) this.problems.push(problemAt("PTS0001", member.name, `${name}.${field}'s type isn't one the match can hold`));
@@ -430,13 +562,14 @@ export class Classes {
             }
             struct.fields.push({ name: field, type, node: member, doc: docOf(member) });
         }
-        if (!members.length) refuse("PTS0001", node.name, `${name} has no fields. A struct needs one, like type ${name} = { x: i32 }.`);
+        if (!members.length && !struct.broken) refuse("PTS0001", node.name, `${name} has no fields. A struct needs one, like type ${name} = { x: i32 }.`);
         if (--this.structsOpen === 0) this.structLoops();
         return { k: "struct", of: struct };
     }
 
     /** Why the field `field` of the struct `name` can't be of `type`, or null where it can. */
     private structCantHold(name: string, field: string, type: PType): string | null {
+        type = valueOf(type);
         return !STRUCT_HOLDS.includes(type.k) || holdsPart(type) || (type.k === "shared" && this.shared.components.has(type.name))
             ? `A struct can't hold ${spoken(type)}. ${name}.${field} can be a number, boolean, string, vector, Quat, ` +
                 "PlayerID, enum, entity reference, list, Map, Set or another struct."
@@ -458,7 +591,7 @@ export class Classes {
             const above = members.get(this.families.above(n) ?? n) ?? null;
             const cls: SimClass = {
                 name: n.name!.text, kind: "plain", node: n as ts.ClassDeclaration, file: n.getSourceFile(), doc: docOf(n), fields: [], statics: [],
-                behaviorTrees: [], locals: [], methods: [], staticsName: `${n.name!.text}Statics`, base: above?.cls ?? null,
+                behaviorTrees: [], locals: [], pageTyped: new Map(), methods: [], staticsName: `${n.name!.text}Statics`, base: above?.cls ?? null,
                 isAbstract: !group?.kinds.includes(n as ts.ClassDeclaration) && !!group,
             };
             members.set(n, { struct, above, has: new Set(), cls, starts: new Map(), maker: null, kept: new Set() });
@@ -467,7 +600,10 @@ export class Classes {
         struct.plain = members.get(root)!;
         if (group) {
             kinds.push(...group.kinds.map(k => members.get(k)!));
-            struct.family = { tag: group.nodes.some(n => n.members.some(m => m.name && ts.isIdentifier(m.name) && m.name.text === "kind")) ? "purrKind" : "kind", members, kinds };
+            // (a field may be a constructor's too: `constructor(public kind: Kind)`)
+            const named = group.nodes.flatMap(n => n.members.flatMap((m): readonly ts.Node[] => ts.isConstructorDeclaration(m) ? m.parameters : [m]))
+                .some(m => { const { name } = m as ts.NamedDeclaration; return !!name && ts.isIdentifier(name) && name.text === "kind"; });
+            struct.family = { tag: named ? "purrKind" : "kind", members, kinds };
         }
         this.structsOpen++;
         for (const [n, reading] of members) this.readPlain(struct, n as Declared, reading, at);
@@ -535,7 +671,13 @@ export class Classes {
             }
             // Two classes of a family with a field of one name and type share its place
             const other = struct.fields.find(f => f.name === field);
-            if (other && !sameType(other.type, type)) {
+            if (other && !sameKept(other.type, type) && typeAbove(plain, field)) {
+                let owner = plain.above!;
+                while (owner.above?.has.has(field)) owner = owner.above;
+                refuse("PTS0001", named, twoTypes(field, type, other.type, owner.cls.name));
+                return;
+            }
+            if (other && !sameKept(other.type, type)) {
                 const theirs = (other.node.parent as ts.ClassDeclaration).name?.text ?? (other.node.parent.parent as ts.ClassDeclaration).name!.text;
                 refuse("PTS0001", named, `${name}.${field} is ${spoken(type)} and ${theirs}.${field} is ${spoken(other.type)}, and the match keeps both classes' fields in one ` +
                     `${struct.name}. Rename one.`);
@@ -545,16 +687,25 @@ export class Classes {
             if (!other) struct.fields.push({ name: field, type, node: member, doc: docOf(member) });
         };
         const maker = isClass ? node.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && !!m.body) : undefined;
+        let top: SimPlain = plain;
+        while (top.above && ts.isClassDeclaration(top.above.cls.node)) top = top.above;
+        const isPages = ts.isClassDeclaration(top.cls.node) && !!extended(top.cls.node);
         for (const member of node.members as Iterable<ts.ClassElement | ts.TypeElement>) {
-            if (ts.canHaveDecorators(member) && ts.getDecorators(member)?.length) {
-                refuse("PTS0004", ts.getDecorators(member)![0]!, `Only a class that extends Simulated has these. Remove the decorator from ${name}, or mark the method that calls it.`);
+            // Under a class of the page's, which is refused above, setters and # names are as they were written (accessors.ts)
+            if (isPages && (ts.isSetAccessor(member) || member.name && ts.isPrivateIdentifier(member.name))) {
+                struct.broken = true;
+                continue;
+            }
+            const mark = ts.canHaveDecorators(member) ? ts.getDecorators(member)?.[0] : undefined;
+            if (mark && this.markOf(mark) && !this.compiled(mark)) {
+                struct.broken = true; // Said where the class was found (unread)
+            } else if (mark) {
+                refuse("PTS0004", mark, `Only a class that extends Simulated has these. Remove the decorator from ${name}, or mark the method that calls it.`);
             } else if (ts.isPropertyDeclaration(member) || ts.isPropertySignature(member)) {
                 const flags = ts.getCombinedModifierFlags(member);
                 if (flags & ts.ModifierFlags.Static) continue; // The page's, unless the match's code names it (plainStatic)
                 if (!ts.isIdentifier(member.name)) {
-                    refuse("PTS0001", member.name, ts.isPrivateIdentifier(member.name)
-                        ? `The match keeps ${member.name.text} by its name, so write private ${member.name.text.slice(1)}.`
-                        : `${name} can only have fields with plain names, like x: i32.`);
+                    refuse("PTS0001", member.name, `${name} can only have fields with plain names, like x: i32.`);
                     continue;
                 }
                 const field = member.name.text, start = ts.isPropertyDeclaration(member) ? member.initializer : undefined;
@@ -569,22 +720,23 @@ export class Classes {
                     if (loose) refuse("PTS0001", member.name, `The match has a value for every field, so ${name}.${field} can't be optional. Remove the ?, and give it one in each class.`);
                     continue;
                 }
-                if (loose || !start && !maker) {
-                    refuse("PTS0001", member.name, `${name}.${field} needs a starting value, like = 0, = Vec3.zero or = null${loose
-                        ? `. Remove the ${member.questionToken ? "?" : "!"}.` : "."}`);
+                if (this.cantHoldPages(member, name)) {
+                    struct.broken = true;
+                    continue;
+                }
+                if (!loose && !start && !maker) {
+                    refuse("PTS0001", member.name, `${name}.${field} needs a starting value, like = 0.`);
                     continue;
                 }
                 if (start) starts.set(field, start);
-                add(member.name, member, () => this.fieldType(member));
-            } else if (ts.isSetAccessor(member)) {
-                refuse("PTS0002", member, "The match's classes can't have setters. Use a method.");
+                // (One that a class above has and that says no type is what it is there)
+                const had = member.type ? undefined : typeAbove(plain, field);
+                add(member.name, member, () => had ?? (member.questionToken ? this.mayBeLeftOut(this.fieldType(member), member.name) : this.fieldType(member)));
+
             } else if (ts.isClassStaticBlockDeclaration(member)) {
                 refuse("PTS0002", member, "The match's classes can't have static blocks.");
             } else if (ts.isMethodDeclaration(member) || ts.isGetAccessor(member) || ts.isMethodSignature(member)) {
-                if (!ts.isIdentifier(member.name)) {
-                    refuse("PTS0002", member.name, ts.isPrivateIdentifier(member.name) ? `Write private ${member.name.text.slice(1)}: the match has no # names.`
-                        : "The match's methods need plain names.");
-                }
+                if (!ts.isIdentifier(member.name)) refuse("PTS0002", member.name, "The match's methods need plain names.");
             } else if (!ts.isConstructorDeclaration(member) && !ts.isSemicolonClassElement(member)) {
                 refuse("PTS0001", member, ts.isIndexSignatureDeclaration(member) || isClass ? `${name}'s fields are named, so it can't have [key]. Give it a Map<K, V> field.`
                     : `${name} can only have methods and fields with plain names.`);
@@ -592,23 +744,28 @@ export class Classes {
         }
         const params: SimParam[] = [];
         for (const p of maker?.parameters ?? []) {
-            if (!ts.isIdentifier(p.name) || p.dotDotDotToken || p.questionToken) {
+            if (!ts.isIdentifier(p.name) || p.dotDotDotToken) {
                 refuse("PTS0002", p, `${name}'s constructor can only take plain parameters, like state: i32 or state: i32 = 0.`);
                 continue;
             }
             const named = p.name, isField = !!ts.getModifiers(p)?.length, before = this.problems.length;
-            const read = () => p.type ? this.typeOfNode(p.type, named)
-                : p.initializer ? this.typeOfType(this.checker.getTypeAtLocation(p.initializer), named) : null;
-            const type = read();
-            if (!type || holdsPart(type) || type.k === "physicsComp") {
+            if (isField && this.cantHoldPages(p, name)) {
+                struct.broken = true;
+                continue;
+            }
+            const type = this.typeOfParam(p, named), loose = type && this.mayLeaveOut(p, named, type);
+            // (A constant is what `new Machine()` hands it, and what a field's start is made with)
+            const constant = loose?.start && isConstant(this, loose.start), { given, ...without } = loose ?? {} as SimParam;
+            const param = constant ? without : loose;
+            if (!param || holdsPart(param.type) || param.type.k === "physicsComp") {
                 struct.broken = true;
                 if (this.problems.length === before) refuse("PTS0001", named, `${named.text} needs a type the match can hold, like : f32 or : Vec3.`);
                 continue;
             }
-            params.push({ name: named.text, node: p, type });
+            params.push(param);
             if (!isField) continue;
             kept.add(named.text);
-            add(named, p, () => type);
+            add(named, p, () => param.type);
         }
         if (maker) {
             // (What lowers a method reads its name, its parameters and its body, which a constructor has the last two of)
@@ -619,6 +776,62 @@ export class Classes {
             };
         }
         if (!group && !struct.fields.length && !struct.broken) refuse("PTS0001", node.name!, `${name} has no fields. What the match keeps needs one, like state = 0.`);
+    }
+
+    /** The type of a parameter: as it's written, or its default's. null after saying which the match can't hold. */
+    private typeOfParam(p: ts.ParameterDeclaration, at: ts.Identifier): PType | null {
+        return p.type ? this.typeOfNode(p.type, at) : p.initializer ? this.typeOfType(this.checker.getBaseTypeOfLiteralType(this.checker.getTypeAtLocation(p.initializer)), at) : null;
+    }
+
+    /**
+     * A parameter that a call may leave out, `by?: i32`, `by: i32 = 1`, and any other as it is. null after saying what
+     * can't be told apart: null from a value left out, where one is the default and the other is null.
+     */
+    private mayLeaveOut(p: ts.ParameterDeclaration, at: ts.Identifier, type: PType): SimParam | null {
+        const name = at.text, start = p.initializer;
+        if (!p.questionToken && !start) return { name, node: p, type };
+        const written = start && nothing(start), named = p.type && noneIn(this.checker.getTypeFromTypeNode(p.type));
+        if (!start || written) {
+            const may = written === "null" ? type : this.mayBeLeftOut(type, at);
+            return may && { name, node: p, type: may, loose: true };
+        }
+        if (named === "null" || named === "either") {
+            this.problems.push(problemAt("PTS0002", p, `${name} can't be optional and null too. Write ${name}: ${p.type!.getText()} = null.`));
+            return null;
+        }
+        const of = valueOf(type), given = this.mayBeLeftOut(of, at);
+        return given && { name, node: p, type: of, loose: true, start, given };
+    }
+
+    /** Whether an entity has a part of `other` beside one of `cls` (defineEntity). */
+    private besideOn(cls: SimClass, other: SimClass): boolean {
+        const has = (e: SimEntity, of: SimClass) => e.slots.some(s => s.kind === "simulated" && s.cls === of);
+        return this.entities.some(e => has(e, cls) && has(e, other));
+    }
+
+    private readonly outsiders = new Map<ts.Node, SimClass>();
+
+    /** The function outside the classes `node` as a static method of its file, of the constant object or of the class it's in. */
+    outsideMethod(node: ts.FunctionDeclaration | ts.MethodDeclaration): SimMethod | undefined {
+        const inside = ts.isMethodDeclaration(node) && ts.isObjectLiteralExpression(node.parent) ? ts.findAncestor(node, ts.isVariableDeclaration)! : ts.isMethodDeclaration(node) ? node.parent : node.getSourceFile();
+        let cls = this.outsiders.get(inside);
+        if (!cls) {
+            const file = node.getSourceFile(), named = ts.isSourceFile(inside) ? undefined : (inside as ts.VariableDeclaration | ts.ClassDeclaration).name;
+            const name = named && ts.isIdentifier(named) ? named.text : file.fileName.replace(/^.*[\\/]/, "").replace(/\.\w+$/, "").replace(/\W/g, "_");
+            this.outsiders.set(inside, cls = { name, kind: "plain", node: inside as ts.ClassDeclaration, file, doc: "", fields: [], statics: [], behaviorTrees: [], locals: [],
+                                               pageTyped: new Map(), methods: [], staticsName: `${name}Statics`, base: null, isAbstract: false, isModule: true });
+        }
+        const found = cls.methods.find(m => m.node === node as ts.Node);
+        if (found) return found;
+        const before = this.signatureFrom;
+        this.method(cls, node as ts.MethodDeclaration);
+        this.signatureFrom = before;
+        return cls.methods.find(m => m.node === node as ts.Node);
+    }
+
+    /** The files of the functions outside the classes that the match has. */
+    outsideFiles(): readonly ts.SourceFile[] {
+        return [...this.outsiders.values()].map(c => c.file);
     }
 
     private readonly plainRead = new Set<SimClass>();
@@ -686,18 +899,21 @@ export class Classes {
         if (!this.structNode(node.name && this.checker.getSymbolAtLocation(node.name))) return false;
         if (this.structs.has(node)) return true;
         let can = this.plainAsked.get(node);
-        if (can === undefined) {
-            // Read as it would be, and forgotten
-            const structs = new Set(this.structs.keys()), enums = new Set(this.enums), said = this.problems.length;
-            const { physics, physicsOrigin, usesAnimator } = this;
-            can = !this.plainOf(node, node).of.broken;
-            for (const made of [...this.structs.keys()]) if (!structs.has(made)) this.structs.delete(made);
-            for (const made of [...this.enums]) if (!enums.has(made)) this.enums.delete(made);
-            this.problems.length = said;
-            Object.assign(this, { physics, physicsOrigin, usesAnimator });
-            this.plainAsked.set(node, can);
-        }
+        if (can === undefined) this.plainAsked.set(node, can = this.tried(() => !this.plainOf(node, node).of.broken));
         return can;
+    }
+
+    /** What `ask` gives, with what it declared for the match and said forgotten, but where it `keeps`. */
+    tried<T>(ask: () => T, keeps: (got: T) => boolean = () => false): T {
+        const structs = this.structs.size, enums = this.enums.size, followed = this.followed.size, said = this.problems.length;
+        const { physics, physicsOrigin, usesAnimator } = this, got = ask();
+        if (keeps(got) && this.problems.length === said) return got;
+        this.structs.back(structs);
+        this.enums.back(enums);
+        this.followed.back(followed);
+        this.problems.length = said;
+        Object.assign(this, { physics, physicsOrigin, usesAnimator });
+        return got;
     }
 
     /** Whether `node` is a place that keeps a value: a variable, a field, an element. */
@@ -743,7 +959,8 @@ export class Classes {
         }
         if (!ts.isCallExpression(n) || !ts.isPropertyAccessExpression(n.expression)) return null;
         const plain = this.plainRuns(n.expression.name);
-        return (plain ? plain.cases.some(c => plainly(c.body)) : methods(n.expression.name.text) && !this.isVector(n.expression.expression)) ? n.expression.expression : null;
+        // (One of the match's objects may have a method called pop or clear: that is its own, and no list's)
+        return (plain ? plain.cases.some(c => plainly(c.body)) : methods(n.expression.name.text) && !this.isVector(n.expression.expression) && !this.isReference(n.expression.expression)) ? n.expression.expression : null;
     }
 
     /** Whether TypeScript has `node` as a vector or a rotation, whose methods all give another: a Vec3's add() isn't a Set's. */
@@ -752,15 +969,172 @@ export class Classes {
         return ["Vec2", "Vec3", "Quat"].includes(ownName(this.checker, type.getSymbol()) ?? "");
     }
 
+    private readonly names = new Map<ts.Symbol, NamedPlace | null>();
+
+    /**
+     * What a variable names that is in another place too, and no new one: `this.bag[0]` of `const slot = this.bag[0]!`, the list
+     * of `for (const slot of this.bag)`. Null for one with a value of its own, and for what is no variable.
+     */
+    named(e: ts.Node): NamedPlace | null {
+        const symbol = ts.isIdentifier(e) ? this.checker.getSymbolAtLocation(e) : undefined, made = symbol?.valueDeclaration;
+        if (!symbol || !made || !(ts.isVariableDeclaration(made) || ts.isBindingElement(made))) return null;
+        let found = this.names.get(symbol);
+        if (found === undefined) this.names.set(symbol, found = this.namedBy(made));
+        return found;
+    }
+
+    private namedBy(made: ts.VariableDeclaration | ts.BindingElement): NamedPlace | null {
+        if (!ts.isIdentifier(made.name)) return null;
+        // (A type that only a method's own variables have is read here, before the first of them is)
+        const type = this.checker.getTypeAtLocation(made.name);
+        if (!this.isKept(type) && !(this.typeQuietly(made.name, type) && this.isKept(type))) return null;
+        // for (const [id, slot] of this.byId)
+        const whole = ts.isBindingElement(made) ? made.parent.parent : made;
+        if (!ts.isVariableDeclaration(whole)) return null;
+        const loop = whole.parent.parent;
+        const from = ts.isForOfStatement(loop) ? loop.expression : whole.initializer;
+        if (from && this.outside.root(from) && !this.outside.isChanged(from)) return null; // (Nothing changes a constant, so a copy of one is as good)
+        if (ts.isForOfStatement(loop)) {
+            const pairs = mapCopied(loop.expression), copied = pairs && this.isMap(pairs.target) ? pairs.target : this.copiedList(loop.expression);
+            return copied ? { of: copied, each: true, copied: true } : { of: loop.expression, each: true };
+        }
+        if (whole !== made) return null;
+        const gets = this.getsOf(made);
+        if (gets) return gets;
+        const first = made.initializer && orNothing(made.initializer), of = first ? this.placePicked(first) ?? this.heldAt(first) : null;
+        return of && { of, each: false };
+    }
+
+    /** ...which it is, of `e` that is known to (getsOf). */
+    pickAt(e: ts.Expression): ts.Expression {
+        return this.placePicked(e) ?? bare(e);
+    }
+
+    /** The place of the object that `e` picks of a list's own: `[...this.ps].sort(...)[0]!`. Null for any other. */
+    private placePicked(e: ts.Expression): ts.Expression | null {
+        const list = listPicked(e);
+        return list && this.holdsList(list) ? placeIn(list, bare(e)) : null;
+    }
+
+    /** Whether TypeScript says `e` is a Map (or ReadonlyMap). */
+    isMap(e: ts.Expression): boolean {
+        return /^(Readonly)?Map$/.test(this.checker.getNonNullableType(this.checker.getTypeAtLocation(e)).getSymbol()?.getName() ?? "");
+    }
+
+    private holdsList(e: ts.Expression): boolean {
+        return this.checker.isArrayType(this.checker.getNonNullableType(this.checker.getTypeAtLocation(e))) && !!this.heldAt(e);
+    }
+
+    /** What the `let` that `made` is names where each that it's given is one of the same list's objects, or nothing. */
+    private getsOf(made: ts.VariableDeclaration): NamedPlace | null {
+        if (ts.getCombinedNodeFlags(made) & ts.NodeFlags.Const || !ts.isIdentifier(made.name)) return null;
+        const name = this.checker.getSymbolAtLocation(made.name)!, gets: ts.Expression[] = made.initializer ? [made.initializer] : [], first = gets.length;
+        let other = false, root: ts.Node = made;
+        while (!ts.isBlock(root) && !ts.isCaseBlock(root) && !ts.isFunctionLike(root) && !ts.isSourceFile(root)) root = root.parent;
+        const isIt = (n: ts.Node): boolean => ts.isIdentifier(n) && n.text === name.name && (ts.isShorthandPropertyAssignment(n.parent) ? this.checker.getShorthandAssignmentValueSymbol(n.parent) : this.checker.getSymbolAtLocation(n)) === name;
+        const visit = (n: ts.Node): void => {
+            if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+                const to = bare(n.left), has = (at: ts.Node): boolean => isIt(at) || !!ts.forEachChild(at, has);
+                if (isIt(to) && (n.operatorToken.kind === ts.SyntaxKind.EqualsToken || n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken)) gets.push(n.right);
+                else if (isIt(to) || (ts.isArrayLiteralExpression(to) || ts.isObjectLiteralExpression(to)) && has(to)) other = true; // [best, next] = [next, best]
+            }
+            if (!other) ts.forEachChild(n, visit);
+        };
+        visit(root);
+        if (other || gets.length === first) return null;
+        this.names.set(name, null); // (One that it's given may be given it)
+        let list: ts.Expression | null = null;
+        for (const e of gets) for (const of of this.listsFor(e, name) ?? [null]) {
+            if (!of || list && written(of) !== written(list)) return null;
+            list ??= of;
+        }
+        return list && this.holdsList(list) && this.isOneList(list) ? { of: placeIn(list, made.name), each: false, gets } : null;
+    }
+
+    /** The lists that the variable `name` has one of when it's given `e`: none for `null`, and for what it has itself. Null where it may have another. */
+    private listsFor(e: ts.Expression, name: ts.Symbol): readonly ts.Expression[] | null {
+        e = bare(orNothing(e));
+        if (isNothing(e)) return [];
+        const sides = ts.isConditionalExpression(e) ? [e.whenTrue, e.whenFalse] : ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? [e.left, e.right] : null;
+        if (sides) {
+            const simple = (side: ts.Expression): boolean => isNothing(side) || ts.isIdentifier(bare(side)), of = sides.map(side => simple(side) ? this.listsFor(side, name) : null);
+            return of.includes(null) ? null : of.flat() as ts.Expression[];
+        }
+        if (ts.isIdentifier(e)) {
+            if (this.checker.getSymbolAtLocation(e) === name) return [];
+            const named = this.named(e), of = named && bare(named.of);
+            return !of ? null : named.each ? this.checker.isArrayType(this.checker.getNonNullableType(this.checker.getTypeAtLocation(of))) ? [of] : null : this.listsFor(of, name);
+        }
+        if (pickedBy(e)) return [(e as ts.ElementAccessExpression).expression];
+        const list = listPicked(e);
+        if (list) return [list];
+        return this.heldAt(e) !== e ? null : ts.isElementAccessExpression(e) ? e.questionDotToken ? null : [e.expression]
+            : ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "find" ? [e.expression.expression] : null;
+    }
+
+    /** Whether `e` is one list wherever a method says it: `this.ps`, and `bag.slots` of a const. */
+    private isOneList(e: ts.Expression): boolean {
+        e = bare(e);
+        if (ts.isPropertyAccessExpression(e)) return !e.questionDotToken && this.isOneList(e.expression);
+        const made = ts.isIdentifier(e) ? this.checker.getSymbolAtLocation(e)?.valueDeclaration : undefined;
+        return e.kind === ts.SyntaxKind.ThisKeyword || !!made && (ts.isClassDeclaration(made) || ts.isParameter(made) || (ts.getCombinedNodeFlags(made) & ts.NodeFlags.Const) !== 0);
+    }
+
+    /** The list that `[...this.bag]` copies or `this.bag.filter(...)` picks from, where a place keeps it. */
+    private copiedList(e: ts.Expression): ts.Expression | null {
+        const of = pickOf(e)?.of;
+        return of && this.holdsList(of) ? of : null;
+    }
+
+    /** The place that keeps the object `e` gives: a variable, a field, an element, a list's `find(...)` or a Map's `get(...)`. Null for a new object, and one of several places'. */
+    heldAt(e: ts.Expression): ts.Expression | null {
+        while (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e)) e = e.expression;
+        if (ts.isIdentifier(e)) {
+            const made = this.checker.getSymbolAtLocation(e)?.valueDeclaration;
+            return made && (ts.isVariableDeclaration(made) || ts.isBindingElement(made) || ts.isParameter(made)) ? e : null;
+        }
+        if (ts.isPropertyAccessExpression(e)) {
+            const field = this.checker.getSymbolAtLocation(e.name), made = field?.valueDeclaration;
+            return field && made && field.flags & ts.SymbolFlags.Property && isGames(made) ? e : null;
+        }
+        const on = ts.isElementAccessExpression(e) ? e.expression
+            : ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.arguments.length === 1 ? e.expression.expression : null;
+        if (!on) return null;
+        const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(on)), list = this.checker.isArrayType(type);
+        const name = ts.isCallExpression(e) ? (e.expression as ts.PropertyAccessExpression).name.text : null;
+        return name === null ? list ? e : null : name === "find" && list || name === "get" && /^(Readonly)?Map$/.test(type.getSymbol()?.getName() ?? "") ? e : null;
+    }
+
+    /** Whether the field `name` of `cls` is there and refused, which is said where it's declared and at none of its uses. */
+    refusedField(cls: SimClass, name: string): boolean {
+        for (let at: SimClass | undefined | null = cls; at; at = at.base) {
+            const made = at.node.members.flatMap((m): readonly ts.Node[] => ts.isPropertyDeclaration(m) ? m.name.getText() === name ? [m] : []
+                : ts.isConstructorDeclaration(m) ? m.parameters.filter(p => ts.getModifiers(p)?.length && p.name.getText() === name) : [])[0];
+            if (!made) continue;
+            const file = made.getSourceFile(), line = (at: number) => file.getLineAndCharacterOfPosition(at).line + 1;
+            return this.problems.some(p => p.file === file.fileName && p.line >= line(made.getStart(file)) && p.line <= line(made.end));
+        }
+        return false;
+    }
+
+    /** Whether a value of `type` is an object that TypeScript puts in two places as one: a struct, a plain class's, a list, a Map, a Set. */
+    isKept(type: ts.Type): boolean {
+        type = this.checker.getNonNullableType(type);
+        return this.checker.isArrayType(type) || /^(Readonly)?(Map|Set)$/.test(type.getSymbol()?.getName() ?? "") || !!this.structOfType(type);
+    }
+
     /** Whether `e`, in a plain class's method, is the object it's called on or something in it. */
     ownPlace(e: ts.Expression): boolean {
         for (;;) {
-            if (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression;
+            const named = this.named(e), from = named && sourcesOf(named.of);
+            if (from) return from.some(one => this.ownPlace(one)); // for (const p of [this.a, this.b]) p.hp = 1;
+            if (named) e = named.of;
+            else if (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e) || ts.isAsExpression(e)) e = e.expression;
             else if (e.kind === ts.SyntaxKind.ThisKeyword || e.kind === ts.SyntaxKind.SuperKeyword) return true;
             else if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) {
                 e = e.expression;
                 if (this.isReference(e)) return false; // this.owner.hp = 1 is the owner's
-            } else if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "get") e = e.expression.expression;
+            } else if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && ["get", "find", "values"].includes(e.expression.name.text)) e = e.expression.expression;
             else return false;
         }
     }
@@ -771,7 +1145,7 @@ export class Classes {
         if (seen.has(whole)) return false;
         seen.add(whole);
         const within = (type: PType): boolean => type.k === "struct" ? this.holds(type.of, part, seen)
-            : type.k === "list" ? within(type.of) : type.k === "map" && within(type.value);
+            : type.k === "list" || type.k === "maybe" ? within(type.of) : type.k === "map" && within(type.value);
         return whole.fields.some(f => within(f.type));
     }
 
@@ -815,21 +1189,22 @@ export class Classes {
         for (const struct of new Set(this.structs.values())) {
             if (this.structsAsked.has(struct)) continue;
             this.structsAsked.add(struct);
-            const reaches = (of: SimStruct, seen: SimStruct[]): boolean => of.fields.some(f => f.type.k === "struct"
-                && (f.type.of === struct || (!seen.includes(f.type.of) && reaches(f.type.of, [...seen, f.type.of]))));
-            const itself = struct.fields.find(f => f.type.k === "struct" && (f.type.of === struct || reaches(f.type.of, [f.type.of])));
-            if (!itself || itself.type.k !== "struct") continue;
+            const reaches = (type: PType, seen: SimStruct[]): boolean => type.k === "struct" && (type.of === struct
+                || !seen.includes(type.of) && type.of.fields.some(f => reaches(valueOf(f.type), [...seen, type.of])));
+            const itself = struct.fields.find(f => reaches(valueOf(f.type), [])), of = itself && valueOf(itself.type);
+            if (!itself || of?.k !== "struct") continue;
             struct.broken = true;
             this.problems.push(problemAt("PTS0001", ts.isPropertySignature(itself.node) || ts.isPropertyDeclaration(itself.node) ? itself.node.name : itself.node, `${struct.name} can't hold ${articled(struct.name)}` +
-                `${itself.type.of !== struct ? ` (through ${itself.type.of.name})` : ""}: it would have no end. ` +
-                `Hold a list of them, ${struct.name}[], or the place of one in a list.`));
+                `${of.of !== struct ? ` (through ${of.of.name})` : ""}: the match keeps a whole one in the field, not a name for one that is elsewhere, so it would have no end. ` +
+                `Keep them all in a list, and the place there of the one this is about: ${itself.name}: i32 = -1. Or hold a list of them, ${struct.name}[].`));
         }
     }
 
-    /** Whether TypeScript has `node` as an entity (a class's, a handle, a wheel): what is written through it changes no variable that names it. */
+    /** Whether TypeScript has `node` as an entity (a class's, a handle, a wheel, an agent, an obstacle, a link): what is written through it changes no variable that names it. */
     isReference(node: ts.Expression): boolean {
         const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
-        if (["Simulated", "EntityHandle", "EntityInstance", "Physics3D.WheelCollider"].includes(ownName(this.checker, type.aliasSymbol ?? type.getSymbol()) ?? "")) return true;
+        const own = ownName(this.checker, type.aliasSymbol ?? type.getSymbol());
+        if (["Simulated", "EntityHandle", "EntityInstance", "Physics3D.WheelCollider"].includes(own ?? "") || navNamed(own)) return true;
         const cls = this.classOf(type.getSymbol());
         return !!cls && typeOfClass(cls).k === "entity";
     }
@@ -841,8 +1216,26 @@ export class Classes {
             const of = new Set(type.types.map(t => this.structOfType(t)));
             return of.size === 1 ? [...of][0] : undefined;
         }
-        const node = this.structNode(type.aliasSymbol ?? type.getSymbol());
+        const node = this.structNode(nameOf(type));
         return node ? this.structs.get(node) : undefined;
+    }
+
+    /** The struct `node` is or has: a variable that took its type from a copy (`const mine = { ...slot }`) has slot's, by a type with no name. */
+    structAt(node: ts.Node): SimStruct | undefined {
+        while (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) node = node.expression;
+        const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node)), struct = this.structOfType(type);
+        if (struct || !ts.isIdentifier(node)) return struct;
+        const made = type.getSymbol()?.declarations?.[0];
+        return made && ts.isObjectLiteralExpression(made) ? this.structSpread(made) : undefined;
+    }
+
+    /** The struct that `{ ...slot, count: 1 }` is another of, where no place says its type: slot's, that has every field it names. */
+    structSpread(node: ts.ObjectLiteralExpression): SimStruct | undefined {
+        for (const p of node.properties) {
+            const struct = ts.isSpreadAssignment(p) ? this.structAt(p.expression) : undefined;
+            if (struct && (!struct.family || node.properties.length === 1) && onlyHas(node, struct.fields)) return struct;
+        }
+        return undefined;
     }
 
     /**
@@ -868,7 +1261,7 @@ export class Classes {
     structExpected(type: ts.Type | undefined, at: ts.Node): PType | null | undefined {
         if (!type) return undefined;
         type = this.checker.getNonNullableType(type);
-        return this.structOf(type.aliasSymbol ?? type.getSymbol(), at);
+        return this.structOf(nameOf(type), at);
     }
 
     /** Resolve through the member symbol so imports and namespace aliases keep the declaration's name. */
@@ -877,17 +1270,20 @@ export class Classes {
         const symbol = this.checker.getSymbolAtLocation(node.name);
         if (!symbol || !(symbol.flags & ts.SymbolFlags.EnumMember)) return undefined;
         const type = this.enumOf(symbol);
-        if (type) return { code: `${purrType(type)}.${purrWord(symbol.name)}`, type };
+        if (type?.k === "enum") return { code: `${purrType(type)}.${purrWord(symbol.name)}`, type };
         return undefined;
+    }
+
+    /** The number or the text that an enum's member (`Walk.Run`) is. */
+    enumValue(node: ts.Expression): number | string | undefined {
+        if (!ts.isPropertyAccessExpression(node)) return undefined;
+        const symbol = this.checker.getSymbolAtLocation(node.name), member = symbol?.declarations?.find(ts.isEnumMember);
+        return member && this.enumOf(symbol) && this.checker.getConstantValue(member);
     }
 
     /** The number an enum's member (`Walk.Run`) is. */
     enumNumber(node: ts.Expression): number | undefined {
-        if (!this.enumMember(node)) return undefined;
-        let symbol = this.checker.getSymbolAtLocation((node as ts.PropertyAccessExpression).name);
-        if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
-        const member = symbol?.declarations?.find(ts.isEnumMember);
-        const value = member && this.checker.getConstantValue(member);
+        const value = this.enumValue(node);
         return typeof value === "number" ? value : undefined;
     }
 
@@ -1010,15 +1406,15 @@ export class Classes {
         return found;
     }
 
-    /** The classes the game spawns by themselves, `Spin.spawn()`: an entity with a Transform and no body. */
+    /** The classes the game spawns by themselves, `Spin.spawn()` or `new Spin()`: an entity with a Transform and no body. */
     private alone(): Set<SimClass> {
         if (this.spawnedAlone) return this.spawnedAlone;
         const alone = this.spawnedAlone = new Set<SimClass>();
         const visit = (node: ts.Node): void => {
-            if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "spawn") {
-                const cls = this.classOf(this.checker.getSymbolAtLocation(node.expression.expression));
-                if (cls) alone.add(cls);
-            }
+            const made = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "spawn" ? node.expression.expression
+                : ts.isNewExpression(node) ? node.expression : undefined;
+            const cls = made && this.classOf(this.checker.getSymbolAtLocation(made));
+            if (cls) alone.add(cls);
             node.forEachChild(visit);
         };
         for (const file of this.files) visit(file);
@@ -1097,6 +1493,7 @@ export class Classes {
         };
         for (const cls of this.all) {
             if (cls.kind !== "simulated") continue;
+            for (const field of cls.fields) if (field.node.initializer) visit(field.node.initializer);
             for (const m of cls.methods) {
                 if (m.kind === "view" || m.kind === "local" || m.kind === "viewCall" || !m.node.body) continue;
                 visit(m.node.body);
@@ -1209,20 +1606,21 @@ export class Classes {
                         slots.push({ key, kind: "animator", options, node: prop });
                         continue;
                     }
-                    if (own === "PurrNavMeshAgent") {
+                    const nav = navNamed(own);
+                    if (nav) {
                         const options = new Map<string, ts.Expression>();
                         const args = val.arguments ?? [];
-                        if (slots.some(s => s.kind === "agent")) {
-                            this.problems.push(problemAt("PTS0008", val, `${name} can only have one PurrNavMeshAgent. Remove one.`));
+                        if (navSlot(slots, nav)) {
+                            this.problems.push(problemAt("PTS0008", val, `${name} can only have one ${own}. ${nav === "link" ? "For more, give it a list of them in code: Navigation.setLinks(this, [{ endPoint: ... }, { endPoint: ... }])." : "Remove one."}`));
                             continue;
                         }
                         if (args.length > 1) {
-                            this.problems.push(problemAt("PTS0002", val, "new PurrNavMeshAgent(...) takes at most one options object"));
+                            this.problems.push(problemAt("PTS0002", val, `new ${own}(...) takes at most one options object`));
                             continue;
                         }
-                        if (args.length === 1 && !this.optionsOf(args[0]!, "PurrNavMeshAgent", options)) continue;
-                        this.usesAgent = true;
-                        slots.push({ key, kind: "agent", options, node: prop });
+                        if (args.length === 1 && !this.optionsOf(args[0]!, own!, options)) continue;
+                        this.useNav(nav, val);
+                        slots.push({ key, kind: nav, options, node: prop });
                         continue;
                     }
                     const spec = physicsComponentFromOwn(own);
@@ -1266,13 +1664,26 @@ export class Classes {
         }
     }
 
-    /** Refuses an agent whose object isn't its to move: a dynamic body's, which the physics step moves, or a 2D one's. */
+    /** Refuses an agent whose object isn't its to move: a dynamic body's, which the physics step moves, or a 2D one's. And an obstacle or a link in 2D, or an obstacle that cuts away its own agent's ground. */
     private walks(name: string, slots: readonly SimEntitySlot[]): void {
-        const agent = slots.find((s): s is Extract<SimEntitySlot, { kind: "agent" }> => s.kind === "agent");
+        const agent = navSlot(slots, "agent"), obstacle = navSlot(slots, "obstacle"), link = navSlot(slots, "link");
         const body = slots.find((s): s is PhysicsSlot => s.kind === "physics" && s.tsName === "Body");
-        if (!agent || !body) return;
-        const problem = this.agentsBody(name, agent.options, body, body.options);
+        const problem = agent && body && this.agentsBody(name, agent.options, body, body.options);
         if (problem) this.problems.push(problemAt("PTS0004", agent.node, problem));
+        if (slots.some(s => s.kind === "physics" && s.dim === 2)) {
+            if (obstacle) this.problems.push(problemAt("PTS0004", obstacle.node, `A PurrNavMeshObstacle is in the way on ground in 3D, and ${name} is in 2D. Remove it.`));
+            if (link) this.problems.push(problemAt("PTS0004", link.node, `A PurrNavMeshLink leads over ground in 3D, and ${name} is in 2D. Remove it.`));
+        }
+        const itself = agent && obstacle && this.inItsOwnWay(name, agent, agent.options, obstacle, obstacle.options);
+        if (itself) this.problems.push(problemAt("PTS0004", obstacle.node, itself));
+    }
+
+    /** What's wrong where an entity's agent and its obstacle are both on, and that carves, by what defineEntity or a spawn gives the two; null for nothing. (One without a hole is in everyone's way but its own agent's.) */
+    inItsOwnWay(name: string, agent: NavSlot, walks: ReadonlyMap<string, ts.Expression>, obstacle: NavSlot, blocks: ReadonlyMap<string, ts.Expression>): string | null {
+        const on = (said: ts.Expression | undefined, unsaid = true) => said ? this.checker.typeToString(this.checker.getTypeAtLocation(said)) === "true" : unsaid;
+        if (!on(walks.get("enabled")) || !on(blocks.get("enabled")) || !on(blocks.get("carving"), false)) return null;
+        return `${name}'s ${agent.key} and ${obstacle.key} are both on as it's spawned, and ${obstacle.key} carves, so it would cut away the ground it stands on. Give ${obstacle.key} enabled: false, ` +
+            `and turn it on where you turn ${agent.key} off.`;
     }
 
     /** What's wrong with the agent of an entity with a `body`, by what defineEntity or a spawn gives the two; null for nothing. */
@@ -1292,12 +1703,12 @@ export class Classes {
      * of them put in (`{ ...WHEEL, center }`): each by its name, a later one in an earlier one's place.
      */
     private optionsOf(given: ts.Expression, what: string, into: Map<string, ts.Expression>): boolean {
-        while (ts.isParenthesizedExpression(given) || ts.isAsExpression(given) || ts.isSatisfiesExpression(given)) given = given.expression;
-        if (!ts.isObjectLiteralExpression(given)) {
-            this.problems.push(problemAt("PTS0002", given, `new ${what}({ ... }) takes an object literal of options`));
+        const object = this.constantObject(given);
+        if (!object) {
+            this.problems.push(problemAt("PTS0002", given, `new ${what}({ ... }) takes an object literal of options, or a const of them from the top of a file`));
             return false;
         }
-        for (const p of given.properties) {
+        for (const p of object.properties) {
             if (ts.isSpreadAssignment(p)) {
                 const from = this.constantObject(p.expression);
                 if (!from) {
@@ -1330,6 +1741,20 @@ export class Classes {
             && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0 ? this.constantObject(declared.initializer) : undefined;
     }
 
+    /** The options `node` writes out, there, by a const or in a `new PurrNavMeshLink`, into `into`. False where one isn't by its name. */
+    constantOptions(node: ts.Expression, into: Map<string, ts.Expression>): boolean {
+        while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = node.expression;
+        if (ts.isNewExpression(node) && navNamed(ownName(this.checker, this.checker.getSymbolAtLocation(node.expression)))) {
+            return !node.arguments?.length || this.constantOptions(node.arguments[0]!, into);
+        }
+        return this.constantObject(node)?.properties.every(p => {
+            if (ts.isSpreadAssignment(p)) return this.constantOptions(p.expression, into);
+            if (!ts.isPropertyAssignment(p) || !ts.isIdentifier(p.name)) return false;
+            into.set(p.name.text, p.initializer);
+            return true;
+        }) ?? false;
+    }
+
     /** Marks the colliders of an entity that are parts of it, and refuses wheels where they could hold nothing up. */
     private parted(name: string, obj: ts.ObjectLiteralExpression, slots: SimEntitySlot[]): void {
         // An entity has one component of a kind: the first collider of each is on it, and the others are its parts
@@ -1349,6 +1774,11 @@ export class Classes {
             if (!/^[a-zA-Z_][a-zA-Z_0-9]*$/.test(slot.key)) {
                 this.problems.push(problemAt("PTS0006", slot.node, `Rename ${slot.key} using ASCII letters, digits and underscores, like frontLeft`));
             }
+        });
+        // A tilemap no code names is one collider of several boxes, by the entity itself where that has no other of its own
+        const own = slots.filter(s => s.kind === "physics" && s.tsName !== "Body" && s.tsName !== "Car" && !s.part);
+        slots.forEach((slot, i) => {
+            if (slot.kind === "physics" && slot.tsName === "TilemapCollider" && !slot.part && own.length > 1) slots[i] = { ...slot, part: { kept: null } };
         });
         const wheels = slots.filter(isWheel);
         const body = slots.find((s): s is PhysicsSlot => s.kind === "physics" && s.tsName === "Body");
@@ -1385,6 +1815,19 @@ export class Classes {
         const type = this.checker.getTypeAtLocation(node);
         return type.isStringLiteral() ? type.value : undefined;
     }
+
+    /** Whether the game's code asks or changes what a TilemapCollider's cells are, so each it names is a map of the Tiles package. */
+    get digs(): boolean {
+        return this.digging ??= this.sources.some(file => {
+            if (!/\.\s*(?:isSolid|setSolid)\b/.test(file.text)) return false;
+            const visit = (node: ts.Node): boolean => ts.isPropertyAccessExpression(node) && (node.name.text === "isSolid" || node.name.text === "setSolid")
+                && ownName(this.checker, this.checker.getNonNullableType(this.checker.getTypeAtLocation(node.expression)).getSymbol()) === "Physics2D.TilemapCollider"
+                || (ts.forEachChild(node, visit) ?? false);
+            return visit(file);
+        });
+    }
+
+    private digging: boolean | undefined;
 
     /** Whether the project's code reaches a collider by its name (`crate.lid`, a parameter, a spawn's option), past `definition`. */
     private namesPart(key: string, definition: ts.Node): boolean {
@@ -1442,7 +1885,8 @@ export class Classes {
             const names = entities.map(e => e.name).join(" and ");
             const other = entities.flatMap(ent => ent.slots.filter(s => s.key === p.name).map(s => ({ ent, s })))[0];
             const wrong = other
-                ? `${other.ent.name}.${p.name} is ${other.s.kind === "simulated" ? `the class ${other.s.cls.name}` : other.s.kind === "animator" ? "a PurrAnimator" : other.s.kind === "agent" ? "a PurrNavMeshAgent"
+                ? `${other.ent.name}.${p.name} is ${other.s.kind === "simulated" ? `the class ${other.s.cls.name}` : other.s.kind === "animator" ? "a PurrAnimator"
+                    : isNavSlot(other.s) ? `a ${NAV_PARTS[other.s.kind].name}`
                     : `a Physics${other.s.dim}D.${other.s.tsName}`}, not a wheel.`
                 : `${names} ${entities.length > 1 ? "have" : "has"} no wheel named ${p.name}.`;
             this.problems.push(problemAt("PTS0004", p.node, has ? `${wrong} ${has}. Name the parameter as one of them.`
@@ -1608,16 +2052,49 @@ export class Classes {
         if (!symbol) return undefined;
         if (symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
         for (const d of symbol.declarations ?? []) {
-            const cls = ts.isClassDeclaration(d) ? this.byNode.get(d) : undefined;
+            const cls = ts.isClassDeclaration(d) ? this.byNode.get(d) ?? this.sharedEvent(d, symbol) : undefined;
             if (cls) return cls;
         }
         return undefined;
     }
 
+    /** An event of the project's .purr files, as the class purr.generated.d.ts has of it: none of the game's own classes. */
+    private sharedEvent(node: ts.ClassDeclaration, symbol: ts.Symbol): SimClass | undefined {
+        const name = this.shared.name(this.checker, symbol), fields = this.shared.events.get(name);
+        if (!fields) return undefined;
+        let cls = this.sharedEvents.get(name);
+        if (cls) return cls;
+        const written = new Map(node.members.filter(ts.isPropertyDeclaration).map(m => [m.name.getText(), m]));
+        cls = {
+            name, kind: "event", node, file: node.getSourceFile(), doc: "", statics: [], behaviorTrees: [], locals: [], pageTyped: new Map(), methods: [],
+            staticsName: "", base: null, isAbstract: false,
+            fields: fields.map(([field, type]) => ({ name: field, purr: purrWord(field), type, node: written.get(field)!, doc: "", isStatic: false, correction: undefined })),
+        };
+        this.sharedEvents.set(name, cls);
+        return cls;
+    }
+    private readonly sharedEvents = new Map<string, SimClass>();
+
     private compiled(decorator: ts.Decorator): boolean {
-        const expression = decorator.expression;
-        const name = ownName(this.checker, this.checker.getSymbolAtLocation(ts.isCallExpression(expression) ? expression.expression : expression));
+        const name = this.markOf(decorator);
         return name === "native" || name === "worker";
+    }
+
+    /** The decorator's name where it's one of the framework's. */
+    private markOf(decorator: ts.Decorator): string | undefined {
+        return markOf(this.checker, decorator);
+    }
+
+    /** The match runs nothing of a class that isn't simulated, so what is marked in one would be lost without a word. */
+    private unread(node: ts.ClassLikeDeclaration): void {
+        for (const member of node.members) {
+            const marks = ts.canHaveDecorators(member) ? (ts.getDecorators(member) ?? []).filter(d => this.markOf(d) && !this.compiled(d)) : [];
+            const mark = marks[0], names = marks.map(d => this.markOf(d));
+            if (!mark || names.includes("command") && names.includes("local") && node.name && ts.isSourceFile(node.parent)) continue; // (scanLocalCommands)
+            const name = this.markOf(mark)!, its = member.name?.getText() ?? "it";
+            this.problems.push(problemAt("PTS0004", mark, `${node.name?.text ?? "This class"} doesn't extend Simulated, so @${name} does nothing here. ` +
+                `Move ${its} to a class that does.`));
+        }
     }
 
     private find(file: ts.SourceFile, node: ts.Node): void {
@@ -1626,7 +2103,9 @@ export class Classes {
             node.forEachChild(child => this.findNested(child));
             return;
         }
+        node.members.forEach(member => member.forEachChild(child => this.findNested(child)));
         const extended = this.baseOf(node);
+        if (!extended) this.unread(node);
         if (!extended && !node.members.some(m => ts.isMethodDeclaration(m) && ts.getDecorators(m)?.some(d =>
             this.compiled(d)))) return;
         const base = extended?.root ?? "Simulated";
@@ -1641,7 +2120,7 @@ export class Classes {
         const name = node.name.text;
         const cls: SimClass = {
             name, kind: BASES[base], node, file, doc: docOf(node), ...(!extended ? { nativeOnly: true } : {}),
-            fields: [], statics: [], behaviorTrees: [], locals: [], methods: [], staticsName: `${name}Statics`,
+            fields: [], statics: [], behaviorTrees: [], locals: [], again: [], pageTyped: new Map(), methods: [], staticsName: `${name}Statics`,
             base: null, isAbstract: (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Abstract) !== 0,
         };
         this.all.push(cls);
@@ -1671,6 +2150,7 @@ export class Classes {
                 this.problems.push(problemAt("PTS0008", node.name ?? node, `Move this class to the top level of its file. Classes that extend ${base.written} can't be nested.`));
                 return;
             }
+            this.unread(node);
         }
         node.forEachChild(child => this.findNested(child));
     }
@@ -1730,19 +2210,104 @@ export class Classes {
         for (const member of cls.node.members) {
             if (ts.isPropertyDeclaration(member)) this.field(cls, member);
         }
+        // (...and those that a constructor's parameters are)
+        for (const member of cls.node.members) if (ts.isConstructorDeclaration(member)) this.constructorOf(cls, member);
         for (const member of cls.node.members) {
-            if (ts.isPropertyDeclaration(member)) continue;
+            if (ts.isPropertyDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
             if (ts.isMethodDeclaration(member)) this.method(cls, member);
-            else if (ts.isConstructorDeclaration(member)) {
-                this.problems.push(problemAt("PTS0008", member, `Remove the constructor. Initialize fields directly or use ${cls.name}.spawn({ ... }).`));
-            } else if (ts.isGetAccessor(member) || ts.isSetAccessor(member)) {
-                this.problems.push(problemAt("PTS0002", member, "Simulated classes can't have getters or setters. Use a method."));
+            else if (ts.isGetAccessor(member) || ts.isSetAccessor(member)) {
+                // (Any other is read as a method: accessors.ts)
+                const mark = ts.getDecorators(member)?.[0];
+                this.problems.push(problemAt("PTS0002", mark?.expression ?? member, `A ${ts.isGetAccessor(member) ? "getter" : "setter"} can't have ${mark?.getText().replace(/\(.*/s, "") ?? "this"}. Use a method.`));
             } else if (ts.isClassStaticBlockDeclaration(member)) {
                 this.problems.push(problemAt("PTS0002", member, "Simulated classes can't have static blocks. Use a static @on(Events.Started) method."));
             } else if (!ts.isSemicolonClassElement(member) && !ts.isIndexSignatureDeclaration(member)) {
                 this.problems.push(problemAt("PTS0002", member, "This member isn't supported in a simulated class"));
             }
         }
+    }
+
+    /** A simulated class's constructor: the match runs it as it makes one (making.ts). */
+    private constructorOf(cls: SimClass, node: ts.ConstructorDeclaration): void {
+        if (!node.body) return; // An overload's signature
+        if (cls.kind === "input") {
+            this.problems.push(problemAt("PTS0008", node, "An input can't have a constructor. Set its fields where they're declared."));
+            return;
+        }
+        const params: SimParam[] = [], kept: { param: SimParam; field: SimField; owner: SimClass }[] = [];
+        for (const p of node.parameters) {
+            if (!ts.isIdentifier(p.name)) {
+                this.problems.push(problemAt("PTS0002", p, `A constructor can't take ${p.name.getText()}. Write options: ${p.type?.getText() ?? "Options"}.`));
+                continue;
+            }
+            if (p.dotDotDotToken) {
+                this.problems.push(problemAt("PTS0002", p, `A constructor can't take ...${p.name.text}. Take a list: ${p.name.text}: ${p.type && listed(p.type) ? p.type.getText() : "i32[]"}.`));
+                continue;
+            }
+            if (!p.type && !p.initializer) {
+                this.problems.push(problemAt("PTS0001", p.name, `${p.name.text} needs a type, like ${p.name.text}: f32.`));
+                continue;
+            }
+            const given = this.checker.getTypeAtLocation(p);
+            if (this.pageTypes.has(given)) {
+                if (ts.getModifiers(p)?.length) this.isPages(cls, p, p.name.text);
+                const holds = this.pageTypes.holds(given);
+                this.problems.push(problemAt("PTS0001", p.name, `A constructor can't take ${p.name.text}, it's this machine's. ${instead(holds, `Use it in ${madeIn(holds, cls.name)}.`)}`));
+                continue;
+            }
+            const type = this.typeOfParam(p, p.name), param = type && this.mayLeaveOut(p, p.name, type);
+            if (!param) continue;
+            const why = ENTITYS_OWN.has(type.k) ? "Ask for it in an @on(Events.Spawned) method." : NOT_MADE_WITH.has(type.k) ? "Pass the values it needs." : null;
+            if (why) {
+                this.problems.push(problemAt("PTS0001", p.name, `A constructor can't take ${spoken(type)}. ${why}`));
+                continue;
+            }
+            params.push(param);
+            if (!ts.getModifiers(p)?.length) continue;
+            const field = this.fieldOfParam(cls, p, p.name, param.type);
+            if (field) kept.push({ param, ...field });
+        }
+        cls.methods.push({
+            // (What lowers a method reads its name, its parameters and its body, which a constructor has the last two of)
+            name: "constructor", node: node as unknown as ts.MethodDeclaration, owner: cls, kind: "helper", isStatic: false, event: null, eventOf: null, verified: false,
+            withOwnership: false, isAsync: false, params, sender: null, returns: VOID, doc: docOf(node), purr: this.functions.method(cls, "constructor", false),
+            after: [], before: [], isAbstract: false,
+            begins: { written: node, starts: [], kept, keptFirst: false, ...params.length < node.parameters.length ? { refused: true as const } : {} },
+        });
+    }
+
+    /** Whether the field `node` of `name`, which the match has whole, is refused for its type: one of the page's objects. */
+    private cantHoldPages(node: ts.PropertyDeclaration | ts.PropertySignature | ts.ParameterDeclaration, name: string): boolean {
+        const type = this.checker.getTypeAtLocation(node);
+        if (!this.pageTypes.has(type)) return false;
+        this.problems.push(problemAt("PTS0001", node.name, `The match can't hold ${node.name.getText()}, it's this machine's. ${instead(this.pageTypes.holds(type), `Remove it from ${name}.`)}`));
+        return true;
+    }
+
+    /** Whether the field `node` is this machine's by its type, as if it had `@local`: one of the page's objects. */
+    private isPages(cls: SimClass, node: ts.PropertyDeclaration | ts.ParameterDeclaration, name: string): boolean {
+        const type = this.checker.getTypeAtLocation(node);
+        if (!this.pageTypes.has(type)) return false;
+        cls.locals.push(name);
+        cls.pageTyped.set(name, this.pageTypes.holds(type));
+        return true;
+    }
+
+    /** The field a constructor's parameter is, `constructor(private speed: f32)`: a new one of `cls`, or one above it that it declares again. */
+    private fieldOfParam(cls: SimClass, p: ts.ParameterDeclaration, at: ts.Identifier, type: PType): { readonly field: SimField; readonly owner: SimClass } | null {
+        const name = at.text;
+        for (let owner = cls.base; owner; owner = owner.base) {
+            const field = owner.fields.find(f => f.name === name);
+            if (field && sameType(field.type, type)) return { field, owner };
+            if (!field && !owner.statics.some(f => f.name === name) && !owner.locals.includes(name)) continue;
+            this.problems.push(problemAt("PTS0008", at, field ? twoTypes(name, type, field.type, owner.name)
+                : `${owner.name} already has ${name}. Rename one.`));
+            return null;
+        }
+        if (this.cantKeep(at, name, type)) return null;
+        const field: SimField = { name, purr: purrWord(name), node: p, type, doc: docOf(p), isStatic: false, correction: undefined };
+        cls.fields.push(field);
+        return { field, owner: cls };
     }
 
     /** An event's class holds its fields, which it carries, and nothing else. */
@@ -1763,8 +2328,7 @@ export class Classes {
     private decorators(node: ts.HasDecorators): Mark[] {
         const out: Mark[] = [];
         for (const d of ts.getDecorators(node) ?? []) {
-            const call = ts.isCallExpression(d.expression) ? d.expression : null;
-            const callee = call ? call.expression : d.expression;
+            const { callee, call } = decoratorOf(d);
             const name = ownName(this.checker, this.checker.getSymbolAtLocation(callee));
             if (!name && ts.isIdentifier(callee) && callee.text === "dontPredict") {
                 this.problems.push(problemAt("PTS0004", d, "@dontPredict is now @dontExtrapolate. Rename it here and in the import."));
@@ -1775,7 +2339,7 @@ export class Classes {
                     "@viewCall, @local, @position, @rotation, @matchResult, @verified, @after, @before and @worker; an input's fields @absolute, @dontExtrapolate, @accumulate and @precision."));
                 continue;
             }
-            out.push({ name, node: d, args: call ? call.arguments : [] });
+            out.push({ name, node: d, called: !!call, args: call ? call.arguments : [] });
         }
         return out;
     }
@@ -1788,13 +2352,19 @@ export class Classes {
         const name = node.name.text;
         const isStatic = !!ts.getCombinedModifierFlags(node) && (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static) !== 0;
         const marks = this.decorators(node);
-        for (let at = cls.base; at; at = at.base) {
-            if (![...at.fields, ...at.statics].some(f => f.name === name) && !at.locals.includes(name)) continue;
-            this.problems.push(problemAt("PTS0008", node.name, `${at.name} already declares ${name}. Rename it in ${cls.name}.`));
+        const had = fieldAbove(cls, name);
+        if (had && (isStatic || marks.some(m => m.name !== "local") || had.isLocal !== marks.some(m => m.name === "local") || !had.isLocal && !had.field)) {
+            this.problems.push(problemAt("PTS0008", node.name, `${had.owner.name} already declares ${name}. Rename it in ${cls.name}.`));
+            return;
+        }
+        if (had?.field) {
+            const { field, owner } = had, { worked: _, ...held } = field, own = !node.type ? field.type : node.questionToken ? this.mayBeLeftOut(this.fieldType(node), node.name) : this.fieldType(node);
+            if (own && isNarrower(own, field.type)) cls.again!.push({ field: { ...held, node }, owner });
+            else if (own) this.problems.push(problemAt("PTS0008", node.name, twoTypes(name, own, field.type, owner.name)));
             return;
         }
         const pose = marks.find(m => m.name === "position" || m.name === "rotation");
-        if (pose && (marks.length !== 1 || ts.isCallExpression(pose.node.expression) || cls.kind === "input")) {
+        if (pose && (marks.length !== 1 || pose.called || cls.kind === "input")) {
             this.problems.push(problemAt("PTS0004", pose.node, `Use @${pose.name} alone, without parentheses, on a simulated field`));
             return;
         }
@@ -1808,7 +2378,7 @@ export class Classes {
                     `${first.name === "accumulate" ? "that each sim.setInput adds to one until a tick takes it" : "what a late player's guessed input does with one"}. Remove it from ${name}.`));
                 return;
             }
-            if (ts.isCallExpression(first.node.expression)) {
+            if (first.called) {
                 this.problems.push(problemAt("PTS0004", first.node, `@${first.name} takes nothing. Write @${first.name} ${name} without parentheses.`));
                 return;
             }
@@ -1838,7 +2408,7 @@ export class Classes {
         const result = marks.find(m => m.name === "matchResult");
         if (result) {
             const why = cls.kind === "input" ? `An input is one player's, and the result is the match's. Move ${name} to a class that extends Simulated.`
-                : marks.length !== 1 || ts.isCallExpression(result.node.expression) ? "Use @matchResult alone, without parentheses, on a static field."
+                : marks.length !== 1 || result.called ? "Use @matchResult alone, without parentheses, on a static field."
                 : !isStatic ? `Every ${cls.name} has its own ${name}, and a match has one result. Make it static: @matchResult static ${name}.`
                 : null;
             if (why) {
@@ -1858,13 +2428,11 @@ export class Classes {
             if (m === pose || m === result || m === fine || guesses.includes(m)) continue;
             this.problems.push(problemAt("PTS0004", m.node, `@${m.name} only works on methods. Remove it from this field.`));
         }
-        if (node.questionToken || node.exclamationToken) {
-            this.problems.push(problemAt("PTS0001", node.name, `${name} needs a starting value, like = 0, = Vec3.zero or = null. Remove the ? or !.`));
-        }
         if (isStatic && cls.kind === "input") {
             this.problems.push(problemAt("PTS0001", node, "An input can't have static fields. Each player has their own input."));
             return;
         }
+        if (!isStatic && (cls.kind === "simulated" ? !marks.length && this.isPages(cls, node, name) : this.cantHoldPages(node, cls.name))) return;
         if (!pose && this.isOwnTyped(node, "BehaviorTree")) {
             if (!isStatic || !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Readonly)) {
                 this.problems.push(problemAt("PTS0004", node.name, `Make ${name} \`static readonly\`. A BehaviorTree<T> is built once, when the match starts.`));
@@ -1873,31 +2441,18 @@ export class Classes {
             this.pendingBehaviorTrees.push({ cls, node, name });
             return;
         }
-        const type = this.fieldType(node);
-        if (!type) return;
-        if (type.k === "event" || type.k === "input") {
-            this.problems.push(problemAt("PTS0001", node.name, `${spoken(type)} can't be a field. Handle events with @on and take inputs as a @simulate parameter.`));
+        const written = this.fieldType(node), type = node.questionToken ? this.mayBeLeftOut(written, node.name) : written;
+        if (!type || this.cantKeep(node.name, name, type)) return;
+        const instead = cls.kind === "input" && valueOf(type).k === "text" && this.enumFor(this.checker.getNonNullableType(this.checker.getTypeAtLocation(node.name)), name);
+        if (instead) {
+            this.problems.push(problemAt("PTS0001", node.name, `An input can't hold a string. Use ${instead}.`));
             return;
         }
-        const part = holdsPart(type);
-        if (part) {
-            this.problems.push(problemAt("PTS0001", node.name, part === "wheel"
-                ? `${name} can't keep a wheel: it's a part of its car. Ask for it by its name where you use it, ` +
-                    "like drive(frontLeft: Physics3D.WheelCollider), or keep the car and use car.frontLeft."
-                : `${name} can't keep an agent: it's its entity's. Ask for this entity's where you use it, like chase(agent: PurrNavMeshAgent), ` +
-                    "or keep the other entity's own class and call a method of it."));
-            return;
-        }
-        if (type.k === "rayHit") {
-            this.problems.push(problemAt("PTS0001", node.name, `${name} can't keep ${spoken(type)}: it's what this tick found. Keep what you need of it, ` +
-                `like ${type.wheel ? "slip: f32 = 0" : "distance: f32 = 0"} or ${name}Point = ${type.dim === 3 ? "Vec3" : "Vec2"}.zero.`));
-            return;
-        }
-        if (cls.kind === "input" && (type.k === "text" || type.k === "list" || type.k === "map" || type.k === "set")) {
+        if (cls.kind === "input" && ["text", "list", "map", "set", "linkSettings"].includes(valueOf(type).k)) {
             this.problems.push(problemAt("PTS0001", node.name, `An input can't hold ${spoken(type)}. Use numbers, booleans or Vec2, or send it with a @command.`));
             return;
         }
-        if (cls.kind === "input" && type.k === "struct" && holdsText(type, this.shared.fields)) {
+        if (cls.kind === "input" && valueOf(type).k === "struct" && holdsText(type, this.shared.fields)) {
             this.problems.push(problemAt("PTS0001", node.name, `An input can't hold ${spoken(type)}, which has a string, list, Map or Set in it. ` +
                 "Use a struct of numbers, booleans and vectors, or send it with a @command."));
             return;
@@ -1931,6 +2486,23 @@ export class Classes {
         (isStatic ? cls.statics : cls.fields).push(field);
     }
 
+    /** Whether the field `name` can't be of `type`, after saying at `at` what to write instead. */
+    private cantKeep(at: ts.Node, name: string, type: PType): boolean {
+        const part = holdsPart(type);
+        const why = type.k === "event" || type.k === "input" ? `${spoken(type)} can't be a field. Handle events with @on and take inputs as a @simulate parameter.`
+            : part === "wheel" ? `${name} can't keep a wheel: it's a part of its car. Ask for it by its name where you use it, ` +
+                "like drive(frontLeft: Physics3D.WheelCollider), or keep the car and use car.frontLeft."
+            : part ? `${name} can't keep ${articled(part)}: it's its entity's. Ask for this entity's where you use it, like ${NAV_PARTS[part].like}, ` +
+                "or keep the other entity's own class and call a method of it."
+            : type.k === "linkData" ? `${name} can't keep an OffMeshLinkData: it's the agent's link as it is in this tick. Keep what you need of it, like to = Vec3.zero for its endPos.`
+            : type.k === "obstacleSettings" ? `${name} can't keep an obstacle's settings. Write them where you call Navigation.setObstacle, and keep what differs, like radius: f32 = 1.`
+            : type.k === "rayHit" ? `${name} can't keep ${spoken(type)}: it's what this tick found. Keep what you need of it, ` +
+                `like ${type.wheel ? "slip: f32 = 0" : "distance: f32 = 0"} or ${name}Point = ${type.dim === 3 ? "Vec3" : "Vec2"}.zero.`
+            : null;
+        if (why) this.problems.push(problemAt("PTS0001", at, why));
+        return !!why;
+    }
+
     /** Why a static marked @matchResult can be no result, with what to write instead; null where it can. */
     private whyNoResult(cls: SimClass, field: SimField): string | null {
         const { name, type } = field;
@@ -1953,8 +2525,8 @@ export class Classes {
     /** The first field in a result that holds an entity, and what it holds. */
     private objectIn(type: PType, seen: Set<SimStruct | string>, at = ""): { at: string; type: PType } | null {
         switch (type.k) {
-        case "entity": case "defined": case "wheel": case "agent": return { at, type };
-        case "list": case "set": return this.objectIn(type.of, seen, at);
+        case "entity": case "defined": case "wheel": case "agent": case "obstacle": case "link": return { at, type };
+        case "list": case "set": case "maybe": return this.objectIn(type.of, seen, at);
         case "map": return this.objectIn(type.key, seen, at) ?? this.objectIn(type.value, seen, at);
         case "struct":
             if (seen.has(type.of)) return null;
@@ -1997,12 +2569,34 @@ export class Classes {
         return this.typeOfType(this.checker.getTypeAtLocation(node.initializer), node.name);
     }
 
+    /** ...null, with no word, for anything else and where the match has no such type. */
+    containerQuietly(init: ts.Expression): PType | null {
+        const before = this.problems.length;
+        return this.tried(() => {
+            const got = this.containerFromInit(init, init, false);
+            return got && this.problems.length === before ? got : null;
+        }, got => !!got);
+    }
+
+    /** `new Map([["low", 1]])`, `new Set(["a", "b"])`: the type that what they start with gives. Undefined for an empty one and a copy. */
+    private filledWith(e: ts.NewExpression, text: string): PType | null | undefined {
+        const [of, more] = e.arguments ?? [], list = of && !more ? bare(of) : undefined;
+        if (!/^(?:Map|Set)$/.test(text) || !list || !ts.isArrayLiteralExpression(list) || !list.elements.length || list.elements.some(ts.isSpreadElement)) return undefined;
+        const pairs = pairsOf(e), keys = pairs ? pairs.map(([key]) => key) : list.elements;
+        if (text === "Map" && !pairs) return undefined;
+        const [one, held] = this.checker.getTypeArguments(this.checker.getTypeAtLocation(e) as ts.TypeReference).map(t => this.checker.getBaseTypeOfLiteralType(t));
+        const key = one && keys.every(k => Number.isInteger(this.outside.value(k))) && one.flags & ts.TypeFlags.Number ? INT : one ? this.typeOfType(one, e) : null;
+        return text === "Set" ? this.setOf(key, e) : this.mapOf(key, held ? this.typeOfType(held, e) : null, e);
+    }
+
     /** Reads explicit type arguments on `new Map<K, V>()` / `new Set<T>()` so `i32` is preserved instead of erasing to `number`. */
     containerFromInit(init: ts.Expression, at: ts.Node, requireTypeArgs = true): PType | null | undefined {
         let e = init;
         while (ts.isParenthesizedExpression(e)) e = e.expression;
         if (!ts.isNewExpression(e) || !ts.isIdentifier(e.expression)) return undefined;
         const text = e.expression.text;
+        const filled = e.typeArguments ? undefined : this.filledWith(e, text);
+        if (filled !== undefined) return filled;
         if (text === "Map") {
             const ta = e.typeArguments;
             if (!ta || ta.length !== 2) {
@@ -2024,6 +2618,24 @@ export class Classes {
         return undefined;
     }
 
+    /** `type` of what may have no value, `none` there: null after saying that the match always has one. */
+    private orNone(type: PType | null, none: None, at: ts.Node): PType | null {
+        const may = type && orNone(type, none);
+        if (type && !may) this.alwaysThere(type, none, at);
+        return may;
+    }
+
+    /** ...of a field or a parameter that may be left out, `aim?: Vec3`. */
+    private mayBeLeftOut(type: PType | null, at: ts.Node): PType | null {
+        const may = type && leftOut(type);
+        if (type && !may) this.alwaysThere(type, "undefined", at);
+        return may;
+    }
+
+    private alwaysThere(type: PType, none: None, at: ts.Node): void {
+        this.problems.push(problemAt("PTS0001", at, `${spoken(type).replace(/^a/, "A")} is never ${none === "undefined" ? "undefined" : "null"} here. Use a boolean, like ready = false.`));
+    }
+
     /** A type as written. null after saying why the match can't hold it. */
     typeOfNode(node: ts.TypeNode, at: ts.Node): PType | null {
         if (node.kind === ts.SyntaxKind.NumberKeyword) return FLOAT;
@@ -2031,44 +2643,36 @@ export class Classes {
         if (node.kind === ts.SyntaxKind.VoidKeyword) return VOID;
         if (node.kind === ts.SyntaxKind.StringKeyword) return TEXT;
         if (node.kind === ts.SyntaxKind.AnyKeyword || node.kind === ts.SyntaxKind.UnknownKeyword) {
-            this.problems.push(problemAt("PTS0001", node, `${node.getText()} isn't supported here. Use a concrete type, like f32, i32, boolean, string, Vec3 or Runner | null.`));
+            const { message, as } = this.anys.said(node);
+            this.problems.push({ ...problemAt("PTS0001", node, message), ...as ? { fix: { from: node.getText(), to: as } } : {} });
             return null;
         }
         if (ts.isParenthesizedTypeNode(node)) return this.typeOfNode(node.type, at);
-        if (ts.isArrayTypeNode(node)) {
-            if (node.elementType.kind === ts.SyntaxKind.AnyKeyword || node.elementType.kind === ts.SyntaxKind.UnknownKeyword) {
-                this.problems.push(problemAt("PTS0001", node, `${node.getText()} needs an element type, like i32[] or Vec3[]`));
-                return null;
-            }
-            return this.listOf(this.typeOfNode(node.elementType, at), node, at);
-        }
-        if (ts.isTypeOperatorNode(node) && node.operator === ts.SyntaxKind.ReadonlyKeyword) {
-            this.problems.push(problemAt("PTS0001", node, `Readonly lists aren't supported. Use ${node.type.getText()}.`));
-            return null;
-        }
+        const element = listed(node); // (That code only reads a list changes nothing in the match)
+        if (element) return this.listOf(this.typeOfNode(element, at), node, at);
         if (ts.isUnionTypeNode(node)) {
-            // A reference or RayHit that may be null: Runner | null, Physics3D.RayHit | null
+            // What may have no value: Runner | null, Vec3 | undefined
+            const none = noneWritten(node.types);
             const rest = node.types.filter(t => !isNull(t) && t.kind !== ts.SyntaxKind.UndefinedKeyword);
             const family = rest.length > 1 ? this.oneFamily(rest, node) : undefined;
+            const picked = family === undefined && rest.length > 1 ? this.pickedOf(this.checker.getTypeAtLocation(node), node) : undefined;
+            if (picked !== undefined) return picked;
             if (rest.length === 1 || family !== undefined) {
                 const one = family !== undefined ? family : this.typeOfNode(rest[0]!, at);
-                if (one && (one.k === "entity" || one.k === "rayHit" || one.k === "defined" || one.k === "wheel" || one.k === "agent")) return one;
-                if (one?.k === "struct" && one.of.family) {
-                    if (!node.types.some(t => t.kind === ts.SyntaxKind.UndefinedKeyword)) return one;
-                    this.problems.push(problemAt("PTS0001", node, `The match has null and no undefined. Write ${rest.map(t => t.getText()).join(" | ")} | null.`));
-                    return null;
-                }
-                if (one) {
-                    this.problems.push(problemAt("PTS0001", node, `${spoken(one)} can't be null. References to simulated entities and classes with methods can, like Runner | null.`));
-                }
-                return null;
+                return none ? this.orNone(one, none, node) : one;
             }
         }
-        if (ts.isTypeReferenceNode(node)) {
-            const symbol = this.checker.getSymbolAtLocation(node.typeName);
+        const written = ts.isTypeReferenceNode(node) ? node.typeName : ts.isImportTypeNode(node) && !node.isTypeOf ? node.qualifier : undefined;
+        if (written) { // (A name, or import("@purrnet/cheetah").i32)
+            const { typeArguments } = node as ts.TypeReferenceNode | ts.ImportTypeNode, symbol = this.checker.getSymbolAtLocation(written);
             const shared = this.shared.types.get(this.shared.name(this.checker, symbol));
             if (shared) return shared;
-            const own = ownName(this.checker, symbol);
+            const own = ownName(this.checker, symbol), named = ownEnumNamed(own), nav = navNamed(own);
+            if (named) return named;
+            if (nav) {
+                this.useNav(nav, node);
+                return NAV[nav];
+            }
             switch (own) {
             case "f32": return FLOAT;
             case "i32": return INT;
@@ -2082,16 +2686,16 @@ export class Classes {
             case "Geometry.Mesh": return GEO_MESH;
             case "Geometry.Bounds": return GEO_BOUNDS;
             case "Navigation.NavMesh": return NAV_MESH;
-            case "PathStatus": case "NavPathStatus": case "Navigation.PathStatus": return NAV_PATH_STATUS;
             case "Navigation.Path": return NAV_PATH;
             case "Navigation.Hit": return NAV_HIT;
             case "Navigation.NearestPoint": return NAV_NEAREST;
             case "Navigation.GroundPoint": return NAV_GROUND;
-            case "PurrNavMeshAgent": this.usesAgent = true; return AGENT;
+            case "PurrNavMeshObstacleOptions": return OBSTACLE_SETTINGS;
+            case "PurrNavMeshLinkOptions": return LINK_SETTINGS;
+            case "OffMeshLinkData": return LINK_DATA;
             case "Chunk": case "Chunks.Loading": case "Chunks.Unloading": return CHUNK;
             case "Audience": return AUDIENCE;
             case "VisibilityGroup": return VISIBILITY_GROUP;
-            case "BehaviorStatus": return BEHAVIOR_STATUS;
             case "PurrAnimator": this.usesAnimator = true; return ANIMATOR;
             case "AnimatorStateInfo": this.usesAnimator = true; return ANIM_STATE_INFO;
             case "AnimatorTransitionInfo": this.usesAnimator = true; return ANIM_TRANSITION_INFO;
@@ -2135,30 +2739,28 @@ export class Classes {
             if (cls) return typeOfClass(cls);
             const enumeration = this.enumOf(symbol);
             if (enumeration) return enumeration;
+            const alias = this.aliased(symbol, node, at);
+            if (alias !== undefined) return alias;
             const struct = this.structOf(symbol, node);
             if (struct !== undefined) return struct;
-            if (ts.isIdentifier(node.typeName)) {
-                const tn = node.typeName.text;
-                if (tn === "Array" && node.typeArguments?.length === 1) {
-                    const elem = node.typeArguments[0]!;
-                    if (elem.kind === ts.SyntaxKind.AnyKeyword || elem.kind === ts.SyntaxKind.UnknownKeyword) {
-                        this.problems.push(problemAt("PTS0001", node, `${node.getText()} needs an element type, like i32[] or Vec3[]`));
-                        return null;
-                    }
-                    return this.listOf(this.typeOfNode(elem, at), node, at);
+            if (ts.isIdentifier(written)) {
+                const tn = written.text;
+                if (tn === "Readonly" && typeArguments?.length === 1) {
+                    const of = this.typeOfNode(typeArguments[0]!, at);
+                    if (!of || of.k === "struct" || of.k === "list") return of;
                 }
-                if (tn === "Map") {
-                    const ta = node.typeArguments;
+                if (tn === "Map" || tn === "ReadonlyMap") {
+                    const ta = typeArguments;
                     if (!ta || ta.length !== 2) {
-                        this.problems.push(problemAt("PTS0001", node, "Map needs key and value types, like Map<PlayerID, i32>"));
+                        this.problems.push(problemAt("PTS0001", node, `${tn} needs key and value types, like ${tn}<PlayerID, i32>`));
                         return null;
                     }
                     return this.mapOf(this.typeOfNode(ta[0]!, ta[0]!), this.typeOfNode(ta[1]!, ta[1]!), node);
                 }
-                if (tn === "Set") {
-                    const ta = node.typeArguments;
+                if (tn === "Set" || tn === "ReadonlySet") {
+                    const ta = typeArguments;
                     if (!ta || ta.length !== 1) {
-                        this.problems.push(problemAt("PTS0001", node, "Set needs an element type, like Set<i32>"));
+                        this.problems.push(problemAt("PTS0001", node, `${tn} needs an element type, like ${tn}<i32>`));
                         return null;
                     }
                     return this.setOf(this.typeOfNode(ta[0]!, ta[0]!), node);
@@ -2166,16 +2768,28 @@ export class Classes {
             }
         }
         if (ts.isTypeLiteralNode(node)) {
-            this.problems.push(problemAt("PTS0001", node, "Name this type so the game can declare it: write type Cell = { x: i32; y: i32 } " +
-                "on its own, and Cell here."));
+            this.problems.push(problemAt("PTS0001", node, whyNameless(this.checker, node)));
             return null;
         }
-        this.refuseType(node.getText(), at);
+        const type = this.checker.getTypeAtLocation(node), picked = this.pickedOf(type, at); // "idle", keyof typeof SPEEDS, (typeof KINDS)[number]
+        if (picked !== undefined) return picked;
+        this.refuseType(node.getText(), at, type);
         return null;
     }
 
+    /** The type written at `node`, or `type` as an expression there has it. Null, with no word, where the match has none. */
+    typeQuietly(node: ts.Node, type?: ts.Type): PType | null {
+        const before = this.problems.length, asked = this.tried(() => {
+            const got = type ? this.typeOfType(this.checker.getBaseTypeOfLiteralType(type), node) : this.typeOfNode(node as ts.TypeNode, node);
+            return this.problems.length === before ? got : null;
+        }, got => !!got);
+        return asked;
+    }
+
     /** A type TypeScript worked out (a field's initializer's). */
-    private typeOfType(type: ts.Type, at: ts.Node): PType | null {
+    typeOfType(type: ts.Type, at: ts.Node): PType | null {
+        const none = type.isUnion() ? noneIn(type) : null;
+        if (none) return this.orNone(this.typeOfType(this.checker.getNonNullableType(type), at), none, at);
         const shared = this.shared.typeOf(this.checker, type);
         if (shared) return shared;
         // A numeric member is also a NumberLiteral. Preserve its enum before widening to number.
@@ -2205,45 +2819,67 @@ export class Classes {
         if (own === "Geometry.Mesh") return GEO_MESH;
         if (own === "Geometry.Bounds") return GEO_BOUNDS;
         if (own === "Navigation.NavMesh") return NAV_MESH;
-        if (own === "PathStatus" || own === "NavPathStatus" || own === "Navigation.PathStatus") return NAV_PATH_STATUS;
+        const named = ownEnumNamed(own);
+        if (named) return named;
         if (own === "Navigation.Path") return NAV_PATH;
         if (own === "Navigation.Hit") return NAV_HIT;
         if (own === "Navigation.NearestPoint") return NAV_NEAREST;
         if (own === "Navigation.GroundPoint") return NAV_GROUND;
-        if (own === "PurrNavMeshAgent") return AGENT;
+        if (own === "PurrNavMeshObstacleOptions") return OBSTACLE_SETTINGS;
+        if (own === "PurrNavMeshLinkOptions") return LINK_SETTINGS;
+        if (own === "OffMeshLinkData") return LINK_DATA;
+        const nav = navNamed(own);
+        if (nav) return NAV[nav];
         if (own === "Chunk") return CHUNK;
         if (own === "Audience") return AUDIENCE;
         if (own === "VisibilityGroup") return VISIBILITY_GROUP;
-        if (own === "BehaviorStatus") return BEHAVIOR_STATUS;
         const cls = this.classOf(type.getSymbol());
         if (cls) return typeOfClass(cls);
-        if (type.flags & ts.TypeFlags.Null) {
-            this.problems.push(problemAt("PTS0001", at, `Add a type to this null reference: ${at.getText()}: Runner | null = null`));
+        if (type.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) {
+            const said = type.flags & ts.TypeFlags.Null ? "null" : "undefined";
+            this.problems.push(problemAt("PTS0001", at, `${at.getText()} needs a type, like ${at.getText()}: Runner | ${said} = ${said}.`));
             return null;
         }
-        if (type.isUnion()) { // What a method with no type gives: an Idle or a Hunt, or null
-            const of = new Set(type.types.filter(t => !(t.flags & ts.TypeFlags.Null)).map(t => t.getSymbol()).map(s => this.families.of(this.gamesNode(s))));
+        const picked = type.isUnion() && this.pickedOf(type, at);
+        if (picked) return picked;
+        if (type.isUnion()) { // What a method with no type gives: an Idle or a Hunt
+            const of = new Set(type.types.map(t => this.families.of(this.gamesNode(t.getSymbol()))));
             const group = of.size === 1 ? [...of][0] : undefined;
             if (group) return this.structOf(this.checker.getSymbolAtLocation(group.root.name!), at) ?? null;
         }
-        const struct = this.structOf(type.aliasSymbol ?? type.getSymbol(), at);
+        const struct = this.structOf(nameOf(type), at);
         if (struct !== undefined) return struct;
         if (type.flags & ts.TypeFlags.Object && (type as ts.ObjectType).objectFlags & ts.ObjectFlags.ObjectLiteral) {
-            this.problems.push(problemAt("PTS0001", at, `Give ${at.getText()} its type, so the game can declare it: write type Cell = { x: i32; y: i32 } ` +
-                `outside the class, and ${at.getText()}: Cell = { ... } here.`));
+            this.problems.push(problemAt("PTS0001", at, whyNameless(this.checker, type.getSymbol()?.declarations?.[0] ?? at)));
+            return null;
+        }
+        if (type.flags & ts.TypeFlags.Any && (at.parent as ts.NamedDeclaration).name === at) {
+            this.problems.push(problemAt("PTS0001", at, `${at.getText()} has the type any. Give it one.`));
             return null;
         }
         this.refuseType(type.flags & ts.TypeFlags.StringLike ? "string"
-            : this.checker.typeToString(this.checker.getBaseTypeOfLiteralType(type)), at);
+            : this.checker.typeToString(this.checker.getBaseTypeOfLiteralType(type)), at, type);
         return null;
     }
 
-    /** A list of `element`: of a value, not of another list. */
-    private listOf(element: PType | null, node: ts.Node, at: ts.Node): PType | null {
+    /** The settings of an obstacle, a link or a list of links that TypeScript asks for by `type`; null for any other. */
+    settingsAsked(type: ts.Type | undefined): PType | null {
+        if (!type) return null;
+        type = this.checker.getNonNullableType(type);
+        if (this.checker.isArrayType(type)) {
+            const of = this.settingsAsked(this.checker.getTypeArguments(type as ts.TypeReference)[0]);
+            return of?.k === "linkSettings" ? { k: "list", of } : null;
+        }
+        const own = ownName(this.checker, type.getSymbol());
+        return own === "PurrNavMeshObstacleOptions" ? OBSTACLE_SETTINGS : own === "PurrNavMeshLinkOptions" ? LINK_SETTINGS : null;
+    }
+
+    /** A list of `element`: of a value, or of lists. */
+    listOf(element: PType | null, node: ts.Node, at: ts.Node): PType | null {
         if (!element) return null;
-        if (element.k === "list" || element.k === "map" || element.k === "set" || element.k === "event" || element.k === "input" || element.k === "devices"
-            || element.k === "void" || element.k === "physicsComp") {
-            this.problems.push(problemAt("PTS0001", node, element.k === "list" ? "Nested lists aren't supported. Store one list per entity." : `Lists can't hold ${spoken(element)}. Store values or entity references.`));
+        if (element.k === "map" || element.k === "set" || element.k === "event" || element.k === "input" || element.k === "devices"
+            || element.k === "void" || element.k === "physicsComp" || element.k === "obstacleSettings" || element.k === "maybe") {
+            this.problems.push(problemAt("PTS0001", node, element.k === "maybe" ? noneInside("A list", element) : `Lists can't hold ${spoken(element)}. Store values or entity references.`));
             return null;
         }
         void at;
@@ -2251,12 +2887,16 @@ export class Classes {
     }
 
     private isKey(type: PType): boolean {
-        return ["int", "enum", "text", "player", "entity", "defined"].includes(type.k) || (type.k === "shared" && this.shared.enums.has(type.name));
+        return isEnum(type) || ["int", "text", "player", "entity", "defined"].includes(type.k) || (type.k === "shared" && this.shared.enums.has(type.name));
     }
 
     /** A Map<K, V>: K is an i32, enum, string, PlayerID or entity. V is a value or list. */
     mapOf(key: PType | null, value: PType | null, node: ts.Node): PType | null {
         if (!key || !value) return null;
+        if (value.k === "maybe") {
+            this.problems.push(problemAt("PTS0001", node, noneInside("A Map", value)));
+            return null;
+        }
         if (!this.isKey(key)) {
             this.problems.push(problemAt("PTS0001", node, `A Map key can't be ${spoken(key)}. Use i32, an enum, string, PlayerID or an entity.`));
             return null;
@@ -2279,8 +2919,18 @@ export class Classes {
         return { k: "set", of: key };
     }
 
-    private refuseType(written: string, at: ts.Node): void {
-        const fix = /^Record</.test(written) ? "Use Map<K, V>."
+    private refuseType(written: string, at: ts.Node, type: ts.Type): void {
+        const body = bodyOf(this.checker.getNonNullableType(type));
+        if (!body && this.checker.getNonNullableType(type).isUnion()) {
+            this.problems.push(problemAt("PTS0001", at, `The match can't hold ${written.replace(/\s+/g, " ")}. Pick one type.`));
+            return;
+        }
+        const made = type.getSymbol()?.declarations?.[0];
+        if (made && (!type.aliasSymbol || written.startsWith("{")) && (ts.isMappedTypeNode(made) || ts.isTypeLiteralNode(made)) && isGames(made)) {
+            this.problems.push(problemAt("PTS0001", at, whyNameless(this.checker, made)));
+            return;
+        }
+        const fix = /^Record</.test(written) ? "Use Map<K, V>." : body ? `Use ${body}.`
             : "Use f32, i32, boolean, string, Vec2, Vec3, Quat, PlayerID, an entity reference (Runner | null), a list, Map or Set.";
         this.problems.push(problemAt("PTS0001", at, `${written} isn't supported in simulated code. ${fix}`));
     }
@@ -2297,11 +2947,16 @@ export class Classes {
         const at = cls.methods.findIndex(m => m.node === node);
         const flags = ts.getCombinedModifierFlags(node), name = (node.name as ts.Identifier).text;
         const read = at >= 0 ? cls.methods.splice(at, 1)[0]! : {
-            name, node, owner: cls, kind: "helper" as const, isStatic: (flags & ts.ModifierFlags.Static) !== 0, event: null, eventOf: null,
+            name, node, owner: cls, kind: "helper" as const, isStatic: !!cls.isModule || (flags & ts.ModifierFlags.Static) !== 0, event: null, eventOf: null,
             verified: false, withOwnership: false, isAsync: (flags & ts.ModifierFlags.Async) !== 0, params: [], sender: null, returns: VOID,
-            doc: docOf(node), purr: this.functions.method(cls, name, (flags & ts.ModifierFlags.Static) !== 0), after: [], before: [], isAbstract: (flags & ts.ModifierFlags.Abstract) !== 0,
+            doc: docOf(node), purr: this.functionOf(cls, node, name, (flags & ts.ModifierFlags.Static) !== 0), after: [], before: [], isAbstract: (flags & ts.ModifierFlags.Abstract) !== 0,
         };
         cls.methods.push({ ...read, signature });
+    }
+
+    /** A method's name in Purr. (Two files may have one name, and a class may have a file's) */
+    private functionOf(cls: SimClass, node: ts.MethodDeclaration, name: string, isStatic: boolean): string {
+        return cls.isModule ? this.functions.of(`${cls.name}_${name}`, `${cls.file.fileName}:${node.pos}`) : this.functions.method(cls, name, isStatic);
     }
 
     private readMethod(cls: SimClass, node: ts.MethodDeclaration): void {
@@ -2311,7 +2966,7 @@ export class Classes {
         }
         const name = node.name.text;
         const flags = ts.getCombinedModifierFlags(node);
-        const isStatic = (flags & ts.ModifierFlags.Static) !== 0;
+        const isStatic = !!cls.isModule || (flags & ts.ModifierFlags.Static) !== 0;
         const isAsync = (flags & ts.ModifierFlags.Async) !== 0;
         if ((cls.kind === "simulated" || cls.kind === "plain") && !ts.getDecorators(node)?.length && (node.asteriskToken || node.typeParameters?.length)) this.signatureFrom = this.problems.length;
         if (node.asteriskToken) {
@@ -2395,7 +3050,7 @@ export class Classes {
                 // @viewCall, or @viewCall({ verified: true }): the option View(...) takes
                 kind = "viewCall";
                 const options = mark.args[0];
-                if (ts.isCallExpression(mark.node.expression)) {
+                if (mark.called) {
                     const property = mark.args.length === 1 && ts.isObjectLiteralExpression(options!) && options.properties.length === 1
                         ? options.properties[0]! : null;
                     const value = property && ts.isPropertyAssignment(property) && ts.isIdentifier(property.name)
@@ -2410,7 +3065,7 @@ export class Classes {
             }
             case "native":
                 kind = "native";
-                if (!isStatic || isAsync || ts.isCallExpression(mark.node.expression)) {
+                if (!isStatic || isAsync || mark.called) {
                     this.problems.push(problemAt("PTS0004", mark.node, "Use @native on a synchronous static method, e.g. @native static scale(xs: Float32Array)."));
                     return;
                 }
@@ -2418,7 +3073,7 @@ export class Classes {
             case "worker": {
                 // @worker, or @worker({ priority: "background" }): the priority of its calls that say none
                 kind = "worker";
-                if (ts.isCallExpression(mark.node.expression)) {
+                if (mark.called) {
                     const options = mark.args[0];
                     const property = mark.args.length === 1 && ts.isObjectLiteralExpression(options!) && options.properties.length === 1
                         ? options.properties[0]! : null;
@@ -2455,8 +3110,8 @@ export class Classes {
                         const hit = at.fields.find(f => f.name === fieldName);
                         if (hit) { foundField = hit; fieldOwner = at; break; }
                         if (at.locals.includes(fieldName)) {
-                            this.problems.push(problemAt("PTS0004", arg,
-                                `@onChanged("${fieldName}") can't watch a @local field. Watch a simulated field.`));
+                            this.problems.push(problemAt("PTS0004", arg, at.pageTyped.has(fieldName) ? `@onChanged can't watch ${fieldName}, it's this machine's. Watch a field of the match.`
+                                : `@onChanged("${fieldName}") can't watch a @local field. Watch a simulated field.`));
                             return;
                         }
                     }
@@ -2465,12 +3120,13 @@ export class Classes {
                     const existsOtherSide = isStatic
                         ? cls.fields.some(f => f.name === fieldName)
                         : cls.statics.some(f => f.name === fieldName);
-                    this.problems.push(problemAt("PTS0004", arg, existsOtherSide
+                    const isAccessor = cls.node.members.some(m => ["get", "set"].includes(wasWritten(m)?.as ?? "") && wasWritten(m)!.name === fieldName);
+                    this.problems.push(problemAt("PTS0004", arg, isAccessor ? `@onChanged can't watch ${fieldName}, it has a getter. Watch a field the getter reads.` : existsOtherSide
                         ? `"${fieldName}" is ${isStatic ? "not static" : "static"}. Make this @onChanged method ${isStatic ? "non-static" : "static"} too.`
                         : `${cls.name} has no ${isStatic ? "static " : ""}field "${fieldName}" to watch`));
                     return;
                 }
-                const unwatchable = new Set(["text", "list", "map", "set", "struct", "geoMesh", "navMesh", "navPath", "animator", "physicsComp", "event", "input", "devices", "void"]);
+                const unwatchable = new Set(["text", "list", "map", "set", "struct", "geoMesh", "navMesh", "navPath", "linkSettings", "animator", "physicsComp", "event", "input", "devices", "void"]);
                 if (unwatchable.has(foundField.type.k)) {
                     this.problems.push(problemAt("PTS0004", arg,
                         `@onChanged("${fieldName}") can't watch ${spoken(foundField.type)}. Use a number, boolean, vector, Quat, PlayerID, enum or entity field.`));
@@ -2664,27 +3320,28 @@ export class Classes {
         const page = kind === "view" || kind === "local";
         const beforeParams = this.problems.length;
         if (kind === "helper") this.signatureFrom = beforeParams;
-        const params: SimParam[] = [];
+        const params: SimParam[] = [], refused: ts.ParameterDeclaration[] = [];
         let sender: SimParam | null = null;
         const seenComps = new Set<string>();
-        node.parameters.forEach((p, i) => {
+        const loosens = ["helper", "command", "worker", "viewCall"].includes(kind);
+        const take = (p: ts.ParameterDeclaration, i: number): void => {
             if (!ts.isIdentifier(p.name)) {
                 this.problems.push(problemAt("PTS0002", p.name, "Destructured parameters aren't supported. Use a plain name."));
                 return;
             }
             if (p.dotDotDotToken) {
-                this.problems.push(problemAt("PTS0002", p, "Rest parameters aren't supported in simulated code"));
+                this.problems.push(problemAt("PTS0002", p, `${name} can't take ...${p.name.text}. Give it a list.`));
                 return;
             }
-            if (!p.type) {
+            if (!p.type && !(p.initializer && loosens)) {
                 this.problems.push(problemAt("PTS0001", p.name, `${p.name.text} needs a type`));
                 return;
             }
-            const isSender = ts.isTypeReferenceNode(p.type)
+            const isSender = !!p.type && ts.isTypeReferenceNode(p.type)
                 && ownName(this.checker, this.checker.getSymbolAtLocation(p.type.typeName)) === "Sender";
-            const array = kind === "native" ? p.type.getText() : "";
+            const array = kind === "native" ? p.type!.getText() : "";
             const type: PType | null = array === "Float32Array" ? { k: "list", of: FLOAT }
-                : array === "Int32Array" ? { k: "list", of: INT } : this.typeOfNode(p.type, p.name);
+                : array === "Int32Array" ? { k: "list", of: INT } : this.typeOfParam(p, p.name);
             if (!type) return;
             if (page && changedField && params.some(x => x.component) && sameType(type, changedField.field.type)) {
                 this.problems.push(problemAt("PTS0004", p, "Put the changed values before the component parameters."));
@@ -2722,38 +3379,29 @@ export class Classes {
                     this.problems.push(problemAt("PTS0013", p.name, "Rename priority: the game keeps that word for a worker's priority. Use a name like order."));
                     return;
                 }
-                if (p.questionToken || p.initializer) {
-                    this.problems.push(problemAt("PTS0013", p, `A @worker is passed every value it works with. Remove the ${p.initializer ? "default" : "?"} from ${p.name.text}.`));
-                    return;
-                }
-                params.push({ name: p.name.text, node: p, type });
+                const worked = this.mayLeaveOut(p, p.name, type);
+                if (worked) params.push(worked);
                 return;
             }
             if (kind === "viewCall") {
                 // What its event carries, as a View's: the call's values, a default where the call leaves one out
-                if (p.questionToken) {
-                    this.problems.push(problemAt("PTS0002", p, `A @viewCall is sent every value. Give ${p.name.text} a default instead of ?: ${p.name.text}: ${p.type.getText()} = ...`));
+                const own = p.initializer && ownIn(this.checker, p.initializer, node);
+                if (own) {
+                    this.problems.push(problemAt("PTS0002", own, `This default can't use ${own.getText()}. Pass ${p.name.text} in the call.`));
                     return;
                 }
-                const given = p.initializer && ts.isPrefixUnaryExpression(p.initializer) && p.initializer.operator === ts.SyntaxKind.MinusToken
-                    ? p.initializer.operand : p.initializer;
-                if (given && !ts.isNumericLiteral(given) && !ts.isStringLiteral(given) && !ts.isNoSubstitutionTemplateLiteral(given)
-                    && given.kind !== ts.SyntaxKind.TrueKeyword && given.kind !== ts.SyntaxKind.FalseKeyword
-                    && !(ts.isPropertyAccessExpression(given) && ts.isIdentifier(given.expression))) {
-                    this.problems.push(problemAt("PTS0002", given, `A @viewCall's default is sent by the line that calls it, so it's a number, a string, true, false ` +
-                        `or an enum's member. Pass ${p.name.text} at the call instead.`));
-                    return;
-                }
-                if (!CARRIED.includes(type.k) || holdsPart(type)) {
+                if (!CARRIED.includes(valueOf(type).k) || holdsPart(type)) {
                     this.problems.push(problemAt("PTS0001", p.name, `A @viewCall can't take ${p.name.text}: ${spoken(type)}. It takes numbers, booleans, strings, vectors, enums, ` +
                         `entities, players, structs and lists of them. Pass those, and read the rest inside ${name}.`));
                     return;
                 }
-                params.push({ name: p.name.text, node: p, type });
+                // (Its default is worked out by the line that calls it, and sent as any value)
+                const sent = p.initializer ? { name: p.name.text, node: p, type, loose: true as const } : this.mayLeaveOut(p, p.name, type);
+                if (sent) params.push(sent);
                 return;
             }
             const takesComponents = page || kind === "simulate" || kind === "on" || kind === "command";
-            if (kind !== "command" && (p.questionToken || p.initializer)) {
+            if (!loosens && (p.questionToken || p.initializer)) {
                 this.problems.push(problemAt("PTS0002", p, `Remove the ${p.initializer ? "default" : "?"} from ${p.name.text}. ${name} requires this parameter.`));
                 return;
             }
@@ -2761,13 +3409,14 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type, component: "physics", part: `PurrWheel_${p.name.text}` });
                 return;
             }
-            if (type.k === "agent" && takesComponents) {
-                if (seenComps.has(AGENT_COMPONENT)) {
-                    this.problems.push(problemAt("PTS0008", p, `${name} takes PurrNavMeshAgent twice. Remove one.`));
+            if (isNav(type) && takesComponents) {
+                const nav = NAV_PARTS[type.k];
+                if (seenComps.has(nav.component)) {
+                    this.problems.push(problemAt("PTS0008", p, `${name} takes ${nav.name} twice. Remove one.`));
                     return;
                 }
-                seenComps.add(AGENT_COMPONENT);
-                params.push({ name: p.name.text, node: p, type, component: "agent" });
+                seenComps.add(nav.component);
+                params.push({ name: p.name.text, node: p, type, component: type.k });
                 return;
             }
             if (type.k === "animator" && takesComponents) {
@@ -2797,13 +3446,10 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type, component: "physics", ...(part ? { part } : {}) });
                 return;
             }
-            if (p.questionToken || p.initializer) {
-                const fix = type.k === "entity" && type.of
-                    ? ` For a part of this entity, put ${name} on ${type.of.name} and use this.`
-                    : "";
+            if (kind === "command" && p.questionToken && type.k === "entity" && type.of && this.besideOn(cls, type.of)) {
                 this.problems.push(problemAt("PTS0002", p,
-                    `The caller supplies ${p.name.text}. Write ${p.name.text}: ${p.type.getText()} and pass it to ${name}.${fix} ` +
-                    "Only physics components, PurrAnimator, PurrNavMeshAgent and a final sender?: Sender are injected into a @command."));
+                    `The caller supplies ${p.name.text}. Write ${p.name.text}: ${type.of.name} and pass it to ${name}. For a part of this entity, put ${name} on ${type.of.name} and use this. ` +
+                    `Only physics components, PurrAnimator, ${Object.values(NAV_PARTS).map(part => part.name).join(", ")} and a final sender?: Sender are injected into a @command.`));
                 return;
             }
             if (type.k === "chunk" && kind === "on" && eventChunk && i === 0) {
@@ -2820,8 +3466,9 @@ export class Classes {
                 return;
             }
             if (type.k === "input") {
-                if (kind !== "simulate") {
-                    this.problems.push(problemAt("PTS0004", p, `Only @simulate can read owner input (${spoken(type)}).`));
+                if (kind !== "simulate" && (kind !== "helper" || isAsync)) {
+                    this.problems.push(problemAt("PTS0004", p, kind === "helper" ? `${name} can't take ${spoken(type)}. Pass the values it needs.`
+                        : `Only @simulate can read owner input (${spoken(type)}).`));
                     return;
                 }
                 params.push({ name: p.name.text, node: p, type });
@@ -2864,6 +3511,14 @@ export class Classes {
                 params.push({ name: p.name.text, node: p, type });
                 return;
             }
+            if (type.k === "shared" && this.shared.components.has(type.name) && (page || kind === "simulate" || kind === "on")) {
+                const system = name[0]!.toUpperCase() + name.slice(1), taken = `mut ${type.name} ${p.name.text}`;
+                this.problems.push(problemAt("PTS0004", p, `${name} can't take ${p.name.text}: ${type.name} is a component of a .purr file, ` + (page
+                    ? `which the page reads with sim.entities(${type.name}).`
+                    : "which simulated TypeScript can't change. Write this in the .purr file: " +
+                        `${kind === "on" ? `event(${eventOf ? `${event} e` : event}) ${system}` : `system ${system}`}(${taken}) { ... }`)));
+                return;
+            }
             if (page) {
                 this.problems.push(problemAt("PTS0004", p,
                     `Use a simulated component for ${p.name.text} in static ${name}.`));
@@ -2872,17 +3527,24 @@ export class Classes {
             if (kind === "simulate" || kind === "on" || kind === "sample") {
                 const evtLabel = eventOf ? event : eventPhysics ? `Physics${eventPhysics}D.${event}` : `Events.${event}`;
                 this.problems.push(problemAt("PTS0004", p, kind === "simulate"
-                    ? `@simulate can't take ${p.name.text}: ${spoken(type)}. Use a component or player input, or remove the parameter.`
+                    ? `@simulate can't take ${p.name.text}: ${spoken(type)}. ` + (type.k === "list" && type.of.k === "entity" && type.of.of ? `Loop over ${type.of.of.name}.findAll() instead.` : "Use a component or player input, or remove the parameter.")
                     : kind === "on" ? `@on can't take ${p.name.text}: ${spoken(type)}. Use e: ${evtLabel} first or pass a component.`
                     : "sample can only take devices: Devices"));
+                params.push({ name: p.name.text, node: p, type }); // (What the method does with it can be said all the same)
                 return;
             }
             if (kind === "command") {
-                if (type.k === "map" || type.k === "set") {
+                const value = valueOf(type), settings = value.k === "list" ? value.of : value;
+                if (settings.k === "obstacleSettings" || settings.k === "linkSettings") {
+                    this.problems.push(problemAt("PTS0001", p.name, `A command can't take ${spoken(type)}. Pass what differs, like ` +
+                        `${settings.k === "linkSettings" ? "to: Vec3, and write the link" : "radius: f32, and write the obstacle"} in ${name}.`));
+                    return;
+                }
+                if (value.k === "map" || value.k === "set") {
                     this.problems.push(problemAt("PTS0001", p.name, `A command can't take ${spoken(type)}. Use values, strings or lists.`));
                     return;
                 }
-                if (type.k === "list" && type.of.k === "text") {
+                if (value.k === "list" && value.of.k === "text") {
                     this.problems.push(problemAt("PTS0001", p.name, "A command can't take a list of strings. Pass one string instead."));
                     return;
                 }
@@ -2893,16 +3555,35 @@ export class Classes {
                     return;
                 }
             }
-            if (kind !== "helper" && holdsPart(type)) {
-                this.problems.push(problemAt("PTS0004", p, holdsPart(type) === "wheel"
+            const part = kind === "helper" ? null : holdsPart(type);
+            if (part) {
+                this.problems.push(problemAt("PTS0004", p, part === "wheel"
                     ? `${name} can't take ${spoken(type)}. Ask for each wheel by its name, like frontLeft: Physics3D.WheelCollider.`
-                    : `${name} can't take ${spoken(type)}. Ask for this entity's own agent, like agent: PurrNavMeshAgent.`));
+                    : `${name} can't take ${spoken(type)}. Ask for this entity's own, like ${part}: ${NAV_PARTS[part].name}.`));
                 return;
             }
-            params.push({ name: p.name.text, node: p, type });
+            const param = loosens ? this.mayLeaveOut(p, p.name, type) : { name: p.name.text, node: p, type };
+            if (param) params.push(param);
+        };
+        node.parameters.forEach((p, i) => {
+            const before = this.problems.length;
+            take(p, i);
+            if (this.problems.length !== before) refused.push(p);
         });
         this.wheelsAsked(cls, isStatic, name, params);
-        if (this.problems.length !== beforeParams) return;
+        if (this.problems.length !== beforeParams) {
+            // Its body is read all the same: what has to change there too is better said now than after the parameter is right
+            if (refused.length && (kind === "simulate" || kind === "on" || kind === "command" || kind === "helper")) {
+                const type = node.type && this.typeQuietly(node.type), signature = node.type ? undefined : this.checker.getSignatureFromDeclaration(node);
+                const gives = type ?? (!node.type && signature && this.checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Void ? VOID : null);
+                if (gives) cls.methods.push({
+                    name, node, owner: cls, kind, isStatic, event, eventOf, ...(eventPhysics ? { eventPhysics } : {}), ...(eventChunk ? { eventChunk: true } : {}),
+                    ...(changedField ? { changedField } : {}), verified, withOwnership, isAsync, params, refused, sender, returns: gives, doc: docOf(node),
+                    purr: this.functionOf(cls, node, name, isStatic), after: [], before: [], isAbstract,
+                });
+            }
+            return;
+        }
         const hasCompParams = params.some(p => p.component !== undefined);
         if (kind === "simulate" && isStatic && params.some(p => p.type.k === "input") && !hasCompParams) {
             this.problems.push(problemAt("PTS0004", node.name,
@@ -2926,6 +3607,7 @@ export class Classes {
             return;
         }
         let returns: PType = VOID;
+        const addType = (): void => void this.problems.push(problemAt("PTS0001", node.name, `Add a return type: ${isAsync ? `async ${name}(...): Promise<f32>` : isGetter(node) ? `get ${name}(): f32` : `${name}(...): f32`}`));
         if (kind === "worker") {
             // What it made is what its Promise gives: a worker with nothing to give has no reason to be awaited
             const made = node.type && ts.isTypeReferenceNode(node.type) && ts.isIdentifier(node.type.typeName)
@@ -2944,22 +3626,28 @@ export class Classes {
             }
             returns = type;
         } else if (node.type) {
+            // (One that only TypeScript has said is quiet where the match has none such)
+            const typeOf = (type: ts.TypeNode): PType | null => {
+                const got = isGiven(node.type!) ? this.typeQuietly(type) : this.typeOfNode(type, node.type!);
+                if (!got && isGiven(node.type!)) addType();
+                return got;
+            };
             if (isAsync) {
                 if (ts.isTypeReferenceNode(node.type) && ts.isIdentifier(node.type.typeName)
                     && node.type.typeName.text === "Promise" && node.type.typeArguments?.length === 1) {
-                    returns = this.typeOfNode(node.type.typeArguments[0]!, node.type) ?? VOID;
+                    returns = typeOf(node.type.typeArguments[0]!) ?? VOID;
                 } else {
                     this.problems.push(problemAt("PTS0001", node.type, "An async method must return Promise<T>. Leave the type out to return nothing."));
                 }
             } else {
-                returns = this.typeOfNode(node.type, node.type) ?? VOID;
+                returns = typeOf(node.type) ?? VOID;
             }
         } else if (kind === "helper" || kind === "native") {
             const signature = this.checker.getSignatureFromDeclaration(node);
             const type = signature && this.checker.getReturnTypeOfSignature(signature);
             const awaited = isAsync && type ? this.checker.getAwaitedType(type) : type;
             if (awaited && !(awaited.flags & ts.TypeFlags.Void)) {
-                this.problems.push(problemAt("PTS0001", node.name, `Add a return type: ${isAsync ? `async ${name}(...): Promise<f32>` : `${name}(...): f32`}`));
+                addType();
             }
         }
         if (kind === "viewCall" && !node.type) {
@@ -2984,7 +3672,7 @@ export class Classes {
             ...(eventChunk ? { eventChunk: true } : {}),
             ...(changedField ? { changedField } : {}),
             verified, withOwnership, dev: !!dev, secret: !!secret, isAsync, params, sender, returns, doc: docOf(node),
-            purr: this.functions.method(cls, name, isStatic), after: [], before: [], isAbstract,
+            purr: this.functionOf(cls, node, name, isStatic), after: [], before: [], isAbstract,
             ...(priority !== "normal" ? { priority } : {}),
         };
         cls.methods.push(method);
@@ -3092,12 +3780,31 @@ export class Classes {
 }
 
 /** What changes a list, a Map, a Set, a mesh or an audience in place, by the methods' names. */
-export const CONTAINER_CHANGES = new Set(["push", "pop", "shift", "splice", "sort", "set", "add", "delete", "clear", "remove", "build",
+export const CONTAINER_CHANGES = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "set", "add", "delete", "clear", "remove", "build",
     "addBox", "addGrid", "addSphere", "addCylinder", "append", "weld", "recalculateNormals", "recalculateTangents", "transform", "flipWinding"]);
+
+/** What `[...this.bag]` or `this.bag.slice()` copies. */
+export function copyOf(e: ts.Expression): ts.Expression | null {
+    while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e)) e = e.expression;
+    const [first, more] = ts.isArrayLiteralExpression(e) ? e.elements : [];
+    if (first) return !more && ts.isSpreadElement(first) ? first.expression : null;
+    return ts.isCallExpression(e) && !e.arguments.length && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === "slice" ? e.expression.expression : null;
+}
+
+/** What to say where two classes of one object say other types of its field `name`. */
+function twoTypes(name: string, here: PType, there: PType, owner: string): string {
+    return `${name} is ${spoken(here)} here and ${spoken(there)} in ${owner}. Use one type.`;
+}
 
 /** The page has a struct as an object, which has these two names itself. */
 function keptByJavaScript(name: string, field: string): string {
     return `Rename ${name}.${field}: a JavaScript object keeps the name ${field}. Use another, like ${field === "constructor" ? "maker" : "proto"}.`;
+}
+
+/** Why a list or a Map can't have places with no value in them, and what to write instead. */
+function noneInside(what: string, type: PType & { k: "maybe" }): string {
+    const said = spoken(type.of).replace(/^an? /, ""), of = said === "number" || said === "f32" ? "f32" : said;
+    return `${what} can't hold ${type.none === "undefined" ? "undefined" : "null"}. Use a type with an optional field: type Slot = { value?: ${of} }.`;
 }
 
 /** What a reference to a game's class is: an entity of a simulated class, an input, an event. */
@@ -3114,13 +3821,13 @@ function typeOfClass(cls: SimClass): PType {
 function notWorkerValue(type: PType, shared: Shared, asked = new Set<SimStruct>()): string | null {
     switch (type.k) {
     case "float": case "int": case "bool": case "vec2": case "vec3": case "int3": case "quat": case "player": case "enum":
-    case "text":
+    case "text": case "navPathStatus": case "navAvoidance": case "navObstacleShape": case "behaviorStatus":
         return null;
     case "shared":
         return shared.components.has(type.name)
             ? `the component ${type.name}, which is the match's, and a worker has nothing of the match. Pass the values it needs of it.`
             : null;
-    case "list": case "set": return notWorkerValue(type.of, shared, asked);
+    case "list": case "set": case "maybe": return notWorkerValue(type.of, shared, asked);
     case "map": return notWorkerValue(type.key, shared, asked) ?? notWorkerValue(type.value, shared, asked);
     case "struct": {
         if (asked.has(type.of)) return null; // A struct of itself (through a list) is asked once
@@ -3148,6 +3855,7 @@ function notCommandValue(type: PType, inList: boolean, asked = new Set<SimStruct
     case "map": case "set": return `it has ${spoken(type)}`;
     case "text": return inList ? "it has a string in a list" : null;
     case "list": return inList ? "it has a list in a list" : notCommandValue(type.of, true, asked);
+    case "maybe": return notCommandValue(type.of, inList, asked);
     case "struct": {
         if (asked.has(type.of)) return null;
         asked.add(type.of);
@@ -3175,4 +3883,11 @@ function spokenKind(m: SimMethod): string {
     case "command": return "a @command method";
     default: return "an undecorated method";
     }
+}
+
+/** What `node`, a default of `method`'s, uses that only the method has: `this`, or another parameter. */
+function ownIn(checker: ts.TypeChecker, node: ts.Node, method: ts.SignatureDeclaration): ts.Node | undefined {
+    if (node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword) return node;
+    if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration?.parent === method) return node;
+    return ts.forEachChild(node, child => ownIn(checker, child, method));
 }

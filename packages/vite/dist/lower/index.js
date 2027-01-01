@@ -4,18 +4,33 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "@typescript/typescript6";
-import { AGENT_COMPONENT, AGENT_METHODS } from "./agents.js";
+import { NAV_PARTS, navNamed } from "./agents.js";
 import { animatorAssets } from "./animator.js";
 import { Shared, editorShared } from "../shared.js";
 import { Classes, holdsSimulated, ownName } from "./classes.js";
-import { Code, floatText, intText, madeOf, maker, purrText, SUPPORT, textOf, zeroOf, } from "./code.js";
-import { heardByEach, problemAt, purrLocal, purrType, purrTypeName, purrWord, sameType, schemaName, viewCallEvent, viewCallRoot, } from "./model.js";
+import { Code, floatText, intText, maker, saysCopies, SUPPORT, zeroOf, } from "./code.js";
+import { heardByEach, isNavKind, isNavSlot, navSlot, problemAt, purrLocal, purrType, purrTypeName, purrWord, schemaName, shownName, viewCallEvent, viewCallRoot, } from "./model.js";
+import { Constants } from "./constants.js";
+import { Errors } from "./errors.js";
+import { addConstructors, definesFields } from "./making.js";
+import { CARVING_OPTIONS } from "./obstacles.js";
+import { wasMade } from "./lifted.js";
 import { loadsOf, opensRooms } from "./loads.js";
-import { markPhysics, PACKAGE, TILE_OUTLINES, TILES } from "./physics.js";
+import { locksOf } from "./locks.js";
+import { wasWritten } from "./accessors.js";
+import { oneEach } from "./symbols.js";
+import { withMethods } from "./faces.js";
+import { isReadAs, rewritten } from "./rewritten.js";
+import { DUG_TILES, markPhysics, PACKAGE, TILE_OUTLINES, TILES } from "./physics.js";
 import { Out } from "./out.js";
+import { PIXELS_PHYSICS, PIXELS_SETTINGS, pixelsRefused } from "./pixels.js";
+import { handedType, handsOf } from "./params.js";
+import { unsetOf } from "./unset.js";
+import { packetsOf } from "./packets.js";
 import { Tree } from "./tree.js";
 import { Helpers, MATCH_CLOCKS } from "./helpers.js";
 import { Sharing } from "./sharing.js";
+import { Taken } from "./taken.js";
 import { isWheel, WHEEL_CHANGES, WHEEL_COMPONENT } from "./wheels.js";
 // These Match getters throw as soon as the page reads them, even without a call.
 /**
@@ -37,7 +52,18 @@ const PAGE_CAMERA = [
     "}",
 ];
 export { originAt } from "./out.js";
-export { holdsSimulated, SIMULATED_TEXT } from "./classes.js";
+export { holdsSimulated, mayHoldSimulated } from "./classes.js";
+export { bindPacket, holdsPacket, packagedPackets, PACKET_TEXT } from "./packets.js";
+/** `file` as it was parsed: a program that has two copies of a package keeps the second as a stand-in for the first. */
+function parsed(file) {
+    return file?.redirectInfo?.unredirected ?? file;
+}
+/** Has `host` keep what each import is in `cache`, where another program finds it with no look at the disk. */
+function foundBy(host, options, cache = ts.createModuleResolutionCache(host.getCurrentDirectory(), host.getCanonicalFileName, options)) {
+    host.getModuleResolutionCache = () => cache;
+    host.resolveModuleNameLiterals = (names, from, redirected, how, file) => names.map(name => ts.resolveModuleName(name.text, from, how, host, cache, redirected, ts.getModeForUsageLocation(file, name, how)));
+    return cache;
+}
 /** Lowers a project's simulated TypeScript, again and again as it changes: TypeScript keeps what didn't change. */
 export class Frontend {
     program;
@@ -45,6 +71,13 @@ export class Frontend {
     /** The files of the last program as TypeScript parsed them, with `parsedAs`, the compiler options it did it by. */
     parsed = new Map();
     parsedAs = "";
+    /** What the imports of the last program are. */
+    finds;
+    errors = new Errors();
+    /** The files that were last read as others, as TypeScript parsed what they're read as. */
+    others = new Map();
+    /** Files read as these texts and not as they are on the disk, by their paths as TypeScript has them: what `purr port` would write. */
+    instead = new Map();
     /** `root`: the project's folder, where its tsconfig.json is. */
     constructor(root) {
         this.root = resolve(root).replace(/\\/g, "/");
@@ -69,83 +102,143 @@ export class Frontend {
         const as = JSON.stringify(options);
         const last = as === this.parsedAs ? this.parsed : new Map();
         const now = new Map();
-        const host = ts.createCompilerHost(options);
+        const host = ts.createIncrementalCompilerHost(options);
+        this.finds = foundBy(host, options);
         const parse = host.getSourceFile;
         host.getSourceFile = (name, how, onError, again) => {
+            const other = this.instead.get(name);
+            if (other !== undefined) {
+                const written = ts.createSourceFile(name, other, how), as = withMethods(written);
+                return Object.assign(as ? ts.createSourceFile(name, as, how) : written, { version: ts.sys.createHash?.(other) ?? other });
+            }
             const kept = last.get(name), readAt = Date.now();
             const stat = statSync(name, { throwIfNoEntry: false });
             const same = kept !== undefined && stat !== undefined
                 && kept.file.impliedNodeFormat === (typeof how === "object" ? how.impliedNodeFormat : undefined)
-                && (kept.settled && kept.time === stat.mtimeMs && kept.size === stat.size || kept.file.text === host.readFile(name));
-            const file = same ? kept.file : parse(name, how, onError, again);
+                && (kept.settled && kept.time === stat.mtimeMs && kept.size === stat.size || kept.text === host.readFile(name));
+            const own = same ? kept.file : parse(name, how, onError, again), text = same ? kept.text : own?.text ?? "";
+            const as = same || !own || own.isDeclarationFile ? null : withMethods(own);
+            // (What asks for TypeScript's errors goes by the version that the host gave it)
+            const file = as ? Object.assign(ts.createSourceFile(name, as, how), { version: own.version }) : own;
             if (file && stat)
-                now.set(name, { file, time: stat.mtimeMs, size: stat.size, settled: stat.mtimeMs < readAt - 2000 });
+                now.set(name, { file, text, time: stat.mtimeMs, size: stat.size, settled: stat.mtimeMs < readAt - 2000 });
             return file;
         };
         const program = ts.createProgram({ rootNames, options, host });
+        if (as !== this.parsedAs)
+            this.others.clear();
         this.parsed = now;
         this.parsedAs = as;
         return program;
+    }
+    /** `program` with the files of `written` as they're read there. Nothing else in it is read or parsed again, and an import is what it was. */
+    programWith(written, program) {
+        const options = program.getCompilerOptions(), host = ts.createCompilerHost(options), parse = host.getSourceFile;
+        foundBy(host, options, this.finds);
+        host.getSourceFile = (name, how, onError, again) => {
+            const as = written.get(name), last = this.others.get(name);
+            if (!as)
+                return parsed(program.getSourceFile(name)) ?? parse(name, how, onError, again);
+            const file = last?.text === as.text && last.impliedNodeFormat === (typeof how === "object" ? how.impliedNodeFormat : undefined) ? last : ts.createSourceFile(name, as.text, how);
+            this.others.set(name, file);
+            isReadAs(file, as);
+            return file;
+        };
+        return ts.createProgram({ rootNames: program.getRootFileNames(), options, host, oldProgram: program });
     }
     /** Each file the last lowering read: its program's, tsconfig.json, and the assets it sampled. */
     inputs(lowered) {
         return [`${this.root}/tsconfig.json`, ...(this.program?.getSourceFiles().map(f => f.fileName) ?? []),
             ...lowered.assetSources];
     }
-    lower(settings, shared = editorShared(this.root)) {
-        const configPath = ts.sys.fileExists(`${this.root}/tsconfig.json`) ? `${this.root}/tsconfig.json` : undefined;
-        if (!configPath) {
-            return failed(`${this.root}`, "PTS0010", "The project has no tsconfig.json. Add one that includes your TypeScript files.");
-        }
+    /** The project's program, as TypeScript reads it now, or why it can't be read. */
+    read(shared = editorShared(this.root)) {
+        const configPath = `${this.root}/tsconfig.json`;
+        if (!ts.sys.fileExists(configPath))
+            return unread(this.root, "The project has no tsconfig.json. Add one that includes your TypeScript files.");
         const read = ts.readConfigFile(configPath, ts.sys.readFile);
         if (read.error)
-            return failed(configPath, "PTS0010", flatten(read.error.messageText));
-        const config = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(configPath), undefined, configPath);
-        const program = this.programOf(shared.file ? [...new Set([...config.fileNames, shared.file])] : config.fileNames, { ...config.options, noEmit: true });
-        this.program = program;
-        const checker = program.getTypeChecker();
-        const conflict = shared.conflict(program);
+            return unread(configPath, flatten(read.error.messageText));
+        const { fileNames, options } = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(configPath), undefined, configPath);
+        return { program: this.programOf(shared.file ? [...new Set([...fileNames, shared.file])] : fileNames, { ...options, noEmit: true }), options };
+    }
+    lower(settings, shared = editorShared(this.root)) {
+        const read = this.read(shared);
+        if ("code" in read)
+            return failed(read.file, read.code, read.message);
+        const { program: own, options } = read;
+        this.program = own;
+        const ownChecker = own.getTypeChecker(); // (Which gives what TypeScript parsed its parents, that conflict asks)
+        const conflict = shared.conflict(own);
         if (conflict)
             return failed(conflict.file, "PTS0001", conflict.message, conflict.line, conflict.column);
-        const sources = program.getSourceFiles().filter(f => !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName));
-        const files = sources.filter(f => holdsSimulated(checker, f));
-        const classes = new Classes(checker, files, shared, sources);
+        const sourcesOf = (of) => of.getSourceFiles().filter(f => !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName));
+        const ownSources = sourcesOf(own), ownFiles = ownSources.filter(f => holdsSimulated(ownChecker, f));
+        // What the lowering reads is what the developer wrote, but for lines that are read as others: what it says is said of the developer's
+        const { files: written, said: unread } = rewritten(own, ownFiles, ownSources), program = written.size ? this.programWith(written, own) : own;
+        const said = new Places(written, program);
+        const checker = oneEach(program.getTypeChecker()), sources = written.size ? sourcesOf(program) : ownSources;
+        const files = written.size ? ownFiles.map(f => program.getSourceFile(f.fileName)) : ownFiles;
+        const classes = new Classes(checker, files, shared, sources, definesFields(options), options);
+        addConstructors(classes);
+        const withClasses = new Set([...classes.all.map(c => c.file), ...classes.entities.map(e => e.file)]);
+        const refusals = sources.filter(file => withClasses.has(file) || shared.named(file.text)).flatMap(file => shared.refusals(checker, file));
+        for (const { node, message } of refusals)
+            classes.problems.push(problemAt("PTS0099", node, message));
         const problems = [...classes.problems];
         // TypeScript's own errors in a file with simulated classes or defined entities: the lowering reads what TypeScript worked out
-        const withClasses = new Set([...classes.all.map(c => c.file), ...classes.entities.map(e => e.file)]);
-        const addTypeScriptErrors = (file) => {
-            for (const d of [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]) {
-                if (d.category !== ts.DiagnosticCategory.Error || d.start === undefined || !d.file)
+        const typeScripts = new Set(), errors = this.errors.in(own), addTypeScriptErrors = ({ fileName }) => {
+            const file = own.getSourceFile(fileName), all = errors(file), taken = new Taken(ownChecker, file, all);
+            for (const problem of taken.problems) {
+                typeScripts.add(problem);
+                problems.push(problem);
+            }
+            for (const d of all) {
+                if (d.category !== ts.DiagnosticCategory.Error || d.start === undefined || !d.file || taken.says(d))
                     continue;
                 const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
                 // Where the lowering said what to write, its word is the one said
-                if (classes.problems.some(p => p.file === d.file.fileName && p.line === line + 1
+                if (classes.problems.map(p => said.problem(p)).some(p => p.file === d.file.fileName && p.line === line + 1
                     && p.column === character + 1))
                     continue;
-                problems.push({ code: "PTS0010", file: d.file.fileName, line: line + 1, column: character + 1,
-                    message: `TypeScript says: ${flatten(d.messageText)}` });
+                const problem = { code: "PTS0010", file: d.file.fileName, line: line + 1, column: character + 1,
+                    message: `TypeScript says: ${flatten(d.messageText)}` };
+                typeScripts.add(problem);
+                problems.push(problem);
             }
         };
         for (const file of withClasses)
             addTypeScriptErrors(file);
-        const said = classes.problems.length;
+        // Where TypeScript can't find Cheetah nothing is simulated, so no error above says why the game is empty
+        for (const file of ownSources.filter(f => !withClasses.has(program.getSourceFile(f.fileName)))) {
+            for (const node of file.statements) {
+                if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier))
+                    continue;
+                const from = node.moduleSpecifier.text;
+                if (!/^@purrnet\//.test(from) || ownChecker.getSymbolAtLocation(node.moduleSpecifier))
+                    continue;
+                problems.push(problemAt("PTS0010", node.moduleSpecifier, `TypeScript can't find \`${from}\`, so nothing this file takes from it is in the match. ` +
+                    "Install it (`npm install`), and have `\"moduleResolution\": \"bundler\"` in tsconfig.json."));
+            }
+        }
+        const before = classes.problems.length;
         const tree = new Tree(classes.all, classes.functions), helpers = new Helpers(checker, classes, tree, sources);
         const writer = new Writer(checker, classes, tree, helpers, problems, settings);
         const out = writer.write();
         problems.push(...helpers.problems());
         // What reading a type said while the methods were lowered (a local's type, a struct first named in a body):
         // once each, since a method is lowered more than once
-        for (const late of classes.problems.slice(said)) {
+        for (const late of classes.problems.slice(before)) {
             if (!problems.some(p => p.file === late.file && p.line === late.line && p.column === late.column
                 && p.code === late.code && p.message === late.message))
                 problems.push(late);
         }
         // Only of a game that lowered whole: a method refused above may be the one that sets it
-        const unset = problems.length ? null : classes.resultUnset();
-        if (unset)
-            problems.push(unset);
-        for (const node of [...classes.enums, ...[...classes.structs].filter(([, struct]) => !struct.own).map(([node]) => node)]) {
-            const file = node.getSourceFile();
+        const noResult = problems.length ? null : classes.resultUnset();
+        if (noResult)
+            problems.push(noResult);
+        const named = [...classes.enums, ...[...classes.structs].filter(([, struct]) => !struct.own).map(([node]) => node)];
+        for (const file of [...named.map(node => node.getSourceFile()), ...classes.outsideFiles()]) {
             if (!withClasses.has(file)) {
                 withClasses.add(file);
                 addTypeScriptErrors(file);
@@ -201,11 +294,25 @@ export class Frontend {
                 bindings.set(file.fileName, list);
             }
         }
-        // The declarations have no JavaScript implementation. Only allow runtime references in source
+        for (const { file, name, end, packet } of packetsOf(program, this.root, problems)) {
+            texts.set(file.fileName, file.text);
+            const list = bindings.get(file.fileName) ?? [];
+            list.push({ name, kind: "packet", end, blank: [], fields: {}, staticFields: {}, commands: [], views: [], staticViews: [],
+                waits: [], workers: [], heard: [], shown: [], called: [], ...(packet ? { packet } : {}) });
+            bindings.set(file.fileName, list);
+        }
+        for (const { file, name, lock } of locksOf(classes.outside)) {
+            texts.set(file.fileName, file.text);
+            const list = bindings.get(file.fileName) ?? [];
+            list.push({ name, kind: "constant", end: lock.end, blank: [], fields: {}, staticFields: {}, commands: [], views: [], staticViews: [],
+                waits: [], workers: [], heard: [], shown: [], called: [], lock });
+            bindings.set(file.fileName, list);
+        }
+        // The library's functions are the match's alone: the page has no JavaScript for them. Only allow them in source
         // ranges the Vite transform removes, including the simulated part around an inline View.
-        if (shared.file) {
+        if (shared.helpers.size) {
             for (const file of program.getSourceFiles()) {
-                if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file))
+                if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file) || !shared.named(file.text))
                     continue;
                 const own = bindings.get(file.fileName) ?? [];
                 const blank = own.flatMap(b => b.blank);
@@ -213,12 +320,12 @@ export class Frontend {
                 const visit = (node) => {
                     if (ts.isTypeNode(node))
                         return;
-                    if (ts.isIdentifier(node) && shared.namespaces.has(node.text)
-                        && shared.name(checker, checker.getSymbolAtLocation(node)) === node.text) {
+                    if ((ts.isPropertyAccessExpression(node) || ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node.parent))
+                        && shared.helpers.has(shared.name(checker, checker.getSymbolAtLocation(node)))) {
                         const at = node.getStart(file);
                         const inside = (r) => r.start <= at && at < r.end;
                         if (!blank.some(inside) && (!shown.some(s => inside(s.in)) || shown.some(s => inside(s.arrow)))) {
-                            problems.push(problemAt("PTS0007", node, node.text + " is a shared simulation library. " +
+                            problems.push(problemAt("PTS0007", node, node.getText(file).replace(/\s/g, "") + " is simulation code of a .purr file. " +
                                 "Call it in simulated code and read the result from a field on the page."));
                         }
                     }
@@ -227,34 +334,153 @@ export class Frontend {
                 visit(file);
             }
         }
-        // Nothing has ground to walk but what the game's code gives: agents and what asks for the way would find none
+        // Nothing has ground to walk but what the game's code gives: agents and what asks for the way would find none, and an obstacle is in no way
         if (!classes.laysGround) {
             const lay = "Give the object that is the ground its NavMesh when it spawns, like @on(Events.Spawned) lay() { " +
                 "Navigation.setGround(this, Navigation.NavMesh.fromMesh(floor)); }";
             for (const ent of classes.entities) {
-                const agent = ent.slots.find(s => s.kind === "agent");
+                const agent = navSlot(ent.slots, "agent"), obstacle = navSlot(ent.slots, "obstacle"), link = navSlot(ent.slots, "link");
                 if (agent)
                     problems.push(problemAt("PTS0004", agent.node, `${ent.name}'s PurrNavMeshAgent goes nowhere: the match has no ground to walk. ${lay}`));
+                if (obstacle)
+                    problems.push(problemAt("PTS0004", obstacle.node, `${ent.name}'s PurrNavMeshObstacle is in nobody's way: the match has no ground to walk. ${lay}`));
+                if (link)
+                    problems.push(problemAt("PTS0004", link.node, `${ent.name}'s PurrNavMeshLink leads nowhere: the match has no ground to walk. ${lay}`));
             }
             for (const [node, what] of classes.groundAsks)
                 problems.push(problemAt("PTS0004", node, `${what}: the match has no ground to walk. ${lay}`));
         }
+        if (!classes.givesObstacles && !classes.entities.some(ent => navSlot(ent.slots, "obstacle"))) {
+            for (const node of classes.removesObstacles) {
+                problems.push(problemAt("PTS0004", node, "Navigation.removeObstacle takes nothing away: nothing in the match has an obstacle. Give something one with " +
+                    "Navigation.setObstacle or a PurrNavMeshObstacle in its defineEntity, or remove this line."));
+            }
+        }
+        if (!classes.givesLinks) {
+            for (const node of classes.removesLinks) {
+                problems.push(problemAt("PTS0004", node, "Navigation.setLinks takes nothing away here: an empty list takes away the links that setLinks gave, and it gives none anywhere. " +
+                    "Remove this line. For a PurrNavMeshLink, set its enabled to false."));
+            }
+        }
+        for (const [node, { why, unless }] of classes.linkAsks) {
+            if (!unless.some(name => classes.setsLink.has(name)))
+                problems.push(problemAt("PTS0004", node, why));
+        }
+        // One that has no hole goes by nothing that's said of it. (With carving: false it's there to be turned on again)
+        if (!classes.setsCarving) {
+            for (const ent of classes.entities) {
+                const options = navSlot(ent.slots, "obstacle")?.options;
+                if (options && !options.has("carving"))
+                    for (const name of CARVING_OPTIONS)
+                        if (options.has(name))
+                            classes.carvingAsks.set(options.get(name), name);
+            }
+            for (const [node, name] of classes.carvingAsks) {
+                problems.push(problemAt("PTS0004", node, `${name} does nothing here: it's of the hole an obstacle cuts, and this one cuts none. Add carving: true, or remove ${name}.`));
+            }
+        }
+        // What else the lowering has against an expression that names what TypeScript can't have of a library: that is why
+        const refused = refusals.map(r => said.range(wholeOf(r.node)));
         // A method the classes under its own inherit is lowered for each: its mistake is one
         const once = new Set();
-        const each = problems.filter(p => {
+        // What the lowering makes of a line it can't read (accessors.ts) is nothing to say, nor is that where TypeScript has said why
+        const at = (p) => `${p.file}:${p.line}`, told = new Set([...typeScripts].map(at));
+        const nameOf = (node) => `${node.getSourceFile().fileName}:${node.name?.text}`, kept = new Set([...classes.structs.keys()].map(nameOf));
+        const unreadable = unread.filter(({ plain }) => !plain || kept.has(nameOf(plain))).map(({ node, message, typeScripts: its }) => ({ p: problemAt("PTS0002", node, message), its }));
+        const lines = new Set(unreadable.map(({ p }) => at(p)));
+        const each = [...unreadable.filter(({ p, its }) => !its || !told.has(at(p))).map(({ p }) => p),
+            ...problems.map(p => typeScripts.has(p) ? p : said.problem(p)).filter(p => typeScripts.has(p) || !lines.has(at(p)))].filter(p => {
+            if (p.code !== "PTS0099" && refused.some(range => holds(range, p)))
+                return false;
             const key = `${p.file}:${p.line}:${p.column}:${p.code}:${p.message}`;
             return !once.has(key) && !!once.add(key);
         });
         const assets = animatorAssets(classes.animatorControllers, classes.playedAnimators(), [...classes.animatorUses.values()]);
         const assetSources = classes.animatorControllers.flatMap(ctrl => ctrl.sources);
-        return { purr: out.text(), assets, assetSources, map: out.map(), problems: each, files: bindings, texts, families,
-            empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(program),
-            opensRooms: opensRooms(program) };
+        for (const [name, { file }] of written)
+            if (texts.has(name))
+                texts.set(name, file.text);
+        return { purr: out.text() + (saysCopies ? "\n// plain values: \n" : ""), assets, assetSources, map: said.map(out.map()), problems: each, files: said.bindings(bindings), texts, families, unset: unsetOf(checker, classes, writer.shown),
+            empty: classes.all.length === 0 && classes.entities.length === 0, loads: loadsOf(own),
+            opensRooms: opensRooms(own) };
     }
+}
+/** The whole expression or declaration that a name is written in, without the block it's a line of. */
+function wholeOf(node) {
+    const { parent } = node;
+    const more = ts.isExpression(parent) && !ts.isFunctionLike(parent) || ts.isTypeNode(parent) || ts.isQualifiedName(parent) || ts.isVariableDeclaration(parent)
+        || ts.isVariableDeclarationList(parent) || ts.isExpressionStatement(parent) || ts.isReturnStatement(parent) || ts.isPropertyDeclaration(parent) || ts.isParameter(parent);
+    return more ? wholeOf(parent) : node;
+}
+function holds({ file, start, end }, problem) {
+    if (file.fileName !== problem.file)
+        return false;
+    const at = file.getPositionOfLineAndCharacter(problem.line - 1, problem.column - 1);
+    return start <= at && at < end;
+}
+/** Where things are in the developer's files, of what is said of them as the lowering reads them. */
+class Places {
+    written;
+    program;
+    constructor(written, program) {
+        this.written = written;
+        this.program = program;
+    }
+    problem(p) {
+        const as = this.written.get(p.file), on = p.declare && this.written.get(p.declare.file);
+        if (p.declare && on)
+            p = { ...p, declare: { ...p.declare, ...this.at(on, p.declare.file, p.declare.line, p.declare.column) } };
+        return as ? { ...p, ...this.at(as, p.file, p.line, p.column), message: as.named(p.message, this.placeOf(as, p.file, p.line, p.column)) } : p;
+    }
+    range(node) {
+        const file = node.getSourceFile(), as = this.written.get(file.fileName), start = node.getStart(file);
+        return as ? { file: as.file, start: as.place(start), end: as.place(node.end - 1) + 1 } : { file, start, end: node.end };
+    }
+    at(as, file, line, column) {
+        const at = this.placeOf(as, file, line, column), own = as.file.getLineAndCharacterOfPosition(at);
+        return { line: own.line + 1, column: own.character + 1 };
+    }
+    placeOf(as, file, line, column) {
+        return as.place(this.program.getSourceFile(file).getPositionOfLineAndCharacter(line - 1, column - 1));
+    }
+    /** The Purr's map (Out.map). */
+    map(map) {
+        if (!this.written.size)
+            return map;
+        return map.split("\n").map(entry => {
+            const all = entry.split("\t"), [file, line, column] = all.slice(-3), as = all.length > 3 ? this.written.get(file) : undefined; // (A line's place, or a name's)
+            if (!as)
+                return entry;
+            const own = this.at(as, file, Number(line), Number(column));
+            return [...all.slice(0, -2), own.line, own.column].join("\t");
+        }).join("\n");
+    }
+    /** What the page's bundle keeps and takes out of each file, by where it is there. */
+    bindings(all) {
+        for (const [name, as] of this.written) {
+            const found = all.get(name);
+            // (A class the match has: its data is under the names the lowering has, for the page's own lines too)
+            if (found)
+                all.set(name, moved(found, as).map(b => b.nativeOnly || !["simulated", "plain", "event", "input"].includes(b.kind) ? b : { ...b, renamed: as.renamed.filter(r => r.of === b.end) }));
+        }
+        return all;
+    }
+}
+/** `of` with every place in it, a `start` or an `end`, in the developer's file. */
+function moved(of, as) {
+    if (Array.isArray(of))
+        return of.map(x => moved(x, as));
+    if (!of || typeof of !== "object" || Object.getPrototypeOf(of) !== Object.prototype)
+        return of;
+    return Object.fromEntries(Object.entries(of).map(([key, x]) => [key, key === "values" ? x : typeof x !== "number" ? moved(x, as) // (An enum may name one of its values `end`)
+            : key === "start" || key === "brace" ? as.place(x) : key === "end" || key === "body" ? as.place(x - 1) + 1 : x]));
+}
+function unread(file, message) {
+    return { code: "PTS0010", file, line: 1, column: 1, message };
 }
 function failed(file, code, message, line = 1, column = 1) {
     return { purr: "", assets: new Map(), assetSources: [], map: "", problems: [{ code, file, line, column, message }], files: new Map(),
-        texts: new Map(), families: {}, empty: true, loads: [], opensRooms: false };
+        texts: new Map(), families: {}, unset: {}, empty: true, loads: [], opensRooms: false };
 }
 /**
  * The game's Purr, and its map, by which purr speaks of the TypeScript: each left alone where
@@ -308,10 +534,10 @@ export function writeAssets(folder, lowered) {
 function flatten(text) {
     return ts.flattenDiagnosticMessageText(text, "\n");
 }
-/** The component of its entity that a parameter asks for: a class, a body, a collider, an agent, or the one that keeps a part of it. */
+/** The component of its entity that a parameter asks for: a class, a body, a collider, an agent, an obstacle, a link, or the one that keeps a part of it. */
 function asked(p) {
-    if (p.component === "agent")
-        return AGENT_COMPONENT;
+    if (isNavKind(p.component))
+        return NAV_PARTS[p.component].component;
     return p.part ?? (p.type.k === "entity" && p.type.of ? p.type.of.name : purrType(p.type));
 }
 class Writer {
@@ -344,6 +570,7 @@ class Writer {
     /** The Views, as their methods were lowered. */
     shown = [];
     sharing;
+    constants;
     constructor(checker, classes, tree, helpers, problems, settings) {
         this.checker = checker;
         this.classes = classes;
@@ -351,7 +578,8 @@ class Writer {
         this.helpers = helpers;
         this.problems = problems;
         this.settings = settings;
-        this.sharing = new Sharing(checker, classes, helpers);
+        this.sharing = new Sharing(checker, classes, helpers, helpers.sources);
+        this.constants = new Constants(classes, problems, true);
     }
     write() {
         const out = this.out;
@@ -383,14 +611,30 @@ class Writer {
             out.raw(1, "prediction = Prediction.Owned;");
         if (this.settings.predictionRange !== undefined)
             out.raw(1, `predictionRange = ${this.settings.predictionRange};`);
+        if (this.settings.earlyInputs === false)
+            out.raw(1, "earlyInputs = false;");
         if (this.settings.hostMigration)
             out.raw(1, "hostMigration = true;");
         if (this.settings.propagateOwnership === false)
             out.raw(1, "propagateOwnership = false;");
-        out.raw(1, "rightHanded = true;"); // As glTF is, and every renderer the page can have: what a replay is shown by
+        if (this.settings.pixels)
+            for (const line of PIXELS_SETTINGS)
+                out.raw(1, line);
+        else
+            out.raw(1, "rightHanded = true;"); // As glTF is, and every renderer the page can have: what a replay is shown by
         out.raw(0, "}");
         out.blank();
         out.raw(0, "scene Main { }");
+        if (this.settings.pixels) {
+            const refused = pixelsRefused(this.classes);
+            if (refused)
+                this.problems.push(refused);
+            if (this.classes.physics === 2) {
+                out.blank();
+                for (const line of PIXELS_PHYSICS)
+                    out.line(0, line, null);
+            }
+        }
         for (const cls of this.classes.all)
             this.numberViews(cls);
         for (const cls of this.classes.all)
@@ -420,7 +664,7 @@ class Writer {
                     // Its own class's body; the bodies of the classes under it whose calls resolve otherwise, where called
                     if (method.signature && this.helpers.lowered(method))
                         this.problems.push(...method.signature);
-                    else if (this.helpers.lowered(method) && (method.isStatic || !this.tree.abstractIn(method, cls))) {
+                    if ((!method.signature || method.refused) && this.helpers.lowered(method) && (method.isStatic || !this.tree.abstractIn(method, cls))) {
                         this.function(this.tree.variant(method, cls, "function"));
                     }
                 }
@@ -470,8 +714,11 @@ class Writer {
         }
         for (const name of [...this.customSupport.keys()].sort()) {
             out.blank();
-            for (const line of this.customSupport.get(name))
-                out.line(0, line, null);
+            const lines = this.customSupport.get(name);
+            if (lines.is)
+                out.name(name, lines.is.named, lines.is.at);
+            for (const line of lines)
+                out.line(0, line, lines.is?.at ?? null);
         }
         // A method body can be the only reference to an enum. Emit after all bodies have been visited.
         if (this.classes.enums.size) {
@@ -578,7 +825,7 @@ class Writer {
                 if (slot.tsName === "TilemapCollider" && !declared.has("PurrTiles")) {
                     declared.add("PurrTiles");
                     this.out.blank();
-                    for (const line of TILES)
+                    for (const line of this.classes.digs ? DUG_TILES : TILES)
                         this.out.line(0, markPhysics(line), slot.node);
                 }
                 this.out.blank();
@@ -602,7 +849,7 @@ class Writer {
         };
         const helper = new Code({
             checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers, sharing: this.sharing,
-            shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport, use: () => { }, useAny: () => { },
+            pixels: !!this.settings.pixels, shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport, use: () => { }, useAny: () => { },
             started: plain => `${plain.struct.name} { }`, starts: () => [], make: () => "", usePicked: () => "",
         }, dummyMethod, new Out(), this.problems);
         const { params, lines } = helper.compileEntityParts(ent);
@@ -699,7 +946,7 @@ class Writer {
                 out.blank();
             const body = new Out();
             const code = this.code(sample, body);
-            if (code.body(2)) {
+            if (this.lowered(code, body, 2)) {
                 // devices.camera and devices.screen: the camera the page wrote this frame, a local singleton
                 if (code.usesCamera)
                     this.camera = true;
@@ -725,7 +972,7 @@ class Writer {
     }
     field(field, withDefault) {
         this.out.doc(1, field.doc, field.node);
-        const value = (withDefault || field.guess === "Accumulate") && field.node.initializer ? this.constant(field.node.initializer, field.type) : null;
+        const value = (withDefault || field.guess === "Accumulate") && field.node.initializer && !field.worked && !ts.isParameter(field.node) ? this.constants.constant(field.node.initializer, field.type) : null;
         if (value && field.guess === "Accumulate") {
             const zero = field.type.k === "bool" ? "false" : field.type.k === "vec2" ? "Vec2.zero" : field.type.k === "vec3" ? "Vec3.zero" : field.type.k === "int3" ? "Int3.zero" : "0";
             this.problems.push(problemAt("PTS0004", field.node.initializer, `An @accumulate field starts at ${zero}, which a tick with nothing new has. Write ${field.name} = ${zero}.`));
@@ -735,374 +982,16 @@ class Writer {
         const fine = field.precision === undefined ? "" : `[Precision(${floatText(field.precision)})] `;
         this.out.line(1, `${mark}${fine}${purrType(field.type)} ${field.purr}${value ? ` = ${value}` : ""};`, field.node);
     }
-    /** What the fields of an object of `plain` start as, those of the classes above it first, up to `last` where it's given. */
-    startsOf(plain, last = plain) {
-        const starts = new Map();
-        const add = (at) => {
-            if (!at)
-                return;
-            add(at.above);
-            for (const [name, start] of at.starts)
-                starts.set(name, start);
-        };
-        add(last);
-        return starts;
-    }
-    /**
-     * An object of a plain class with its fields as `set` has them: Purr's literal of the ones that aren't zero, and which
-     * class it is where that is one of a family. null where all are zero, or after saying which can't be.
-     */
-    started(plain, set) {
-        const { struct } = plain, { family } = struct;
-        const parts = family ? [`${family.tag} = ${family.kinds.indexOf(plain) + 1}`] : [];
-        for (const field of struct.fields) {
-            const start = plain.has.has(field.name) ? set.get(field.name) : undefined;
-            const value = start ? this.constant(start, field.type) : null;
-            if (value !== null)
-                parts.push(`${purrWord(field.name)} = ${value}`);
-        }
-        return parts.length ? `${struct.name} { ${parts.join(", ")} }` : null;
-    }
-    /** `brain = new Machine(3)`: what its constructor sets, which for a field's start is a constant for each. null after saying why not. */
-    made(node, plain, refuse) {
-        const by = maker(plain), { name } = plain.cls, given = node.arguments ?? [], takes = by?.maker.params.length ?? 0;
-        if (given.length > takes)
-            return refuse(`${name} takes ${takes} value${takes === 1 ? "" : "s"}`);
-        const set = new Map();
-        const run = (at, given) => {
-            if (!at)
-                return true;
-            const args = new Map();
-            const own = () => {
-                for (const [field, start] of at.starts)
-                    set.set(field, start);
-                for (const field of at.kept)
-                    set.set(field, args.get(field));
-            };
-            if (!at.maker) {
-                if (!run(at.above, given))
-                    return false;
-                own();
-                return true;
-            }
-            const no = (why) => { refuse(why); return false; };
-            for (const [i, p] of at.maker.params.entries()) {
-                const from = given[i] ?? p.node.initializer;
-                if (!from)
-                    return no(`${p.name}, which new ${name}(...) needs`);
-                args.set(p.name, from);
-            }
-            const from = (e) => ts.isIdentifier(e) ? args.get(e.text) ?? e : e;
-            if (!at.above)
-                own();
-            for (const line of at.maker.node.body.statements) {
-                const e = ts.isExpressionStatement(line) ? line.expression : undefined;
-                if (e && ts.isCallExpression(e) && e.expression.kind === ts.SyntaxKind.SuperKeyword) {
-                    if (!run(at.above, e.arguments.map(from)))
-                        return false;
-                    own();
-                    continue;
-                }
-                const to = e && ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(e.left)
-                    && e.left.expression.kind === ts.SyntaxKind.ThisKeyword ? e.left.name.text : undefined;
-                if (!to)
-                    return no(`${at.cls.name}'s constructor does more than set its fields, as this.speed = speed does`);
-                set.set(to, from(e.right));
-            }
-            return true;
-        };
-        return run(plain, given) ? set : null;
-    }
-    /** A field's initializer, as Purr's default: a constant. null for the type's zero. */
-    constant(node, type) {
-        const resolveConst = (e) => {
-            if (!ts.isIdentifier(e))
-                return null;
-            const sym = this.checker.getSymbolAtLocation(e);
-            const target = sym && (sym.flags & ts.SymbolFlags.Alias) ? this.checker.getAliasedSymbol(sym) : sym;
-            const declared = target?.valueDeclaration ?? target?.declarations?.[0];
-            if (declared && ts.isVariableDeclaration(declared) && declared.initializer
-                && (ts.getCombinedNodeFlags(declared) & ts.NodeFlags.Const) !== 0)
-                return declared.initializer;
-            return null;
-        };
-        const number = (e) => {
-            if (ts.isNumericLiteral(e))
-                return Number(e.text.replace(/_/g, ""));
-            const init = resolveConst(e);
-            if (init)
-                return number(init);
-            if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.MinusToken) {
-                const n = number(e.operand);
-                return n === null ? null : -n;
-            }
-            if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.TildeToken) {
-                const n = number(e.operand);
-                return n !== null && Number.isInteger(n) ? ~n : null;
-            }
-            if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e))
-                return number(e.expression);
-            const member = this.classes.enumNumber(e); // An enum's value is its number
-            if (member !== undefined)
-                return member;
-            if (ts.isBinaryExpression(e)) {
-                const l = number(e.left);
-                const r = number(e.right);
-                if (l === null || r === null)
-                    return null;
-                switch (e.operatorToken.kind) {
-                    case ts.SyntaxKind.PlusToken: return l + r;
-                    case ts.SyntaxKind.MinusToken: return l - r;
-                    case ts.SyntaxKind.AsteriskToken: return l * r;
-                    case ts.SyntaxKind.LessThanLessThanToken: return Number.isInteger(l) && Number.isInteger(r) ? (l << r) : null;
-                    case ts.SyntaxKind.GreaterThanGreaterThanToken: return Number.isInteger(l) && Number.isInteger(r) ? (l >> r) : null;
-                    case ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken: return Number.isInteger(l) && Number.isInteger(r) ? (l >>> r) : null;
-                    case ts.SyntaxKind.BarToken: return Number.isInteger(l) && Number.isInteger(r) ? (l | r) : null;
-                    case ts.SyntaxKind.AmpersandToken: return Number.isInteger(l) && Number.isInteger(r) ? (l & r) : null;
-                    case ts.SyntaxKind.CaretToken: return Number.isInteger(l) && Number.isInteger(r) ? (l ^ r) : null;
-                }
-            }
-            return null;
-        };
-        const refuse = (why) => {
-            this.problems.push(problemAt("PTS0002", node, `Expected a constant: ${why}. Set computed values in @on(Events.EarlySpawned) or spawn.`));
-            return null;
-        };
-        switch (type.k) {
-            case "enum": {
-                let expr = resolveConst(node) ?? node;
-                while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr))
-                    expr = expr.expression;
-                const member = this.classes.enumMember(expr);
-                if (member && sameType(member.type, type))
-                    return member.code;
-                return refuse(`a member of ${type.of.name.text}`);
-            }
-            case "float":
-            case "int": {
-                const n = number(node);
-                if (n === null)
-                    return refuse("a literal number");
-                if (type.k === "int" && !Number.isInteger(n)) {
-                    this.problems.push(problemAt("PTS0005", node, `This field is an i32, and ${node.getText()} is a fraction`));
-                    return null;
-                }
-                if (type.k === "int" && (n < -2147483648 || n > 2147483647)) {
-                    this.problems.push(problemAt("PTS0005", node, "An i32 field needs a whole number from -2147483648 to 2147483647"));
-                    return null;
-                }
-                if (!Number.isFinite(Math.fround(n)))
-                    return refuse("a number that fits in an f32");
-                if (n === 0)
-                    return null;
-                return type.k === "int" ? intText(n) : floatText(n);
-            }
-            case "bool": {
-                const expr = resolveConst(node) ?? node;
-                if (expr.kind === ts.SyntaxKind.TrueKeyword)
-                    return "true";
-                if (expr.kind === ts.SyntaxKind.FalseKeyword)
-                    return null;
-                return refuse("true or false");
-            }
-            case "text": {
-                // Written there, or a constant (local or imported: const CALLED = "bumper")
-                const written = resolveConst(node) ?? node;
-                const text = textOf(written);
-                if (text === null)
-                    return refuse("a literal string");
-                if (text === "")
-                    return null;
-                return purrText(text) ?? refuse("a string with no control characters except tabs and line breaks");
-            }
-            case "list": {
-                if (!ts.isArrayLiteralExpression(node))
-                    return refuse("a list literal, like [] or [1, 2]");
-                const items = [];
-                for (const element of node.elements) {
-                    const before = this.problems.length;
-                    const item = ts.isSpreadElement(element) ? refuse("a value for each item, with no spread")
-                        : this.constant(element, type.of);
-                    if (this.problems.length !== before)
-                        return null;
-                    items.push(item ?? zeroOf(type.of));
-                }
-                return items.length ? `[${items.join(", ")}]` : null;
-            }
-            case "map": {
-                if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Map") {
-                    if (!node.arguments || node.arguments.length === 0)
-                        return null;
-                    return refuse("an empty Map. Add entries in @on(Events.Started)");
-                }
-                return refuse("new Map<K, V>()");
-            }
-            case "set": {
-                if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Set") {
-                    if (!node.arguments || node.arguments.length === 0)
-                        return null;
-                    if (node.arguments.length === 1 && ts.isArrayLiteralExpression(node.arguments[0])) {
-                        const items = [];
-                        for (const element of node.arguments[0].elements) {
-                            const before = this.problems.length;
-                            const item = ts.isSpreadElement(element) ? refuse("a value for each item, with no spread")
-                                : this.constant(element, type.of);
-                            if (this.problems.length !== before)
-                                return null;
-                            items.push(item ?? zeroOf(type.of));
-                        }
-                        return items.length ? `[${items.join(", ")}]` : null;
-                    }
-                    return refuse("new Set<T>() or new Set<T>([1, 2])");
-                }
-                return refuse("new Set<T>() or new Set<T>([1, 2])");
-            }
-            case "entity":
-                if (node.kind === ts.SyntaxKind.NullKeyword)
-                    return null;
-                return refuse("null");
-            case "player":
-                if (ts.isIdentifier(node) && node.text === "noPlayer")
-                    return null;
-                return refuse("noPlayer");
-            case "vec2":
-            case "vec3":
-            case "quat": {
-                const text = node.getText().replace(/\s+/g, "");
-                const known = {
-                    "Vec2.zero": null, "Vec3.zero": null, "Vec2.one": "float2(1, 1)", "Vec3.one": "float3(1, 1, 1)",
-                    "Vec3.up": "float3(0, 1, 0)", "Vec3.down": "float3(0, -1, 0)", "Vec3.right": "float3(1, 0, 0)",
-                    "Vec3.left": "float3(-1, 0, 0)", "Vec3.forward": "float3(0, 0, 1)", "Vec3.back": "float3(0, 0, -1)",
-                    "Quat.identity": "quaternion.identity",
-                };
-                if (text in known)
-                    return known[text];
-                if (ts.isNewExpression(node) && ts.isIdentifier(node.expression)) {
-                    const parts = (node.arguments ?? []).map(number);
-                    const size = type.k === "vec2" ? 2 : type.k === "vec3" ? 3 : 4;
-                    if (parts.every(p => p !== null) && parts.length <= size) {
-                        const values = parts;
-                        while (values.length < size)
-                            values.push(type.k === "quat" && values.length === 3 ? 1 : 0);
-                        if (type.k !== "quat" && values.every(v => v === 0))
-                            return null;
-                        return `${type.k === "quat" ? "quaternion" : `float${size}`}(${values.map(v => floatText(v)).join(", ")})`;
-                    }
-                }
-                return refuse(`${type.k === "quat" ? "Quat.identity" : "Vec3.zero"}, or new ${type.k === "vec2" ? "Vec2" : type.k === "vec3" ? "Vec3" : "Quat"}(...) with literal numbers`);
-            }
-            case "struct": {
-                // `{ x: 1, y: 2 }`: every field a constant, and Purr's struct literal of those that aren't the field's zero
-                let literal = node;
-                while (ts.isParenthesizedExpression(literal) || ts.isAsExpression(literal) || ts.isSatisfiesExpression(literal))
-                    literal = literal.expression;
-                const struct = type.of;
-                if (struct.plain) {
-                    if (struct.broken)
-                        return null;
-                    if (struct.family && literal.kind === ts.SyntaxKind.NullKeyword)
-                        return null;
-                    const plain = ts.isNewExpression(literal) ? this.classes.plainMade(literal) : undefined;
-                    if (plain?.struct !== struct || struct.family && !struct.family.kinds.includes(plain)) {
-                        return refuse(struct.family ? `null or a new ${madeOf(struct)}(...)` : `new ${struct.name}(...)`);
-                    }
-                    const set = this.made(literal, plain, refuse);
-                    return set && this.started(plain, set);
-                }
-                if (!ts.isObjectLiteralExpression(literal))
-                    return refuse(`an object literal with ${struct.said}'s fields, like { ${struct.fields[0]?.name ?? "x"}: ... }`);
-                if (struct.broken)
-                    return null;
-                const given = new Map();
-                for (const property of literal.properties) {
-                    const name = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : null;
-                    if (!name || !ts.isPropertyAssignment(property))
-                        return refuse(`a value for each field of ${struct.said}, written field: value`);
-                    if (!struct.fields.some(f => f.name === name)) {
-                        return refuse(`a field of ${struct.said} (${struct.fields.map(f => f.name).join(", ")}), and it has no ${name}`);
-                    }
-                    given.set(name, property.initializer);
-                }
-                const parts = [];
-                for (const field of struct.fields) {
-                    const value = given.get(field.name);
-                    if (!value)
-                        return refuse(`a value for every field of ${struct.said}, and ${field.name} has none`);
-                    const before = this.problems.length;
-                    const constant = this.constant(value, field.type);
-                    if (this.problems.length !== before)
-                        return null;
-                    if (constant !== null)
-                        parts.push(`${purrWord(field.name)} = ${constant}`);
-                }
-                return parts.length ? `${struct.name} { ${parts.join(", ")} }` : null;
-            }
-            case "shared":
-                if (ts.isNewExpression(node) && node.expression.getText() === type.name && !node.arguments?.length)
-                    return null;
-                if (ts.isPropertyAccessExpression(node) && this.classes.shared.enums.has(type.name)
-                    && node.expression.getText() === type.name)
-                    return node.getText();
-                return refuse("a shared enum member or new " + type.name + "()");
-            case "geoMesh":
-                if (ts.isNewExpression(node) && node.getText().replace(/\s+/g, "") === "newGeometry.Mesh()")
-                    return null;
-                return refuse("new Geometry.Mesh()");
-            case "geoBounds":
-                if (ts.isNewExpression(node) && node.getText().replace(/\s+/g, "") === "newGeometry.Bounds()")
-                    return null;
-                return refuse("new Geometry.Bounds()");
-            case "navMesh":
-                if (ts.isNewExpression(node) && node.getText().replace(/\s+/g, "") === "newNavigation.NavMesh()")
-                    return null;
-                return refuse("new Navigation.NavMesh()");
-            case "audience": {
-                const text = node.getText().replace(/\s+/g, "");
-                if (text === "Audience.none")
-                    return null;
-                if (text === "Audience.all")
-                    return "Audience.All";
-                return refuse("Audience.none or Audience.all");
-            }
-            case "visibilityGroup": {
-                const text = node.getText().replace(/\s+/g, "");
-                if (text === "VisibilityGroup.none")
-                    return null;
-                return refuse("VisibilityGroup.none");
-            }
-            case "navPathStatus": {
-                const text = node.getText().replace(/\s+/g, "");
-                if (text === "PathStatus.Complete" || text === "Navigation.PathStatus.Complete")
-                    return null;
-                if (text === "PathStatus.Partial" || text === "Navigation.PathStatus.Partial")
-                    return "Navigation.PathStatus.Partial";
-                if (text === "PathStatus.Invalid" || text === "Navigation.PathStatus.Invalid")
-                    return "Navigation.PathStatus.Invalid";
-                return refuse("PathStatus.Complete, PathStatus.Partial or PathStatus.Invalid");
-            }
-            case "behaviorStatus": {
-                const text = node.getText().replace(/\s+/g, "");
-                if (text === "BehaviorStatus.Running")
-                    return null;
-                if (text === "BehaviorStatus.Success")
-                    return "BehaviorTrees.Status.Success";
-                if (text === "BehaviorStatus.Failure")
-                    return "BehaviorTrees.Status.Failure";
-                return refuse("BehaviorStatus.Running, BehaviorStatus.Success or BehaviorStatus.Failure");
-            }
-            default:
-                return refuse("a literal value");
-        }
-    }
     compileOf(v) {
         return { view: v.view, form: v.form === "base" ? "base" : "function" };
     }
     code(method, out, problems = this.problems, as, writing = true, called) {
         const context = {
+            pixels: !!this.settings.pixels,
             checker: this.checker, classes: this.classes, tree: this.tree, helpers: this.helpers, sharing: this.sharing,
             shownIndex: this.shownIndex, support: this.support, customSupport: this.customSupport,
-            started: plain => this.started(plain, this.startsOf(plain)) ?? `${plain.struct.name} { }`,
-            starts: plain => this.startLines(plain),
+            started: plain => this.constants.started(plain, this.constants.startsOf(plain)) ?? `${plain.struct.name} { }`,
+            starts: plain => this.constants.startLines(plain),
             make: plain => {
                 const purr = this.classes.functions.of(`${plain.cls.name}_constructor`, `new ${plain.cls.name}`), by = maker(plain);
                 called?.push(this.tree.variant(by.maker, by.cls, "function"));
@@ -1112,7 +1001,7 @@ class Writer {
             },
             usePicked: picked => {
                 called?.push(...picked.cases.map(c => c.variant));
-                const key = `${picked.method.purr}|${picked.cases.map(c => `${c.variant.purr}:${c.kinds.join(",")}`).join("|")}`;
+                const key = `${picked.method.purr}|${picked.cases.map(c => `${c.variant.purr}:${c.kinds.join(",")}`).join("|")}|${picked.fields.join(",")}`;
                 let known = this.picking.get(key);
                 if (!known) {
                     this.picking.set(key, known = { key: this.classes.functions.of(`${picked.method.purr}_any`, `any ${key}`), picked }); // (Another set of classes, or a method of theirs, may have the name)
@@ -1165,31 +1054,41 @@ class Writer {
         for (const ent of code.needs.attachParts)
             this.attachParts.add(ent);
     }
+    /**
+     * Lowers a method's body. False where something in it was refused, and then none of it is written: its marks still are,
+     * so a line refused with nothing said is an error all the same.
+     */
+    lowered(code, body, indent) {
+        if (code.body(indent))
+            return true;
+        this.out.takeLost(body);
+        return false;
+    }
     /** A function: a method of no mark compiled for a set of classes, or an entry as one, for `super`. */
     function(variant) {
         if (this.written.has(variant.key))
             return;
         this.written.add(variant.key);
         const method = variant.method;
-        if (method.signature || this.helpers.side(method) === "page")
+        if (method.signature && !method.refused || this.helpers.side(method) === "page")
             return; // Said where it's declared, or where it's called
         const body = new Out();
         const code = this.code(method, body, this.problems, this.compileOf(variant));
-        if (!code.body(1))
+        if (!this.lowered(code, body, 1))
             return;
         this.keepShown(code);
         const needs = code.needs;
         const cls = method.owner;
         const out = this.out;
-        const name = (n) => code.purrName(n);
+        const name = (n) => code.purrName(n), at = method.begins ? method.begins.written ?? cls.node.name ?? cls.node : method.makes || method.inits ? method.node : method.node.name;
         const params = [], own = [];
         if (cls.kind === "plain" && !method.isStatic && !method.makes) {
             params.push(`${method.inits || this.helpers.changesOwn(method.node) ? "mut " : ""}${this.classes.structs.get(cls.node).name} purrMe`);
         }
-        for (const p of method.params) {
+        for (const { type, of: p, name: more } of handsOf(this.tree, method)) {
             // A component of the entity's, which super.drive(body) hands on: one that is a part goes as its own entity
-            if (!p.component)
-                params.push(`${purrType(p.type)} ${name(p.name)}`);
+            if (!p?.component)
+                params.push(`${p && code.handedBack.has(p.name) ? "mut " : ""}${purrType(type)} ${p ? name(p.name) : more}`);
             else if (p.part)
                 params.push(`${p.type.k === "physicsComp" ? `Entity<${purrType(p.type)}>` : purrType(p.type)} ${name(p.name)}`);
             else if (needs.paramAccess.get(p.name))
@@ -1207,36 +1106,22 @@ class Writer {
         }
         else if (variant.view !== cls) {
             out.line(0, `/// ${cls.name}.${method.name}, run for ${variant.view.name}: its calls on this run ` +
-                `${variant.view.name}'s overrides`, method.node.name);
+                `${variant.view.name}'s overrides`, at);
         }
         else {
             out.doc(0, method.doc, method.node);
         }
-        const at = method.makes || method.inits ? method.node : method.node.name;
-        out.name(variant.purr, `${cls.name}.${method.name}`, at);
+        out.name(variant.purr, shownName(method), at);
         out.line(0, `${method.isAsync ? "async " : ""}${purrType(method.returns)} ${variant.purr}(${params.join(", ")})${needs.clause(cls, own)}`, at);
         out.line(0, "{", null);
         if (method.makes) {
-            const plain = method.makes.plain, { kept } = plain;
-            out.line(1, `mut ${method.makes.name} purrMe = ${this.started(plain, this.startsOf(plain)) ?? `${method.makes.name} { }`};`, at);
-            for (const p of method.params)
-                if (kept.has(p.name))
-                    out.line(1, `purrMe.${purrWord(p.name)} = ${name(p.name)};`, p.node);
+            const plain = method.makes.plain;
+            out.line(1, `mut ${method.makes.name} purrMe = ${this.constants.started(plain, this.constants.startsOf(plain)) ?? `${method.makes.name} { }`};`, at);
         }
         out.append(body);
         if (method.makes)
             out.line(1, "return purrMe;", at);
         out.line(0, "}", null);
-    }
-    /** The starts of a plain class's own fields as lines that set them. */
-    startLines(plain) {
-        const lines = [];
-        for (const [name, start] of plain.starts) {
-            const field = plain.struct.fields.find(f => f.name === name);
-            if (field)
-                lines.push({ code: `purrMe.${purrWord(name)} = ${this.constant(start, field.type) ?? zeroOf(field.type)};`, at: start });
-        }
-        return lines;
     }
     /**
      * What `new Hunt(prey)` is for a class of a family with a constructor, its own or one above it: a value of the class,
@@ -1253,19 +1138,19 @@ class Writer {
         if (!this.written.has(run.key))
             this.pending.push(run);
         const at = by === plain ? method.node : cls.node.name, out = this.out;
-        const params = method.params.map(p => ({ type: purrType(p.type), name: purrLocal(p.name, this.classes.all) }));
+        const params = method.params.map(p => ({ type: purrType(handedType(p)), name: purrLocal(p.name, this.classes.all) }));
         out.blank();
         out.doc(0, cls.doc, cls.node);
         out.name(key, `${cls.name}.constructor`, at);
         out.line(0, `${struct.name} ${key}(${params.map(p => `${p.type} ${p.name}`).join(", ")})`, at);
         out.line(0, "{", null);
-        out.line(1, `mut ${struct.name} purrMe = ${this.started(plain, this.startsOf(plain, first))};`, at);
+        out.line(1, `mut ${struct.name} purrMe = ${this.constants.started(plain, this.constants.startsOf(plain, first))};`, at);
         out.line(1, `${run.purr}(${["purrMe", ...params.map(p => p.name)].join(", ")});`, at);
         const under = [];
         for (let up = plain; up !== by; up = up.above)
             under.unshift(up);
         for (const up of under)
-            for (const line of this.startLines(up))
+            for (const line of this.constants.startLines(up))
                 out.line(1, line.code, line.at);
         out.line(1, "return purrMe;", at);
         out.line(0, "}", null);
@@ -1273,22 +1158,26 @@ class Writer {
     /** A call of a family's method: the body of the class the value is of, and none for null. */
     pickedFunction({ key, picked }) {
         this.written.add(key);
-        const { struct, method, changes, cases } = picked, { tag } = struct.family, out = this.out, origin = method.node.name;
+        const { struct, method, changes, cases, fields } = picked, { tag } = struct.family, out = this.out, origin = method.node.name;
         for (const c of cases)
             if (!this.written.has(c.variant.key))
                 this.pending.push(c.variant);
-        const params = method.params.map(p => ({ type: purrType(p.type), name: purrLocal(p.name, this.classes.all) }));
+        const params = method.params.map(p => ({ type: purrType(handedType(p)), name: purrLocal(p.name, this.classes.all) }));
         const gives = method.returns.k !== "void";
         out.blank();
         out.line(0, `/// ${method.owner.name}.${method.name}: the body of the class it's of`, origin);
         out.name(key, `${method.owner.name}.${method.name}`, origin);
         out.line(0, `${purrType(method.returns)} ${key}(${[`${changes ? "mut " : ""}${struct.name} purrMe`, ...params.map(p => `${p.type} ${p.name}`)].join(", ")})`, origin);
         out.line(0, "{", null);
+        const isOf = (kinds) => kinds.map(k => `purrMe.${tag} == ${k}`).join(" || ");
         cases.forEach((c, i) => {
-            const body = c.variant.method, tests = c.kinds.map(k => `purrMe.${tag} == ${k}`).join(" || ");
-            const call = `${c.variant.purr}(${["purrMe", ...params.slice(0, body.params.length).map(p => p.name)].join(", ")})`;
+            const body = c.variant.method, tests = isOf(c.kinds);
+            // (One with more than this has takes none of what the call can't give it: its own parameters may be left out)
+            const call = `${c.variant.purr}(${["purrMe", ...body.params.map((p, at) => params[at]?.name ?? zeroOf(handedType(p)))].join(", ")})`;
             out.line(1, `${i && !gives ? "else " : ""}if (${tests}) ${gives ? "return " : body.returns.k === "void" ? "" : "_ = "}${call};`, body.node.name);
         });
+        if (fields.length)
+            out.line(1, `if (${isOf(fields)}) return purrMe.${method.name};`, origin);
         if (gives)
             out.line(1, `return ${zeroOf(method.returns)};`, origin);
         out.line(0, "}", null);
@@ -1301,7 +1190,7 @@ class Writer {
         const body = new Out();
         const called = [];
         const code = this.code(method, body, this.problems, { view: method.owner, form: "function" }, true, called);
-        const ok = code.body(1);
+        const ok = this.lowered(code, body, 1);
         this.workerReach(method, called);
         if (!ok)
             return;
@@ -1312,7 +1201,7 @@ class Writer {
         out.name(method.purr, `${method.owner.name}.${method.name}`, method.node.name);
         out.line(0, native ? "[Native]" : "[Embed]", method.node.name);
         out.line(0, `${native ? "" : "local worker "}${purrType(method.returns)} ${method.purr}(` +
-            method.params.map(p => `${native && p.type.k === "list" ? "mut " : ""}${purrType(p.type)} ${code.purrName(p.name)}`).join(", ") + ")", method.node.name);
+            method.params.map(p => `${native && p.type.k === "list" ? "mut " : ""}${purrType(handedType(p))} ${code.purrName(p.name)}`).join(", ") + ")", method.node.name);
         out.line(0, "{", null);
         out.append(body);
         out.line(0, "}", null);
@@ -1339,8 +1228,8 @@ class Writer {
         const method = this.tree.method(dispatch.name, dispatch.on);
         const origin = method.node.name;
         const out = this.out;
-        const params = method.params.filter(p => !p.component || p.part).map(p => `${p.component && p.type.k === "physicsComp"
-            ? `Entity<${purrType(p.type)}>` : purrType(p.type)} ${purrLocal(p.name, this.classes.all)}`);
+        const params = handsOf(this.tree, method).filter(({ of: p }) => !p?.component || p.part).map(({ type, of: p, name }) => `${p?.component && type.k === "physicsComp"
+            ? `Entity<${purrType(type)}>` : purrType(type)} ${p ? purrLocal(name, this.classes.all) : name}`);
         if (method.sender)
             params.push(`PlayerID ${purrLocal(method.sender.name, this.classes.all)}`);
         for (const c of dispatch.cases)
@@ -1366,7 +1255,7 @@ class Writer {
         }
         const body = new Out();
         const code = this.code(method, body, this.problems, { view: region?.root ?? method.owner, form: "entry" });
-        if (!code.body(1))
+        if (!this.lowered(code, body, 1))
             return;
         this.keepShown(code);
         const needs = code.needs;
@@ -1390,6 +1279,8 @@ class Writer {
         else if (method.event === "Started") {
             params.push("with Main");
         }
+        else
+            params.push(...needs.place());
         // Sibling / ECS component parameters (`body: Physics3D.Body`, `crate: CrateState`, etc.)
         for (const p of method.params) {
             if (!p.component)
@@ -1447,7 +1338,7 @@ class Writer {
             }
         }
         else {
-            const values = method.params.filter(p => !p.component).map(p => `${purrType(p.type)} ${name(p.name)}`);
+            const values = method.params.filter(p => !p.component).map(p => `${purrType(handedType(p))} ${name(p.name)}`);
             if (method.withOwnership)
                 params.push("with ownership");
             if (method.sender)
@@ -1475,7 +1366,7 @@ class Writer {
         out.doc(0, method.doc, method.node);
         if (method.secret)
             out.line(0, "[Secret]", method.node.name);
-        out.line(0, `${method.dev ? "dev " : ""}command(${values.map(p => `${purrType(p.type)} ${name(p.name)}`).join(", ")}) ` +
+        out.line(0, `${method.dev ? "dev " : ""}command(${values.map(p => `${purrType(handedType(p))} ${name(p.name)}`).join(", ")}) ` +
             `${method.purr}(${params.join(", ")})`, method.node.name);
         out.line(0, "{", null);
         out.line(1, `${any.purr}(${args.join(", ")});`, method.node.name);
@@ -1516,17 +1407,18 @@ class Writer {
             }
         }
     }
-    /** The member of a wheel or an agent that `expr` is or is in (`car.frontLeft.steerAngle`, `wheel.suspensionSpring.spring`). */
+    /** The member of a wheel, an agent, an obstacle or a link that `expr` is or is in (`car.frontLeft.steerAngle`, `wheel.suspensionSpring.spring`). */
     partMemberIn(expr) {
-        if (this.classes.physics !== 3 && !this.classes.usesAgent)
+        if (this.classes.physics !== 3 && !this.classes.usesNav.size)
             return null;
         for (let at = expr; ts.isPropertyAccessExpression(at); at = at.expression) {
             const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(at.expression));
             const own = ownName(this.checker, type.getSymbol());
             if (own === "Physics3D.WheelCollider")
                 return { name: at.name.text, of: "wheel" };
-            if (own === "PurrNavMeshAgent")
-                return { name: at.name.text, of: "agent" };
+            const nav = navNamed(own);
+            if (nav)
+                return { name: at.name.text, of: nav };
         }
         return null;
     }
@@ -1558,11 +1450,11 @@ class Writer {
             }
             const part = expr && this.partMemberIn(expr);
             if (part) {
-                // Reached from a parameter, an object of the page's or a variable: a wheel or an agent is the match's wherever it is
+                // Reached from a parameter, an object of the page's or a variable: a wheel, an agent, an obstacle or a link is the match's wherever it is
                 if (write) {
                     this.problems.push(problemAt("PTS0009", node, `${part.name} is read-only here. Change it in @simulate or store a @local value.`));
                 }
-                else if (part.of === "wheel" ? WHEEL_CHANGES.has(part.name) : Object.hasOwn(AGENT_METHODS, part.name)) {
+                else if (part.of === "wheel" ? WHEEL_CHANGES.has(part.name) : Object.hasOwn(NAV_PARTS[part.of].methods, part.name)) {
                     this.problems.push(problemAt("PTS0007", node, `Call ${part.name} in @simulate: it changes the ${part.of}, which is the match's.`));
                 }
             }
@@ -1595,7 +1487,7 @@ class Writer {
 function plainFiles(types) {
     const files = new Set(), seen = new Set();
     const visit = (type) => {
-        if (type.k === "list" || type.k === "set")
+        if (type.k === "list" || type.k === "set" || type.k === "maybe")
             visit(type.of);
         else if (type.k === "map")
             visit(type.value);
@@ -1620,10 +1512,10 @@ function bindingOf(cls, all, shown, classes, helpers) {
     const blank = [];
     const whole = (node) => blank.push({ start: node.getStart(file), end: node.end });
     const components = (m) => m.params.filter(p => p.component).map(p => {
-        const of = p.type.k === "physicsComp" ? `Box${p.type.dim}D.${p.type.purr}` : p.type.k === "wheel" ? WHEEL_COMPONENT : asked(p);
+        const of = p.type.k === "physicsComp" ? p.type.name === "TilemapCollider" ? p.type.purr : `Box${p.type.dim}D.${p.type.purr}` : p.type.k === "wheel" ? WHEEL_COMPONENT : asked(p);
         return p.part ? { part: p.part, of } : of;
     });
-    const withViews = new Set(shown.map(s => s.in.node));
+    const withViews = new Set(shown.map(s => s.in.node)), hidden = [];
     for (const member of cls.node.members) {
         const decorators = ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : [];
         const name = member.name && ts.isIdentifier(member.name) ? member.name.text : "";
@@ -1642,17 +1534,26 @@ function bindingOf(cls, all, shown, classes, helpers) {
             else
                 whole(member);
         }
+        else if (ts.isConstructorDeclaration(member)) {
+            if (cls.kind === "simulated" && !withViews.has(member))
+                whole(member); // The match's: the page's object is made of an entity
+        }
         else if (ts.isMethodDeclaration(member)) {
-            if (classes.localCommands.has(member))
-                continue;
+            if (classes.localCommands.has(member) || wasMade(member))
+                continue; // (A function in a method, which has it still)
             const method = cls.methods.find(m => m.node === member);
             if (method?.kind === "view" || method?.kind === "local" || method?.kind === "viewCall")
                 decorators.forEach(whole);
             // (a helper that changes nothing of the match is the page's to call too)
             else if (method?.kind === "helper" && helpers.kept(method))
                 continue;
-            else if (!withViews.has(member))
-                whole(member); // One with Views is made into the Views' methods
+            else {
+                if (!withViews.has(member))
+                    whole(member); // One with Views is made into the Views' methods
+                const was = wasWritten(member);
+                if (was && was.as !== "#")
+                    hidden.push({ name: was.name, isStatic: !!method?.isStatic, get: was.as === "get", set: was.as === "set" });
+            }
         }
     }
     return {
@@ -1661,6 +1562,7 @@ function bindingOf(cls, all, shown, classes, helpers) {
         locals: [],
         end: cls.node.end,
         blank,
+        ...hidden.length ? { hidden } : {},
         fields: Object.fromEntries(cls.fields.map(f => [f.name, schemaName(f.purr)])),
         staticFields: Object.fromEntries(cls.statics.map(f => [f.name, schemaName(f.purr)])),
         commands: cls.methods.filter(m => m.kind === "command").map(m => ({
@@ -1675,10 +1577,11 @@ function bindingOf(cls, all, shown, classes, helpers) {
         waits: cls.methods.filter(m => m.kind === "view" && !m.isStatic && m.isAsync).map(m => m.name),
         ...(cls.nativeOnly ? { nativeOnly: true } : {}),
         natives: cls.methods.filter(m => m.kind === "native").map(m => ({
-            method: m.name, name: m.purr, args: m.params.map(p => purrType(p.type)), result: purrType(m.returns)
+            method: m.name, name: m.purr, args: m.params.map(p => purrType(handedType(p))), result: purrType(m.returns)
         })),
         workers: cls.methods.filter(m => m.kind === "worker").map(m => ({
             method: m.name, worker: m.purr, values: Object.fromEntries(m.params.map(p => [p.name, schemaName(purrLocal(p.name, all))])),
+            ...(m.params.some(p => p.loose) ? { loose: m.params.filter(p => p.loose).map(p => p.name) } : {}),
             ...(m.priority === "urgent" || m.priority === "background" ? { priority: m.priority } : {}),
         })),
         heard: cls.methods.filter(m => m.kind === "local").map(m => ({
@@ -1703,10 +1606,10 @@ function entityBindingOf(ent) {
         ? { key: s.key, kind: "simulated", simulated: s.cls.name }
         : s.kind === "animator"
             ? { key: s.key, kind: "component", componentName: "Animator.Animated" }
-            : s.kind === "agent"
-                ? { key: s.key, kind: "component", componentName: AGENT_COMPONENT }
+            : isNavSlot(s)
+                ? { key: s.key, kind: "component", componentName: NAV_PARTS[s.kind].component }
                 : {
-                    key: s.key, kind: "component", componentName: s.part && s.tsName === "TilemapCollider" ? s.purr : s.schemaName, ...(s.part ? { part: s.part.kept } : {}),
+                    key: s.key, kind: "component", componentName: s.part?.kept && s.tsName === "TilemapCollider" ? s.purr : s.schemaName, ...(s.part ? { part: s.part.kept } : {}),
                 });
     const entityViews = ent.slots
         .filter((s) => s.kind === "simulated")

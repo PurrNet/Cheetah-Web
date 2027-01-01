@@ -1,7 +1,7 @@
 import { type ReactNode } from "react";
 import { Simulation as ThreeSimulation } from "@purrnet/three";
 import type { Component, DefinedEntity, Entity, EntityInstance, Game, LoadOptions, Simulated } from "@purrnet/cheetah";
-type Kind = Component | (abstract new () => Simulated) | DefinedEntity;
+type Kind = Component | (abstract new (...args: never[]) => Simulated) | DefinedEntity;
 /** What `<Simulation>` takes: the game, and `Simulation.load`'s options, which are read once, as it loads. */
 export interface SimulationProps extends LoadOptions {
     /** The game to run: `import { game } from "./game/game.js"`. Another one closes the match and loads that. */
@@ -26,7 +26,7 @@ export interface EntitiesProps<E> {
     readonly children: (entity: Shows<E>) => ReactNode;
 }
 /** What `<Entities of={...}>` hands its function: the class's object, or the entity. */
-export type Shows<E> = E extends abstract new () => infer T ? T : E extends DefinedEntity<infer D> ? EntityInstance<D> : Entity;
+export type Shows<E> = E extends abstract new (...args: never[]) => infer T ? T : E extends DefinedEntity<infer D> ? EntityInstance<D> : Entity;
 /**
  * Shows each entity of a class with what its function returns, in a group the match moves every frame. The function runs
  * when an entity comes, and again when the component around it renders.

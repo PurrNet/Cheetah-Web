@@ -17,6 +17,7 @@ export class ConsensusError extends Error {
         this.status = status;
         this.name = "ConsensusError";
     }
+    /** Whether the same request may work later. */
     get again() {
         return this.status === 0 || this.status === 429 || this.status >= 500;
     }
@@ -29,6 +30,10 @@ const ID = /^[0-9a-f]{32}$/, BUILD = /^[0-9a-f]{64}$/;
 const REPLAYS = 8;
 /** Parts of a match's inputs read at once. */
 const READS = 6;
+/**
+ * Consensus from your own servers: makes matches for your players, reads the project's matches, and finds out what each
+ * one came to.
+ */
 export class ConsensusServer {
     options;
     site;
@@ -103,6 +108,7 @@ export class ConsensusServer {
             throw error;
         }
     }
+    /** Stops telling your address of matches. */
     async removeWebhook() {
         await this.ask("DELETE", "webhook");
     }

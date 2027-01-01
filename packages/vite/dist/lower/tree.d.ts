@@ -1,3 +1,4 @@
+import type { Holds } from "./page-types.js";
 import type { FunctionNames, SimBehaviorTree, SimClass, SimField, SimMethod, SimStruct } from "./model.js";
 /**
  * A method's body compiled for a set of classes, named by the highest of them (`view`): the method's own name for its
@@ -46,6 +47,8 @@ export interface Picked {
         readonly kinds: readonly number[];
         readonly variant: Variant;
     }[];
+    /** The kinds that have a field of the name where the others have a getter: it is read. */
+    readonly fields: readonly number[];
 }
 export declare class Tree {
     private readonly functions;
@@ -74,7 +77,9 @@ export declare class Tree {
     } | undefined;
     /** A @local field of the class or one above it. */
     isLocal(name: string, at: SimClass): boolean;
-    /** The methods a body calls on `this` (by name: which body runs is the class's) and through `super`. */
+    /** What the field `name` of an object of `at` holds, where it's this machine's by its type. */
+    pageTyped(name: string, at: SimClass): Holds | undefined;
+    /** The methods a body calls on `this` (by name: which body runs is the class's) and through `super`, a constructor's `super(...)` too. */
     calls(m: SimMethod): {
         readonly names: readonly string[];
         readonly supers: readonly SimMethod[];

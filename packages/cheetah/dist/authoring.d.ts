@@ -82,7 +82,10 @@ export declare namespace Events {
     class Shown {
         private readonly shown;
     }
-    /** This machine stopped showing the entity, because it was destroyed or rolled back. Use it with `@local`. */
+    /**
+     * This machine stopped showing the entity, which wasn't destroyed: a rollback took it back, say. One that is destroyed has
+     * `Events.Destroyed` instead, so free in both what `Events.Shown` made. Use it with `@local`.
+     */
     class Hidden {
         private readonly hidden;
     }
@@ -540,7 +543,7 @@ export type FieldsOf<T> = {
     -readonly [K in keyof T as K extends keyof Simulated ? never : T[K] extends Function ? never : K]: T[K];
 };
 /** A class that extends Simulated. */
-export type SimulatedClass<T extends Simulated = Simulated> = (abstract new () => T) & typeof Simulated;
+export type SimulatedClass<T extends Simulated = Simulated> = (abstract new (...args: never[]) => T) & Pick<typeof Simulated, keyof typeof Simulated>;
 /** @internal Install compiled worker calls on either an ordinary class or a simulated class. */
 export declare function bindWorkers(type: Function, info: Pick<SimulatedInfo, "workers" | "game" | "name">, standalone?: WorkerHost): void;
 export interface SimulatedInfo {
@@ -565,6 +568,13 @@ export interface SimulatedInfo {
     }[];
     /** Its own `@view async` methods: each isn't called again for an object while its last call there waits. */
     readonly waits?: readonly string[];
+    /** Its getters and setters that do what only the match can, which the build left out. */
+    readonly hidden?: readonly {
+        readonly name: string;
+        readonly isStatic: boolean;
+        readonly get: boolean;
+        readonly set: boolean;
+    }[];
     /**
      * Its `@worker`s: the static method, the worker's name in the game, its values in the order they're passed, and
      * the priority of its calls where the mark says one that isn't normal.
@@ -573,6 +583,8 @@ export interface SimulatedInfo {
         readonly method: string;
         readonly worker: string;
         readonly values: Readonly<Record<string, string>>;
+        /** Those a call may leave out: `seed?: i32`, `seed: i32 = 2`. */
+        readonly loose?: readonly string[];
         readonly priority?: "urgent" | "background";
     }[];
     /** Its `@on(...) @local` methods: the event's name in the game, and whether the method is static. */
@@ -613,6 +625,8 @@ export interface SimulatedHost {
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     /** One field of an entity's built-in component by its name in the game, or of what only this machine keeps of it (`local`). */
     componentField(entity: object, componentName: string, name: string): unknown;
+    /** Every entity with a built-in component, by its name in the game. */
+    entitiesOf(componentName: string): object[];
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     singleValuesByName(singletonName: string): Record<string, unknown> | undefined;
     parentOf(entity: object): Entity | null;
@@ -643,7 +657,7 @@ export interface SimulatedHost {
     /** One of an entity's built-in components as the page reads it: `part` names the component that keeps one that is an entity of its own. */
     componentOf(entity: object, componentName: string, part?: string | null): object | undefined;
     /** The page's object for an entity and class. */
-    simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T;
+    simulatedFor<T extends Simulated>(type: abstract new (...args: never[]) => T, entity: object): T;
 }
 /** @internal Tag for built-in physics component instances used inside `defineEntity({ ... })`. */
 export declare const PHYSICS_COMPONENT: unique symbol;
@@ -671,13 +685,13 @@ export interface EntityHandle extends Entity {
 /** Anything that names an entity in simulated code, for joints, a query's `ignore` and `inside(sensor)`. */
 export type EntityTarget = Simulated | EntityHandle | PhysicsComponent;
 /** One component in `defineEntity({ ... })`: a `Simulated` class or a built-in component. */
-export type EntitySlot = (abstract new () => Simulated) | PhysicsComponent;
+export type EntitySlot = (abstract new (...args: never[]) => Simulated) | PhysicsComponent;
 /** The named components of an entity in `defineEntity({ ... })`. */
 export type EntityDefinition = Record<string, EntitySlot>;
 /** A component's type on an entity instance. */
-export type ResolvedSlot<S> = S extends abstract new () => infer T ? T : S;
+export type ResolvedSlot<S> = S extends abstract new (...args: never[]) => infer T ? T : S;
 /** The fields `spawn` can set on one component. */
-export type SlotOverride<S> = S extends abstract new () => infer T ? Partial<FieldsOf<T>> : S extends PhysicsComponent<infer O> ? O : Record<string, unknown>;
+export type SlotOverride<S> = S extends abstract new (...args: never[]) => infer T ? Partial<FieldsOf<T>> : S extends PhysicsComponent<infer O> ? O : Record<string, unknown>;
 /** What `EntityDef.spawn(...)` takes: fields for each component, plus position, rotation and owner. */
 export type EntitySpawnValues<D extends EntityDefinition> = {
     readonly [K in keyof D]?: SlotOverride<D[K]>;
@@ -708,7 +722,7 @@ export interface DefinedEntity<D extends EntityDefinition = EntityDefinition> {
 export interface DefinedEntitySlotInfo {
     readonly key: string;
     readonly kind: "simulated" | "component";
-    readonly simulated?: abstract new () => Simulated;
+    readonly simulated?: abstract new (...args: never[]) => Simulated;
     readonly componentName?: string;
     /** For a collider that is an entity of its own (a wheel, a second one of a kind): the component that keeps it, null where the game keeps none. */
     readonly part?: string | null;
@@ -725,7 +739,7 @@ export interface DefinedEntityInfo {
     readonly component: Component;
     readonly slots: readonly DefinedEntitySlotInfo[];
     readonly views: readonly {
-        readonly simulated: abstract new () => Simulated;
+        readonly simulated: abstract new (...args: never[]) => Simulated;
         readonly names: readonly string[];
     }[];
 }
@@ -770,7 +784,10 @@ export declare abstract class Simulated {
     get local(): boolean;
     /** Sends it `event`. Its class's `@on(...)` methods run at the end of the tick. Only in simulated code. */
     send<E extends MatchEvent>(_event: abstract new () => E, _values?: EventValues<E>): void;
-    /** Makes `player` the owner at the end of the tick, and of its children too. Only in simulated code. */
+    /**
+     * Makes `player` the owner, and of its children too. The code that gives it reads the new owner at once, and the
+     * rest of the match from the end of the tick. Only in simulated code.
+     */
     giveOwnership(_player: PlayerID): void;
     /** Removes its owner at the end of the tick, and its children's with it. Only in simulated code. */
     removeOwnership(): void;
@@ -779,12 +796,37 @@ export declare abstract class Simulated {
     /** Destroys it at the end of the tick. Only in simulated code. */
     destroy(): void;
     /** Spawns one at the end of the tick with these fields. Only in simulated code. */
-    static spawn<T extends Simulated>(this: abstract new () => T, _values?: SpawnValues<T>): T;
+    static spawn<T extends Simulated>(this: abstract new (...args: never[]) => T, _values?: SpawnValues<T>): T;
     /** Every entity of this class. Only in simulated code. The page uses `sim.entities(Runner)`. */
-    static findAll<T extends Simulated>(this: abstract new () => T): T[];
+    static findAll<T extends Simulated>(this: abstract new (...args: never[]) => T): T[];
+}
+/**
+ * A component of the project's .purr files, like `Duel.Player`. The page gets its objects from `sim.entities(Duel.Player)`,
+ * with its fields as of the last frame. A command that takes the component is a method of it: `player.heal(20)`.
+ */
+export declare abstract class SharedComponent {
+    /** @internal */
+    readonly [ENTITY]: object;
+    /** @internal */
+    readonly [HOST]: SimulatedHost;
+    constructor();
+    /** The entity that has it: what `sim.on` gives as an event's target. */
+    get entity(): Entity;
+    /** False once its entity is destroyed. */
+    get alive(): boolean;
+    /** The player who owns its entity, or `noPlayer`. */
+    get owner(): PlayerID;
+    /** True if this machine's player owns its entity. */
+    get isOwner(): boolean;
+    /** Its entity's world position, as of the last frame. */
+    get position(): Vec3;
+    /** Its entity's world rotation, as of the last frame. */
+    get rotation(): Quat;
 }
 /** @internal The class's info, or a refusal that says why it has none. */
 export declare function simulatedInfo(type: unknown, asking: string): SimulatedInfo | null;
+/** @internal What the build bound an event class to, or null for anything else. */
+export declare function eventInfo(type: unknown, asking: string): EventInfo | null;
 /** @internal A field of a simulated class, its own or a class's above it: the component that has it, and its name there. */
 export interface ClassField {
     readonly component: Component;
@@ -795,7 +837,7 @@ export declare function fieldsOfClass(type: Function): ReadonlyMap<string, Class
 /** @internal Whether a simulated class's fields are its own component's, by the same names: no class above it, no name a Purr keyword. */
 export declare function fieldsAreComponents(type: Function): boolean;
 /** @internal The object of `type` that stands for `entity` on `host`'s page: made once an entity. */
-export declare function simulatedObject<T extends Simulated>(type: abstract new () => T, entity: object, host: SimulatedHost): T;
+export declare function simulatedObject<T extends Simulated | SharedComponent>(type: abstract new (...args: never[]) => T, entity: object, host: SimulatedHost): T;
 /** @internal The entity an object of a simulated class or defined entity stands for, or undefined for anything else. */
 export declare function entityOfObject(value: unknown): object | undefined;
 /**
@@ -822,7 +864,7 @@ export declare function entityInfo(value: unknown, asking: string): DefinedEntit
 export declare function definedEntityObject<D extends EntityDefinition>(info: DefinedEntityInfo, entity: object, host: SimulatedHost): EntityInstance<D>;
 /** @internal The classes bound so far, which the page's simulation hears events for. */
 export declare const boundClasses: {
-    readonly type: abstract new () => Simulated;
+    readonly type: abstract new (...args: never[]) => Simulated;
     readonly info: SimulatedInfo;
 }[];
 /** @internal The event classes bound so far, by their name in the game. */
@@ -847,11 +889,13 @@ export declare function eventMaker(type: Function): (fill: (event: Record<string
 /** @internal The running simulations, which a class's statics read. */
 export declare function hostStarted(host: SimulatedHost): void;
 export declare function hostStopped(host: SimulatedHost): void;
+/** @internal A command for no entity, called on its class or its namespace: `Score.add(5)`, `Duel.restart()`. It goes to the page's match. */
+export declare function sendsToMatch(asking: string, command: Command, named: Readonly<Record<string, string>>, more?: string): (...given: unknown[]) => void;
 /**
  * @internal What @purrnet/vite's build adds after a simulated class: binds it to its component, singleton and commands
- * in the game's module, so the page reads its fields from the match and its commands are sent.
+ * in the game's module, so the page reads its fields from the match and its commands are sent. A .purr component's too.
  */
-export declare function bindSimulated(type: abstract new () => Simulated, info: SimulatedInfo): void;
+export declare function bindSimulated(type: abstract new (...args: never[]) => Simulated | SharedComponent, info: SimulatedInfo): void;
 /**
  * @internal Which objects a `@view async` method still waits for: it isn't called again for one until the Promise its
  * last call there returned is settled. What it rejects with is reported once, as an error nothing caught is.

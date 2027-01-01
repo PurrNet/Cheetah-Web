@@ -1,4 +1,4 @@
-import { type DefinedEntity, type EntityDefinition, type EntityInstance, type Simulated } from "./authoring.js";
+import { type DefinedEntity, type EntityDefinition, type EntityInstance, type SharedComponent, type Simulated } from "./authoring.js";
 import { type ModelInstances } from "./instances.js";
 import type { FramePacket, PacketEntity } from "./packet.js";
 import { Simulation, type LoadOptions, type PurrPage, type Schema } from "./simulation.js";
@@ -25,8 +25,8 @@ export interface ModelPartsHost<Model> {
     /** Whether an object is an entity's model: one under another is no part of it. */
     isModel(object: Model): boolean;
 }
-/** What `models` and `instances` are given: a component of the game's, a simulated class or a `defineEntity`. */
-export type Shows = Component | (abstract new () => Simulated) | DefinedEntity;
+/** What `models` and `instances` are given: a component of the game's, a simulated class, a .purr component or a `defineEntity`. */
+export type Shows = Component | (abstract new (...args: never[]) => Simulated | SharedComponent) | DefinedEntity;
 /** Runs the game and shows its entities with models of the renderer's `Model` type. */
 export declare abstract class ModelSimulation<Model extends object> extends Simulation {
     private readonly factories;
@@ -107,7 +107,9 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
     /**
      * For a 2D renderer, whose camera is no object in the game: what `devices.camera` asks in an input's sample, from where
      * three places of the canvas are in the match: its middle, the middle of its right edge and the middle of its top
-     * edge. That's an orthographic camera looking down -z from 10 in front of the game, with 20 in its view.
+     * edge. That's an orthographic camera looking down -z from 10 in front of the game, with 20 in its view. In a match
+     * that counts in pixels, whose y goes down, it's on the other side and looks along +z, the one way to see it upright,
+     * and what every input carries has it 10 meters in front, as Godot's 2D does.
      */
     protected flatCamera(x: number, y: number, rightX: number, rightY: number, topX: number, topY: number): void;
     protected onLayoutReload(schema: Schema): void;
@@ -119,7 +121,7 @@ export declare abstract class ModelSimulation<Model extends object> extends Simu
      * two calls, the first one wins.
      */
     models<D extends EntityDefinition>(def: DefinedEntity<D>, create: (entity: EntityInstance<D>) => Model): void;
-    models<T extends Simulated>(type: abstract new () => T, create: (object: T) => Model): void;
+    models<T extends Simulated>(type: abstract new (...args: never[]) => T, create: (object: T) => Model): void;
     models<V>(component: Component<V>, create: (entity: Entity) => Model): void;
     /**
      * For a binding's `instances`: shows each entity of `given` as an instance of the one object `make` returns. Of the calls

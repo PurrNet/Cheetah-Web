@@ -9,7 +9,7 @@
 import { Container3D, Matrix4, Mesh3D, Model3D, View3D } from "@pixi/3d";
 import { Matrix } from "pixi.js";
 import { Simulation as Core } from "@purrnet/cheetah";
-import { described, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
+import { described, inMeters, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
 /** Runs the game and shows its entities with PixiJS 3D. A model is destroyed with its entity. */
 export class Simulation extends ModelSimulation {
     /** The view that shows the match. */
@@ -29,7 +29,8 @@ export class Simulation extends ModelSimulation {
     /** @internal */
     static optionNames = [...Core.optionNames, "view"];
     /** @internal */
-    static checkOwnOptions(options) {
+    static checkOwnOptions(options, game) {
+        inMeters(game, "PixiJS 3D");
         const { view } = options;
         if (!(view instanceof View3D)) {
             throw new PurrError("PWB0011", "Simulation.load from @purrnet/pixi3d needs a view, a PixiJS 3D View3D on app.stage, " +

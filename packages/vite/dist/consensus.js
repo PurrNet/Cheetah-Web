@@ -11,15 +11,18 @@ export const PUBLISHER = "PURR_CONSENSUS_PUBLISHER_TOKEN";
 const KEY = /^[0-9a-f]{64}$/;
 const SIGN_IN_SECONDS = 600;
 /** purrnet.dev, or a test's own. */
-function site() {
+export function site() {
     return (process.env.PURRNET_API || "https://purrnet.dev/api").replace(/\/+$/, "").replace(/\/api$/, "");
 }
-/** Where the account's key is kept: PurrNet's folder in this user's config folder, outside every project. */
-export function accountFile() {
-    const folder = process.env.PURRNET_CONFIG || join(process.platform === "win32" ? process.env.APPDATA || join(homedir(), "AppData", "Roaming")
+/** PurrNet's folder in this user's config folder, outside every project. */
+export function configFolder() {
+    return process.env.PURRNET_CONFIG || join(process.platform === "win32" ? process.env.APPDATA || join(homedir(), "AppData", "Roaming")
         : process.platform === "darwin" ? join(homedir(), "Library", "Application Support")
             : process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "PurrNet");
-    return join(folder, "web-account.json");
+}
+/** Where the account's key is kept. */
+export function accountFile() {
+    return join(configFolder(), "web-account.json");
 }
 /** The account's key, "" when signed out. */
 export function account() {
@@ -48,7 +51,7 @@ function keep(key) {
 export async function register(purr, what, root, publisher = false) {
     const { code, messages } = await runPurr(purr, ["register", ...what, ...(publisher ? [] : ["--token-stdin"])], root, publisher ? "" : account() + "\n");
     if (code === 0)
-        return { word: "", why: messages.map(m => m.words ?? m.text).join("\n") };
+        return { word: "", why: "" };
     const said = messages.find(m => m.kind === "error");
     return said.code ? { word: said.code, why: SETTINGS[said.code] ?? said.words } : { word: "purr", why: said.text };
 }

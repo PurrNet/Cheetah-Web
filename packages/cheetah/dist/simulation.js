@@ -1,6 +1,6 @@
 // A game on the page: purr.js runs its program (built by purr web), whose frames the page runs from its own loop
 // (`sim.frame()`), handing it the page's devices and reading what it shows from the frame's view packet.
-import { boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventMaker, fieldsAreComponents, fieldsOfClass, hostStarted, hostStopped, Input, inputInfo, refreshSimulatedBindings, simulatedInfo, simulatedObject, ViewWaits, } from "./authoring.js";
+import { boundClasses, boundEntities, boundEvents, definedEntityObject, entityInfo, entityOfObject, eventInfo, eventMaker, fieldsAreComponents, fieldsOfClass, hostStarted, hostStopped, Input, inputInfo, refreshSimulatedBindings, simulatedInfo, simulatedObject, ViewWaits, SharedComponent, } from "./authoring.js";
 import { componentsRead, componentView, partView } from "./components.js";
 import { Authentication, keepAuthenticator, namedAuthenticator } from "./authentication.js";
 import { described, PurrError } from "./errors.js";
@@ -9,11 +9,13 @@ import { reportFailure } from "./failure.js";
 import { Quat, Vec2, Vec3 } from "./math.js";
 import { localConsole } from "./local-commands.js";
 import { attachConsole } from "./console.js";
-import { PageDevices } from "./input.js";
+import { KEYS, PageDevices } from "./input.js";
 import { FramePacket, PacketEntity } from "./packet.js";
+import { hearPacket, hearPackets, sendPacket } from "./packets.js";
 import { f32, textAt, u32, utf8 } from "./page.js";
 import { ComponentRows } from "./rows.js";
-import { hasClasses, keepFamilies, Values } from "./values.js";
+import { countMatch, transportOf } from "./telemetry.js";
+import { hasClasses, keepStructs, Values } from "./values.js";
 // ...as the program's --hosting says each
 const HOSTING_WORDS = { "single-player": "single", consensus: "consensus", "player-hosted": "player", "dedicated-server": "dedicated" };
 const LATE_JOINERS = ["checked", "always-checked", "never-checked"];
@@ -212,9 +214,14 @@ class WorkQueue {
 }
 /** The page's one simulation, while it's loading or running: purr.js runs one program a page. */
 let current = null;
+/**
+ * A running game: reads what the match shows this frame, hears its events and sends it commands. `Simulation.load`
+ * starts one.
+ */
 export class Simulation {
     /** The game this runs. */
     _game;
+    /** The game it runs. */
     get game() { return this._game; }
     /** Each simulated class's objects, one an entity, made as the page first asks for it. */
     objects = new Map();
@@ -256,7 +263,7 @@ export class Simulation {
     lateLimit = LATE_JOIN_LIMIT;
     timeTravelKeepSeconds = 0;
     devices;
-    detachConsole;
+    devConsole;
     packet = new FramePacket(this);
     typeOf = new Map();
     /** Each local part's component: the packet has the part where it has the component, and is asked for that. */
@@ -268,6 +275,8 @@ export class Simulation {
     /** Those that hear it once the server confirmed its tick (@verified). */
     verifiedHearers = new Map();
     hearersOf = -1;
+    /** What the page asked to hear with `on`, for as long as it does. */
+    askedToHear = [];
     staticViews = [];
     /** Each static `@view async` method's waits, by `Class.method`: kept when the hearers are bound again. */
     viewWaits = new Map();
@@ -314,6 +323,8 @@ export class Simulation {
     here = [];
     /** The next build goes on with the last one's match: what it tells of that was told before. */
     goesOn = false;
+    /** The match this page is in was told to the telemetry. */
+    matchCounted = false;
     awaited = new Map();
     invited = [];
     framedAt = 0;
@@ -325,7 +336,7 @@ export class Simulation {
         this.options = options;
         this.devices = new PageDevices(window, options.canvas ?? null);
         if ((typeof __PURR_CONSOLE__ === "undefined" || __PURR_CONSOLE__) && page.host.has("console")) {
-            this.detachConsole = attachConsole(game.name, localConsole(this, (line, mode) => new TextDecoder().decode(this.page.host.console(line, mode)?.slice())), open => this.devices.capturing = open);
+            this.devConsole = attachConsole(game.name, options.consoleKey === undefined ? "Backquote" : options.consoleKey ?? "", localConsole(this, (line, mode) => new TextDecoder().decode(this.page.host.console(line, mode)?.slice())), open => this.devices.capturing = open);
         }
         this.namedCamera = options.camera ?? null;
         this.applySchema(schema);
@@ -543,7 +554,7 @@ export class Simulation {
             this.endAsked("The game was built again before this was done. Try again.");
         }
         keepAuthenticator(this._game, nextGame);
-        keepFamilies(this._game, nextGame);
+        keepStructs(this._game, nextGame);
         this._game = nextGame;
         this.page = page;
         this.packet.hold(schema.typesHash === this.schema.typesHash);
@@ -552,6 +563,7 @@ export class Simulation {
         if (replaced)
             this.workQueue.startAgain(); // It went with the program that ran it
         this.authenticate();
+        this.devConsole?.begin();
         if (this.desyncCheckOn)
             this.setDesyncCheck(true);
         if (this.smoothing !== 1)
@@ -729,7 +741,7 @@ export class Simulation {
         const given = (options ?? {});
         checkGame(game);
         checkOptions(given, this.optionNames);
-        this.checkOwnOptions(given);
+        this.checkOwnOptions(given, game);
         if (typeof window === "undefined" || typeof document === "undefined") {
             throw new PurrError("PWB0001", "Simulation.load only works in a web page. Call it from the page's own script, not on a server or in a worker.");
         }
@@ -750,10 +762,10 @@ export class Simulation {
     }
     /** @internal The options load takes. */
     static optionNames = [
-        "start", "relay", "projectKey", "hosting", "region", "lateJoiners", "lateJoinLimit", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "timeTravel", "checkpoint",
+        "start", "relay", "projectKey", "hosting", "region", "lateJoiners", "lateJoinLimit", "print", "printErr", "canvas", "camera", "correctionSmoothing", "desyncCheck", "consoleKey", "timeTravel", "checkpoint",
     ];
     /** @internal A binding's options, checked by its class. */
-    static checkOwnOptions(_options) { }
+    static checkOwnOptions(_options, _game) { }
     /** @internal */
     static create(game, page, schema, _options) {
         return new Simulation(game, page, schema, _options);
@@ -933,18 +945,18 @@ export class Simulation {
             else
                 fov = 2 * Math.atan(high / near) * (180 / Math.PI);
         }
-        const now = this.playerCamera;
-        now[0] = m[12];
-        now[1] = m[13];
-        now[2] = m[14];
+        const now = this.playerCamera, meter = this._game.pixels ?? 1; // Sent in meters, as every engine's is
+        now[0] = m[12] / meter;
+        now[1] = m[13] / meter;
+        now[2] = m[14] / meter;
         now[3] = pitch;
         now[4] = yaw;
         now[5] = roll;
         now[6] = fov;
         now[7] = aspect;
-        now[8] = near;
-        now[9] = far;
-        now[10] = size;
+        now[8] = near / meter;
+        now[9] = far / meter;
+        now[10] = size / meter;
         now[11] = orthographic ? 1 : 0;
         this.cameraKnown = true;
     }
@@ -1052,6 +1064,7 @@ export class Simulation {
         this.placeFrame(this.packet); // Before the handlers, which find the model of what the event is of
         this.hear();
         this.hearSession();
+        hearPackets(this.page.host, this.entityAt);
         for (const show of this.staticViews) {
             this.atHand(); // What the page ran before it may have sent a command
             show();
@@ -1082,6 +1095,7 @@ export class Simulation {
             switch (u32(event, SESSION_EVENT_AT.kind)) {
                 case SessionKind.Connected:
                     entered = true;
+                    this.countMatch();
                     if (!this.goesOn)
                         tell(sessionHearers.onConnected, undefined);
                     else { // The same match, in the next build: who came and went meanwhile
@@ -1096,6 +1110,8 @@ export class Simulation {
                     break;
                 case SessionKind.Disconnected:
                     this.goesOn = false;
+                    if (event[SESSION_EVENT_AT.ok] === 0)
+                        this.matchCounted = false; // Else an open was refused, and the match goes on with who is in it
                     tell(sessionHearers.onDisconnected, { reason, message: text });
                     for (const done of this.invited.splice(0))
                         done(failed(text, reason));
@@ -1104,9 +1120,11 @@ export class Simulation {
                     if (text === this.toldRoom)
                         break; // The next build's, of the match the last was in
                     this.toldRoom = text;
+                    this.countMatch();
                     tell(sessionHearers.onRoomChanged, text);
                     break;
                 case SessionKind.Joined:
+                    this.countMatch();
                     tell(sessionHearers.onPlayerJoined, number);
                     break;
                 case SessionKind.Left:
@@ -1127,6 +1145,29 @@ export class Simulation {
         if (entered)
             for (const done of this.invited.splice(0))
                 done({ ok: true, reason: "left", message: "", room: this.toldRoom });
+    }
+    /** Tells the telemetry of a match once, from when it has a room or others in it. */
+    countMatch() {
+        if (this.matchCounted || typeof __PURR_TELEMETRY__ === "undefined")
+            return;
+        const now = this.page.host.status(), at = STATUS_AT, players = this.here.length;
+        const transport = now ? transportOf(now[at.consensus], now[at.server] !== 0, players, textAt(now, at.room, STATUS_ROOM.room)) : "";
+        if (!transport)
+            return;
+        this.matchCounted = true;
+        void countMatch(__PURR_TELEMETRY__, transport, players);
+    }
+    /** A packet's entity, as the object of `type` where it names a class. */
+    entityAt = (b0, b1, l0, l1, type) => {
+        this.atHand(); // What a listener before did may have moved the memory
+        const entity = this.packet.entityOf(b0, b1, l0, l1);
+        if (!entity || type && !this.classOf(entity, type))
+            return null;
+        return type ? this.objectOf(type, entity) : this.entityObject(entity);
+    };
+    /** @internal Session's `sendPacket`. */
+    sendPacket(packet, to) {
+        return sendPacket(this.closed || this.failure ? null : this.page.host, packet, to);
     }
     /** @internal Session's: who is in the match, as its events told. */
     get players() {
@@ -1223,6 +1264,52 @@ export class Simulation {
             }
         }
         this.lastHeard = null;
+    }
+    on(event, hear, options) {
+        const type = this.typeNumber(event, "on", "event");
+        if (typeof hear !== "function")
+            throw new PurrError("PWB0010", `on(${labelOf(event)}, ...) needs a function to call with each one, not ${described(hear)}`);
+        checkListenOptions(options);
+        let hears = true;
+        const call = hear;
+        const asked = {
+            event: this.schema.types[type].name,
+            verified: options?.verified === true,
+            hearer: () => {
+                const info = eventInfo(event, "on");
+                if (info) {
+                    const made = this.eventsOf(event, info, info.name);
+                    return heard => {
+                        if (!hears)
+                            return;
+                        const target = heard.target(this.packet);
+                        call(made(heard)[0], target && this.entityObject(target));
+                    };
+                }
+                // One of game.js: as its module's types say it, like `get`'s
+                return heard => { if (hears)
+                    call(Object.freeze(this.values.read(this.packet, heard.type, heard.value)), heard.target(this.packet)); };
+            },
+        };
+        this.askedToHear.push(asked);
+        if (this.hearersOf === boundClasses.length) {
+            this.addHearer(asked.event, asked.verified, asked.hearer());
+            this.syncWantAfterBind();
+        }
+        return () => {
+            hears = false;
+            const i = this.askedToHear.indexOf(asked);
+            if (i >= 0)
+                this.askedToHear.splice(i, 1);
+        };
+    }
+    addHearer(name, verified, hearer) {
+        const number = this.typeOf.get(name);
+        if (number === undefined)
+            return; // A program of another build: PWB0007 says so where it matters
+        this.markWanted(number);
+        const hearers = verified ? this.verifiedHearers : this.hearers;
+        hearers.set(number, [...hearers.get(number) ?? [], hearer]);
     }
     /** What `event` carries, a record of its fields made once for all who hear it. */
     valuesHeard(event) {
@@ -1353,16 +1440,7 @@ export class Simulation {
             return n;
         };
         this.classes.sort((a, b) => depth(b.type) - depth(a.type));
-        const add = (name, verified, hearer) => {
-            const number = this.typeOf.get(name);
-            if (number === undefined)
-                return; // A program of another build: PWB0007 says so where it matters
-            this.markWanted(number);
-            const hearers = verified ? this.verifiedHearers : this.hearers;
-            const list = hearers.get(number) ?? [];
-            list.push(hearer);
-            hearers.set(number, list);
-        };
+        const add = (name, verified, hearer) => this.addHearer(name, verified, hearer);
         for (const { type, info, component } of this.classes) {
             const methods = type;
             // Resolve once per layout. Static handlers need no instance of the declaring class.
@@ -1500,6 +1578,8 @@ export class Simulation {
                 });
             }
         }
+        for (const asked of this.askedToHear)
+            add(asked.event, asked.verified, asked.hearer());
     }
     /** What a handler of `type`'s events is called with: the event, its fields read from the packet one by one. */
     eventsOf(type, info, name) {
@@ -1575,6 +1655,7 @@ export class Simulation {
             joinProgress: f32(bytes, at.joinProgress),
             server: bytes[at.server] !== 0,
             room: textAt(bytes, at.room, STATUS_ROOM.room),
+            region: textAt(bytes, at.region, STATUS_ROOM.region),
             message: textAt(bytes, at.message, STATUS_ROOM.message),
             reason: DISCONNECT_REASONS[u32(bytes, at.reason)] ?? "failed",
         };
@@ -1747,7 +1828,7 @@ export class Simulation {
         this.endAsked("This machine's game ended first.");
         clearInterval(this.driver);
         this.page.dispose?.();
-        this.detachConsole?.();
+        this.devConsole?.detach();
         this.devices.close();
         this.listeners.length = 0;
         hostStopped(this);
@@ -1782,16 +1863,21 @@ export class Simulation {
         this.check();
         let resolved;
         if (typeof type === "function") {
-            const info = simulatedInfo(type, asking);
-            if (!info || kind === "singleton" || kind === "command") {
-                const what = info ? `${info.name}, a simulated class` : described(type);
+            const info = simulatedInfo(type, asking), event = info ? null : eventInfo(type, asking);
+            if (event && kind === "event") {
+                resolved = { kind: "event", name: event.name, game: event.game };
+            }
+            else if (info && (kind ?? "component") === "component") {
+                resolved = info.component;
+            }
+            else {
+                const what = event ? `${event.name}, an event` : info ? `${info.name}, a ${type.prototype instanceof SharedComponent ? "component" : "simulated class"}` : described(type);
                 throw new PurrError("PWB0006", `${asking} needs one of the game's ${kind ?? "component"}s, not ${what}`);
             }
-            resolved = info.component;
         }
         else if (typeof type === "object" && type !== null && entityInfo(type, asking)) {
             const def = entityInfo(type, asking);
-            if (kind === "singleton" || kind === "command") {
+            if (kind && kind !== "component") {
                 throw new PurrError("PWB0006", `${asking} needs one of the game's ${kind}s, not ${def.name}, a defined entity`);
             }
             resolved = def.component;
@@ -1800,11 +1886,11 @@ export class Simulation {
             resolved = type;
         }
         if (typeof resolved !== "string") {
-            const kinds = kind ? [kind] : ["component", "singleton", "command"];
+            const kinds = kind ? [kind] : ["component", "singleton", "command", "event"];
             if (!resolved || !kinds.includes(resolved.kind) || typeof resolved.name !== "string") {
-                const example = kind === "singleton" ? "Tally" : kind === "command" ? "Mark" : "Runner";
+                const example = kind === "singleton" ? "Tally" : kind === "command" ? "Mark" : kind === "event" ? "Hit" : "Runner";
                 const what = resolved && typeof resolved === "object" && "kind" in resolved && typeof resolved.name === "string"
-                    ? `${resolved.name}, a ${resolved.kind}` : described(resolved);
+                    ? `${resolved.name}, ${resolved.kind === "event" ? "an" : "a"} ${resolved.kind}` : described(resolved);
                 throw new PurrError("PWB0006", `${asking} needs one of the game's ${kind ?? "component"}s, like ` +
                     `\`import { ${example} } from "./game/game.js"\`, not ${what}`);
             }
@@ -1872,6 +1958,15 @@ export class Simulation {
             fields.set(name, field = this.pageValues.field(type, name) ?? this.pageValues.field(this.schema.types[type]?.local ?? -1, name));
         }
         return this.fieldOf(entity, field);
+    }
+    /** @internal SimulatedHost's. */
+    entitiesOf(componentName) {
+        const type = this.typeOf.get(componentName);
+        if (type === undefined)
+            return [];
+        this.atHand();
+        this.wantType(type);
+        return this.packet.entitiesWith(type, []);
     }
     /** @internal SimulatedHost's: one of an entity's built-in components, with the members TypeScript has of it. */
     componentOf(entity, componentName, part) {
@@ -2082,11 +2177,14 @@ export class Simulation {
         this.sent.set(this.wanted);
         this.sentAll = false;
     }
+    /** @internal */
     startWork(...args) {
         this.check();
         return this.workQueue.startWork(...args);
     }
+    /** @internal */
     endWork(work) { this.workQueue.endWork(work); }
+    /** @internal */
     workPriority(work, priority) { this.workQueue.workPriority(work, priority); }
     /** @internal SimulatedHost's: whether `game` is this simulation's current or pre-HMR game. */
     matchesGame(game) { return this.isOurGame(game); }
@@ -2234,7 +2332,19 @@ export class Simulation {
 }
 /** How a refusal names what `get` was given. */
 function labelOf(component) {
-    return entityInfo(component, "get")?.name ?? simulatedInfo(component, "get")?.name ?? component.name;
+    return entityInfo(component, "get")?.name ?? simulatedInfo(component, "get")?.name ?? eventInfo(component, "on")?.name ?? component.name;
+}
+function checkListenOptions(options) {
+    if (options === undefined)
+        return;
+    if (!options || typeof options !== "object")
+        throw new PurrError("PWB0010", `on's options are an object, like { verified: true }, not ${described(options)}`);
+    for (const key of Object.keys(options))
+        if (key !== "verified")
+            throw new PurrError("PWB0010", `on has no option "${key}". It has verified.`);
+    if (options.verified !== undefined && typeof options.verified !== "boolean") {
+        throw new PurrError("PWB0010", `on's verified is true or false, not ${described(options.verified)}`);
+    }
 }
 function checkGame(game) {
     const g = game;
@@ -2281,6 +2391,9 @@ function checkOptions(options, known) {
         checkLateJoiners(options.lateJoiners, "Simulation.load's `lateJoiners`");
     if (options.lateJoinLimit !== undefined)
         checkLateJoinLimit(options.lateJoinLimit, options.lateJoiners, "Simulation.load's `lateJoinLimit`");
+    if (options.consoleKey != null && !KEYS.includes(options.consoleKey)) {
+        throw new PurrError("PWB0010", `Simulation.load's \`consoleKey\` must be a key as KeyboardEvent.code names it, like "F10" or "Backquote", or null for no key, not ${described(options.consoleKey)}`);
+    }
     if (options.checkpoint !== undefined && !(options.checkpoint instanceof Uint8Array)) {
         throw new PurrError("PWB0010", `Simulation.load's \`checkpoint\` must be a Uint8Array from sim.saveCheckpoint(), not ${described(options.checkpoint)}`);
     }
@@ -2365,10 +2478,15 @@ export const Session = Object.freeze({
     onPlayerJoined: (listener) => listen("onPlayerJoined", "a player", listener),
     onPlayerLeft: (listener) => listen("onPlayerLeft", "a player", listener),
     onHostChanged: (listener) => listen("onHostChanged", "whether this machine runs the match", listener),
+    sendPacket: (packet, ...to) => current && current !== "loading" ? current.sendPacket(packet, to) : sendPacket(null, packet, to),
+    onPacket: hearPacket,
     get room() {
         if (!current || current === "loading")
             return "";
         return current.status.room;
+    },
+    get region() {
+        return current && current !== "loading" ? current.status.region : "";
     },
     get players() {
         return current && current !== "loading" ? current.players : [];

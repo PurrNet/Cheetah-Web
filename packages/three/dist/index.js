@@ -7,7 +7,7 @@
 //   renderer.setAnimationLoop(() => { sim.frame(); renderer.render(scene, camera); });
 import { Camera, Group, Matrix4, Object3D, Scene, SkinnedMesh, Vector3, } from "three";
 import { Simulation as Core, } from "@purrnet/cheetah";
-import { described, ModelSimulation, PurrError, } from "@purrnet/cheetah/binding";
+import { described, inMeters, ModelSimulation, PurrError, } from "@purrnet/cheetah/binding";
 import { InstancedModels } from "./instances.js";
 import { ModelWheels, visitModel } from "./wheels.js";
 /** Runs the game and shows its entities with Three.js models. */
@@ -22,7 +22,8 @@ export class Simulation extends ModelSimulation {
     /** @internal */
     static optionNames = [...Core.optionNames, "scene"];
     /** @internal */
-    static checkOwnOptions(options) {
+    static checkOwnOptions(options, game) {
+        inMeters(game, "Three.js");
         const scene = options.scene;
         if (!(scene instanceof Object3D)) {
             throw new PurrError("PWB0011", "Simulation.load from @purrnet/three needs a scene, " +

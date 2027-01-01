@@ -22,7 +22,7 @@ export declare class Simulation extends ModelSimulation<TransformNode> {
     /** @internal */
     static readonly optionNames: readonly string[];
     /** @internal */
-    static checkOwnOptions(options: BabylonLoadOptions): void;
+    static checkOwnOptions(options: BabylonLoadOptions, game?: Game): void;
     /** @internal */
     static create(game: Game, page: PurrPage, schema: Schema, options: BabylonLoadOptions): Simulation;
     protected readonly modelKind = "a Babylon.js TransformNode, like a Mesh or a loaded model's root";
@@ -47,7 +47,7 @@ export declare class Simulation extends ModelSimulation<TransformNode> {
      * calls of this or of `models`, the first one shows it. The mesh is disposed as the match closes.
      */
     instances<D extends EntityDefinition>(def: DefinedEntity<D>, mesh: Mesh): Mesh;
-    instances<T extends Simulated>(type: abstract new () => T, mesh: Mesh): Mesh;
+    instances<T extends Simulated>(type: abstract new (...args: never[]) => T, mesh: Mesh): Mesh;
     instances<V>(component: Component<V>, mesh: Mesh): Mesh;
     /** Runs a frame. Call it before `scene.render()`. Once the scene has been disposed it does nothing. */
     frame(): void;

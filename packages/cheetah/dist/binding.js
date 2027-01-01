@@ -3,11 +3,14 @@
 export { ModelSimulation } from "./models.js";
 export { FramePacket, PacketEntity } from "./packet.js";
 export { SectionKind } from "./embed.g.js";
-export { described, PurrError } from "./errors.js";
+export { described, inMeters, PurrError } from "./errors.js";
 export { authenticatorOf, nameAuthenticator, validated } from "./authentication.js";
 export { workerHost } from "./simulation.js";
 export { bindWorkers, bindEntity, bindEvent, bindInput, bindSimulated, boundEntities, entityInfo, simulatedInfo } from "./authoring.js";
-export { bindFamilies, bindPlain } from "./values.js";
+export { bindPlain, bindStructs } from "./values.js";
+export { bindShared } from "./shared.js";
+export { bindPacket } from "./packets.js";
+export { lockConstant } from "./constants.js";
 export { bindLocal, trackLocal } from "./local-commands.js";
 export { bindNative } from "./native.js";
 //# sourceMappingURL=binding.js.map

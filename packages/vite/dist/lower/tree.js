@@ -3,6 +3,7 @@
 // time on the entity's own: an entry runs as one system for each set of classes its calls resolve the same for, a
 // method is compiled once for each such set, and a call through a reference tests the entity's class deepest first.
 import ts from "@typescript/typescript6";
+import { makerOf, partsOf } from "./making.js";
 export class Tree {
     functions;
     children = new Map();
@@ -77,7 +78,14 @@ export class Tree {
                 return true;
         return false;
     }
-    /** The methods a body calls on `this` (by name: which body runs is the class's) and through `super`. */
+    /** What the field `name` of an object of `at` holds, where it's this machine's by its type. */
+    pageTyped(name, at) {
+        for (let c = at; c; c = c.base)
+            if (c.pageTyped.has(name))
+                return c.pageTyped.get(name);
+        return undefined;
+    }
+    /** The methods a body calls on `this` (by name: which body runs is the class's) and through `super`, a constructor's `super(...)` too. */
     calls(m) {
         let found = this.callsOf.get(m);
         if (found)
@@ -107,7 +115,18 @@ export class Tree {
             }
             n.forEachChild(visit);
         };
-        if (!m.isStatic && m.node.body)
+        if (m.isStatic)
+            return found;
+        for (const p of m.params)
+            if (p.start)
+                visit(p.start); // hit(by: i32 = this.base())
+        if (m.begins) {
+            const above = makerOf(m.owner.base);
+            if (above)
+                supers.push(above);
+            partsOf(m).forEach(visit);
+        }
+        else if (m.node.body)
             visit(m.node.body);
         return found;
     }

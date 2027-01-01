@@ -35,9 +35,68 @@ export class Enemy extends Simulated {
 
 ## Which class to extend
 
-Extend `Simulated`. Each class is an entity of the match, made by the match (`Enemy.spawn({ ... })`, see
-[Spawning](spawning.md)): `new Enemy()` is refused. A body or a collider is a part you give it (see
-[Physics](physics.md)).
+Extend `Simulated`. Each class is an entity of the match, and the match's code makes one: `new Enemy(3)`, or
+`Enemy.spawn({ ... })`, which says where it is too (see [Spawning](spawning.md)). The page can't make one. A body or a
+collider is a part you give it (see [Physics](physics.md)).
+
+### Constructors
+
+A class can have a constructor, and a field can start at what you work out. The match runs them as JavaScript does: the
+class above first, then the fields in the order you wrote them, then the constructor's own lines.
+
+```ts
+import { Events, on, Simulated, type f32, type i32 } from "@purrnet/cheetah";
+
+export class Tank extends Simulated {
+    hp: i32 = 10;
+    most: i32 = this.hp * 2;                       // 20
+
+    constructor(public speed: f32, armor: i32 = 0) {
+        super();
+        this.hp += armor;
+    }
+}
+
+export class Garage extends Simulated {
+    last: Tank | null = null;
+
+    @on(Events.Started) static open() { new Garage(); }
+    @on(Events.Spawned) begin() {
+        this.last = new Tank(2.5, 5);              // hp 15, at once
+    }
+}
+```
+
+Every machine's match runs the constructor, and again after a rollback, so it makes nothing of the page's, such as a mesh or
+a sound: [The match's and this machine's](#the-matchs-and-this-machines) shows where those are made.
+
+### Getters, setters and `#` names
+
+They work as in JavaScript, in a simulated class and in a class of your own that the match keeps:
+
+```ts
+import { Simulated, simulate, type f32 } from "@purrnet/cheetah";
+
+export class Boat extends Simulated {
+    #hull: f32 = 100;
+
+    get hull(): f32 { return this.#hull; }
+    set hull(value: f32) { this.#hull = Math.max(0, Math.min(100, value)); }
+    get sinking(): boolean { return this.hull < 20; }
+
+    @simulate leak() {
+        if (this.sinking) this.hull -= 0.1;            // the getter, then the setter
+    }
+}
+```
+
+- The match keeps fields. A getter is worked out each time it's read, so `@onChanged` watches the field it reads.
+- One that only gives a field's list, `Map` or object is that field: with `get items() { return this.#items; }`,
+  `this.items.push(3)` changes `#items`.
+- The page reads a getter as it reads a field: `boat.sinking`. One that changes the match, or uses what only the match has,
+  is refused there (`PTS0007`, or `PWB0015` as it runs), and so is setting one: the page [sends a command](commands.md).
+- Set one on a line of its own: `a = boat.hull = 5` is refused (`PTS0002`).
+- A field and a getter of one name can't take each other's place in a derived class. Write `abstract get hull(): f32` above.
 
 ### Steering in Three.js
 
@@ -66,6 +125,60 @@ shows +X on the left. For that chase view, subtract from the Y angle to steer ri
   floating-point field is read blended between the last tick and this one, as a moving object is shown gliding, so a
   timer going from 0.1 back to 60 reads the values between for a frame. What must show exactly goes in an integer
   field (whole seconds left), which isn't blended.
+
+- **A field of one of the page's types** (a `THREE.Mesh`, a `Phaser.GameObjects.Sprite`, an `HTMLElement`, an
+  `AudioBuffer`) is this machine's, with no `@local`: the match never holds it. So is a list, a `Map` or a `Set` of them,
+  and one of a class of yours that extends one. Simulated code that uses it is refused (`PTS0002`), as is one in an event, an
+  input or a type of your own that the match holds (`PTS0001`).
+- **A renderer's vectors, quaternions and colors** are refused in a field with no `@local`. The match's are `Vec2`, `Vec3`
+  and `Quat`.
+- **What such a field holds is made by the page.** What belongs to the model is made with it, in `sim.models`, which has your
+  scene at hand and takes the model away with its object. For anything else, `Events.Shown` comes as this machine starts
+  showing the object, also for one that was there before it joined. What you make there, take away in both `Events.Hidden` (a
+  rollback took the object back) and `Events.Destroyed`.
+
+```ts
+import { Events, local, on, simulate, Simulated, view, type i32 } from "@purrnet/cheetah";
+import type { Object3D } from "three";
+
+export class Ship extends Simulated {
+    hp: i32 = 3;                                         // the match's
+    flag: Object3D | null = null;                        // this machine's, by its type
+    engine: HTMLAudioElement | null = null;              // and this one
+
+    @on(Events.Shown) @local shown() {                   // made, or there as this machine joined
+        this.engine = new Audio("engine.ogg");
+        this.engine.loop = true;
+        void this.engine.play();
+    }
+    @on(Events.Hidden) @local hidden() { this.stop(); }  // a rollback took it back
+    @on(Events.Destroyed) @local destroyed() { this.stop(); }
+    private stop() { this.engine?.pause(); }
+
+    @view show() {
+        if (this.flag) this.flag.visible = this.hp > 1;
+    }
+}
+```
+
+The page, which makes the model and gives the ship its flag:
+
+```ts
+import * as THREE from "three";
+import { Simulation } from "@purrnet/three";
+import { game } from "./game/game.js";
+import { Ship } from "./ship.js";
+
+const scene = new THREE.Scene();
+const sim = await Simulation.load(game, { scene, start: true });
+const hull = new THREE.BoxGeometry(1, 1, 3), cloth = new THREE.PlaneGeometry(1, 0.5), paint = new THREE.MeshStandardMaterial();
+
+sim.models(Ship, ship => {                               // once for each ship, as this machine first shows it
+    ship.flag = new THREE.Mesh(cloth, paint);
+    ship.flag.position.y = 1;
+    return new THREE.Mesh(hull, paint).add(ship.flag);
+});
+```
 
 ## Every tick
 
@@ -121,9 +234,42 @@ export class Weather extends Simulated {
 }
 ```
 
-Use `Math.PI` directly in simulated methods. To share a module-level constant with the page,
-write a literal such as `const TAU = 6.2831853;`. A module-level `const TAU = Math.PI * 2;`
-is computed on the page and reading it from the match gives `PTS0003`.
+### Constants outside the class
+
+Simulated code reads a constant from the top of a file, or one it imports, as TypeScript does:
+
+```ts
+import { Events, Match, on, simulate, Simulated, type i32 } from "@purrnet/cheetah";
+
+const TURN = Math.PI * 2;
+const RULES = { lives: 3, gem: { value: 5, sizes: [1, 1.5, 2] } };
+const WAVES = [{ count: 3, name: "scouts" }, { count: 8, name: "raiders" }];
+
+export class Waves extends Simulated {
+    wave: i32 = 0;
+    left: i32 = RULES.lives;
+    angle = 0;
+    banner = "";
+
+    @on(Events.Started) static start() { Waves.spawn(); }
+
+    @simulate next() {
+        this.angle = (this.angle + Match.deltaTime) % TURN;
+        this.banner = `${WAVES[this.wave]!.name}, ${RULES.gem.sizes[this.wave]}`;
+    }
+}
+```
+
+It can be a number, a text or a boolean worked out of other constants, a vector, an enum's member, or an
+object or a list of those. The objects of a list have the same fields, so that the match can read it by a changing place.
+
+- An object can be read by a key that changes too: `STATS[this.kind]`, of `const STATS = { rat: { hp: 3 }, orc: { hp: 9 } }`.
+- What the page works out, like `const WIDTH = window.innerWidth;`, gives `PTS0003`. So does a constant that any
+  line changes: a value that changes belongs in a field or a static field. The page can still change what the match doesn't
+  read: `SETTINGS.volume` where the match reads only `SETTINGS.speed`.
+- What the match reads can't change on the page either. Where a library tries, that line throws an error as it runs.
+- A field can start at one, `current = WAVES[0]!`, and a method can return one, as long as nothing changes it. To
+  change it, copy it: `{ ...WAVES[0]! }`.
 
 Instance and static helpers called from simulated code can loop over `Enemy.findAll()`.
 Count in the loop if you need the total. Keep `await` outside the loop. A match-wide event
@@ -184,9 +330,30 @@ buy() {
 To change the match from this machine's code, send a [command](commands.md). What an object
 does as it goes belongs in the method that hears it destroyed ([When it is made, and destroyed](#when-it-is-made-and-destroyed)).
 
+A helper can sit inside the method that uses it, and reads that method's variables:
+
+```ts
+import { Simulated, simulate, type i32 } from "@purrnet/cheetah";
+
+export class Purse extends Simulated {
+    gold: i32 = 10;
+    prices: i32[] = [3, 2, 9];
+
+    @simulate shop() {
+        const most = 5;
+        const cheap = (price: i32) => price <= most && price <= this.gold;
+        const buy = (price: i32) => { this.gold -= price; };
+        this.prices.filter(cheap).forEach(buy);
+    }
+}
+```
+
+It can't set those variables: have it return the new value, `sum = add(sum, 1)`.
+
 ## The types a field may have
 
-- `number` (a 32-bit float), `i32` for whole numbers, `boolean`, `string` (see [Text](text.md)) and `const enum`s.
+- `number` (a 32-bit float), `i32` for whole numbers, `boolean`, `string` (see [Text](text.md)) and enums.
+- A type that says which values there are: `"idle" | "run"` and `keyof typeof SPEEDS` are a `string`, `-1 | 0 | 1` is an `i32`.
 - `Vec2`, `Vec3` and `Quat`, which never change in place: each method gives a new one.
 - `PlayerID`, and another simulated object (`Enemy | null`, or `Simulated | null` for one of any script).
 - `T[]`, `Map<K, V>` and `Set<T>` of those (see [Collections](collections.md)).
@@ -195,8 +362,17 @@ does as it goes belongs in the method that hears it destroyed ([When it is made,
   it (see [State machines](state-machines.md)).
 
 A literal whole number beside an `i32` is an `i32`; `/` of two `i32`s gives a float, and a float goes into an `i32`
-through `Math.floor`, `Math.ceil`, `Math.round` or `Math.trunc`. For a remainder, give the local an
-integer type. For example, `const gate: i32 = Math.floor(this.age / 120)` lets you use `gate % 2`.
+through `Math.floor`, `Math.ceil`, `Math.round` or `Math.trunc`, or `x | 0` and `~~x`. A constant whose numbers are all whole goes into one as it
+is: `this.gold -= PRICES[this.item]`. `%` works on both, with JavaScript's sign: `-5 % 3` is `-2`, and `5.5 % 2` is `1.5`.
+
+`Math` works, and so do Three.js's `THREE.MathUtils.clamp`, `lerp`, `damp`, `smoothstep`, `smootherstep`, `mapLinear`, `inverseLerp`,
+`pingpong`, `euclideanModulo`, `degToRad` and `radToDeg`.
+
+A function that only reads what an interface asks for takes any object that has it: with `interface Spot { x: number; y: number }`,
+`distance(a: Spot, b: Spot)` takes `this`, another ship or `{ x: 0, y: 0 }`. One that changes `a` takes the class: `push(a: Ship)`.
+
+A method or a getter needs no return type: `isDead() { return this.hp <= 0; }` has the one TypeScript works out. A number that
+is whole each time goes into an `i32`.
 
 Where the match's numbers aren't JavaScript's, which are all 64-bit floats:
 
@@ -206,9 +382,15 @@ Where the match's numbers aren't JavaScript's, which are all 64-bit floats:
 | `a % b` and `Math.trunc(a / b)` of `i32`s where `b` is 0 | `NaN`, `Infinity` | `0` |
 | `x + y` of `f32`s 0.1 and 0.2 | `0.30000000000000004` | `0.3`: a 32-bit float keeps about 7 digits |
 | `Math.max(x, y)`, `Math.min(x, y)` where one is `NaN` | `NaN` | the other one |
+| `Infinity` | past every number, and shows as `Infinity` | the largest 32-bit float, `3.4028235e38`: `let far = Infinity`, `far === Infinity` |
 
-`this.target?.hp` is `undefined` where there is no target, which the match can't keep or show. Compare it where you
-read it (`if (this.target?.hp === 0)` is false where there is none), or say what it is then: `this.target?.hp ?? 0`.
+A field, a parameter or a `type`'s field may have no value: `best?: i32`, `aim: Vec3 | null = null`,
+`hit(by: i32 = 1)`. `this.target?.hp` is `undefined` where there is no target, and `??` says what it is then:
+`this.target?.hp ?? 0`. A list's items and a `Map`'s values always have one.
+
+The match keeps that a reference names nothing, and not whether you said it with `null` or `undefined`. Ask with the word your
+lines set it to: `target: Enemy | null = null` with `=== null`, and `target?: Enemy` or `target!: Enemy` with `=== undefined`.
+Where some lines use one and some the other, ask `== null`, which is both.
 
 Math is the match's own, bit for bit the same on every machine. Random numbers are the match's too: see
 [Random numbers](random.md).

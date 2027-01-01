@@ -1,11 +1,16 @@
 // What the packages refuse, each with a code a page can test (`error.code`) and a message that says what to do: a
 // person or an agent reading it fixes the page with it, without reading these sources.
+/** What the packages throw. `code` says what went wrong, and `message` what to do about it. */
 export class PurrError extends Error {
     /** Stable code identifying the failure. */
     code;
+    /** The line that failed. Missing in a --distribution build, or when the failure wasn't in the game's code. */
     at;
+    /** The game's calls at the failure, innermost first. The first is `at`. */
     trace;
+    /** Why the game stopped, like "assertion failed at ..." or "memory access out of bounds". */
     reason;
+    /** The last lines the game printed before it failed, oldest first. */
     output;
     constructor(code, message, options) {
         super(`${code}: ${message}`, options?.cause === undefined ? undefined : { cause: options.cause });
@@ -19,6 +24,12 @@ export class PurrError extends Error {
             this.reason = options.reason;
         if (options?.output)
             this.output = options.output;
+    }
+}
+/** For a renderer that draws in 3D: throws for a match that counts in pixels (`purr({ pixels: true })`), which is a 2D renderer's. */
+export function inMeters(game, renderer) {
+    if (game?.pixels) {
+        throw new PurrError("PWB0011", `The match counts in pixels, which ${renderer} can't show. Remove \`pixels\` from purr() in your Vite config.`);
     }
 }
 /** A value as a message names it: its kind and, for a short one, itself. */

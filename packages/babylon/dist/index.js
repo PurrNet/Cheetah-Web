@@ -10,7 +10,7 @@
 import { Matrix, Quaternion } from "@babylonjs/core/Maths/math.vector.js";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 import { Simulation as Core, } from "@purrnet/cheetah";
-import { described, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
+import { described, inMeters, ModelSimulation, PurrError } from "@purrnet/cheetah/binding";
 import { ThinInstances } from "./instances.js";
 /** Runs the game and shows its entities with Babylon.js meshes. A model is disposed with its entity. */
 export class Simulation extends ModelSimulation {
@@ -31,7 +31,8 @@ export class Simulation extends ModelSimulation {
     /** @internal */
     static optionNames = [...Core.optionNames, "scene"];
     /** @internal */
-    static checkOwnOptions(options) {
+    static checkOwnOptions(options, game) {
+        inMeters(game, "Babylon.js");
         const scene = options.scene;
         if (!scene || typeof scene !== "object" || !("useRightHandedSystem" in scene)) {
             throw new PurrError("PWB0011", "Simulation.load from @purrnet/babylon needs a scene, " +

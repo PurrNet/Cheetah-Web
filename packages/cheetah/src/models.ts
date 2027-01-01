@@ -4,7 +4,7 @@
 // gone. A renderer's binding (@purrnet/three) extends this with what only it knows: how its models are put in each
 // other, moved and resized.
 
-import { boundClasses, boundEntities, simulatedInfo, entityInfo, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type Simulated } from "./authoring.js";
+import { boundClasses, boundEntities, simulatedInfo, entityInfo, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type SharedComponent, type Simulated } from "./authoring.js";
 import { described, PurrError } from "./errors.js";
 import { Instances, type ModelInstances, type Places } from "./instances.js";
 import type { FramePacket, PacketEntity } from "./packet.js";
@@ -43,8 +43,8 @@ interface Factory<Model> {
     /** Makes an entity's model, or null for a kind that `instances` draws. */
     create: ((entity: Entity) => Model) | null;
     instances: Instances<Model> | null;
-    /** The simulated class it was given, whose objects it's handed. */
-    simulated: (abstract new () => Simulated) | null;
+    /** The simulated class or .purr component it was given, whose objects it's handed. */
+    simulated: (abstract new (...args: never[]) => Simulated) | null;
     /** The defined entity bundle it was given, whose live entity objects it's handed. */
     defined: DefinedEntityInfo | null;
     /** The packet's TypeRows.version of `type` that `shown` was made from. */
@@ -75,8 +75,8 @@ export interface ModelPartsHost<Model> {
     isModel(object: Model): boolean;
 }
 
-/** What `models` and `instances` are given: a component of the game's, a simulated class or a `defineEntity`. */
-export type Shows = Component | (abstract new () => Simulated) | DefinedEntity;
+/** What `models` and `instances` are given: a component of the game's, a simulated class, a .purr component or a `defineEntity`. */
+export type Shows = Component | (abstract new (...args: never[]) => Simulated | SharedComponent) | DefinedEntity;
 
 /** Runs the game and shows its entities with models of the renderer's `Model` type. */
 export abstract class ModelSimulation<Model extends object> extends Simulation {
@@ -170,16 +170,19 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
     /**
      * For a 2D renderer, whose camera is no object in the game: what `devices.camera` asks in an input's sample, from where
      * three places of the canvas are in the match: its middle, the middle of its right edge and the middle of its top
-     * edge. That's an orthographic camera looking down -z from 10 in front of the game, with 20 in its view.
+     * edge. That's an orthographic camera looking down -z from 10 in front of the game, with 20 in its view. In a match
+     * that counts in pixels, whose y goes down, it's on the other side and looks along +z, the one way to see it upright,
+     * and what every input carries has it 10 meters in front, as Godot's 2D does.
      */
     protected flatCamera(x: number, y: number, rightX: number, rightY: number, topX: number, topY: number): void {
         const right = Math.hypot(rightX - x, rightY - y), top = Math.hypot(topX - x, topY - y);
         if (this.namedCamera || !(right > 0 && top > 0)) return;
         const { view, lens, toWorld } = this.flat, cos = (rightX - x) / right, sin = (rightY - y) / right;
-        view.set([cos, sin, 0, 0, -sin, cos, 0, 0, 0, 0, 1, 0, x, y, 10, 1]);
-        lens.set([right, 0, 0, 0, 0, top, 0, 0, 0, 0, -10, 0, 0, 0, -10, 1]);
-        toWorld.set([rightX - x, rightY - y, 0, 0, topX - x, topY - y, 0, 0, 0, 0, -10, 0, x, y, 0, 1]);
-        this.pageCamera(toWorld, { x, y, z: 10 }, { x: 0, y: 0, z: -1 },
+        const { pixels } = this.game, up = pixels ? -1 : 1, away = 10 * (pixels ?? 1);
+        view.set([cos, sin, 0, 0, -sin * up, cos * up, 0, 0, 0, 0, up, 0, x, y, away * up, 1]);
+        lens.set([right, 0, 0, 0, 0, top, 0, 0, 0, 0, -away, 0, 0, 0, -away, 1]);
+        toWorld.set([rightX - x, rightY - y, 0, 0, topX - x, topY - y, 0, 0, 0, 0, -10 * up, 0, x, y, 0, 1]);
+        this.pageCamera(toWorld, { x, y, z: 10 * up }, { x: 0, y: 0, z: -up },
             { matrixWorld: { elements: view }, projectionMatrixInverse: { elements: lens } });
     }
 
@@ -237,7 +240,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
      * two calls, the first one wins.
      */
     models<D extends EntityDefinition>(def: DefinedEntity<D>, create: (entity: EntityInstance<D>) => Model): void;
-    models<T extends Simulated>(type: abstract new () => T, create: (object: T) => Model): void;
+    models<T extends Simulated>(type: abstract new (...args: never[]) => T, create: (object: T) => Model): void;
     models<V>(component: Component<V>, create: (entity: Entity) => Model): void;
     models(given: Shows, create: (entity: never) => Model): void {
         const kind = this.kindOf(given, "models");
@@ -287,7 +290,7 @@ export abstract class ModelSimulation<Model extends object> extends Simulation {
                 : was === asking ? `instances was called twice for ${name}. The first call draws its entities.`
                 : `${asking}(${name}, ...): ${was}(${name}, ...) shows its entities already. Keep the one of the two you want.`);
         }
-        return { type, name, simulated: info ? given as abstract new () => Simulated : null, defined };
+        return { type, name, simulated: info ? given as abstract new (...args: never[]) => Simulated : null, defined };
     }
 
     /** Refuses a class with a `@view` method that takes the model: an instance has none of its own to give it. */

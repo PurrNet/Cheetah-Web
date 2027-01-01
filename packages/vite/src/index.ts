@@ -18,13 +18,15 @@ import { authenticatorFile, namedInPage } from "./authenticator.js";
 import { BuildCache, outputFiles, toolKey } from "./cache.js";
 import { PUBLISHER, register, SignIn } from "./consensus.js";
 import { Edits } from "./edits.js";
-import { Frontend, originAt, writeAssets, writePurr, type Binding, type Lowered } from "./lower/index.js";
+import { bindPacket, Frontend, originAt, writeAssets, writePurr, type Binding, type Lowered } from "./lower/index.js";
 import { optionText } from "./lower/loads.js";
+import { boundPackage, packagesAhead } from "./packaged.js";
 import { pathKey, PurrFailed, type Read, reads, runPurr, saidAt, shown, type Said } from "./output.js";
 import { PROFILED, PROFILER, PROFILER_PAGE, PROFILER_PLACES, profilerPage, profilerPlaces } from "./profiler.js";
 import { SCHEDULE, schedulePage, scheduleRefused, threadHints } from "./schedule.js";
 import { isRange, LATE_JOINERS, PREDICTIONS, settingOrigins, simulationSettings } from "./settings.js";
 import { prepareShared, sharedFile, type Shared } from "./shared.js";
+import { Telemetry } from "./telemetry.js";
 import { findPurr, webCommandError } from "./toolchain.js";
 
 export {
@@ -37,6 +39,7 @@ export {
     type RunServerOptions,
 } from "./server.js";
 
+/** What the `purr(...)` plugin takes in vite.config. */
 export interface PurrOptions {
     /** Folder for the generated module the page imports, relative to the project root. Default: "src/game". */
     readonly out?: string;
@@ -49,6 +52,11 @@ export interface PurrOptions {
     readonly purr?: string;
     /** The game's name. Default: the name in package.json. */
     readonly title?: string;
+    /**
+     * The match counts in the page's pixels, y down, as Phaser and PixiJS do: a sprite's place on the page is its place in
+     * the match, and a meter is 100 pixels to `Physics2D`. For 2D games. Default: false, which is in meters, y up.
+     */
+    readonly pixels?: boolean;
     /** Match ticks per second. Default: 60. */
     readonly tickRate?: number;
     /** Most players in a match. Default: 16. */
@@ -77,6 +85,12 @@ export interface PurrOptions {
      * farther away show their last confirmed state. Default: everything is predicted.
      */
     readonly predictionRange?: number;
+    /**
+     * With `prediction: "rollback"`, players hear each other's inputs a little before the tick they're for, as they reach
+     * the host or the relay. Clients then guess less and other players look more up to date. `false` turns it off, for a
+     * game where a changed client that sees an input a moment early would be unfair. Default: true.
+     */
+    readonly earlyInputs?: boolean;
     /** Move the match to another player when the host leaves. Needs PurrLay or a relay, and can't be used with hidden state. */
     readonly hostMigration?: boolean;
     /** Give an entity's owner to its children too, and take it from them with it. `false` leaves each child's its own. Default: true. */
@@ -86,10 +100,15 @@ export interface PurrOptions {
      * Without it, anyone can join. Dedicated servers built with purr-server use the same one.
      */
     readonly authenticator?: string;
+    /**
+     * Sends PurrNet anonymous usage data, such as Cheetah's version and how many players a match has. Never names, room
+     * codes or anything a player types. The built game sends it too. Default: true.
+     */
+    readonly telemetry?: boolean;
 }
 
 const MODES = ["debug", "release", "distribution"] as const;
-const OPTIONS = ["out", "mode", "purr", "title", "tickRate", "maxPlayers", "timeout", "lateJoiners", "lateJoinLimit", "maxRewind", "prediction", "predictionRange", "hostMigration", "propagateOwnership", "authenticator"];
+const OPTIONS = ["out", "mode", "purr", "title", "pixels", "tickRate", "maxPlayers", "timeout", "lateJoiners", "lateJoinLimit", "maxRewind", "prediction", "predictionRange", "earlyInputs", "hostMigration", "propagateOwnership", "authenticator", "telemetry"];
 
 // The dev server's page hears its game's program fail (@purrnet/cheetah's `purr:failure` event, PWB0005) and says
 // so to the server, which puts it in the terminal and that page's overlay (a build's error is in every page's); and
@@ -134,11 +153,15 @@ const PUBLISHED_GAME = ".purrnet-web-game-*.json";
 /** Vite's own `server.fs.deny`, which a list of a plugin's replaces. */
 const VITE_DENIES = [".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**"];
 
+/** The Vite plugin: builds the project's simulated classes into the game as you save, and for `vite build`. */
 export default function purr(options: PurrOptions = {}): Plugin {
     check(options);
+    const telemetry = new Telemetry(options.telemetry !== false);
     let config: ResolvedConfig;
     const modeFor = (command: "build" | "serve") => options.mode ?? (command === "build" ? "distribution" : "debug");
     let out = "";
+    /** Where the page's @purrnet/cheetah is, once asked for: the package's file, or what the dev server bundled of it. */
+    let library: string | undefined;
     /** Where the Purr the TypeScript was lowered to is written, for purr web: node_modules/.purr/game. */
     let generated = "";
     /** What game.js ends with, where the game names an authenticator. */
@@ -163,7 +186,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
     let extendsKnown: RegExp | null = null;
     /** A file not lowered yet that may hold a simulated class or a defined entity: lowered again first. */
     const maySimulate = (code: string) =>
-        /\b(extends\s+(Simulated|Input|MatchEvent)|defineEntity)\b|@command\b/.test(code) || !!extendsKnown?.test(code);
+        /\b(extends\s+(Simulated|Input|MatchEvent|MatchPacket)|defineEntity)\b|@command\b/.test(code) || !!extendsKnown?.test(code);
     /** The Purr purr web last built without an error: the same Purr isn't built again. */
     let builtPurr: string | null = null;
     /** The last build's thread hints, as they were said (threadHints). */
@@ -234,28 +257,26 @@ export default function purr(options: PurrOptions = {}): Plugin {
         // What purr web writes in `out` (game.d.ts, which the page's files import) is the build's, not what it read
         const read = (files: readonly string[]) => files.filter(file => !inside(resolve(file), out));
         const cacheKey0 = BuildCache.key([settings(), mode], shared.key, read(frontend.rootNames(shared)));
-        const kept = lowered === null ? cache.load(cacheKey0) : null;
+        const kept = lowered === null ? cache.load(cacheKey0) : null, before = lowered?.files;
         lowered = kept ? kept.lowered : frontend.lower(settings(), shared);
         if (kept) builtOnDisk = kept.built;
         const inputs = kept ? kept.inputs : BuildCache.inputs(read(frontend.inputs(lowered)));
-        const before = bindings;
         bindings = new Map([...lowered.files].map(([file, list]) => [pathKey(file), list]));
-        for (const [file, list] of server ? lowered.files : []) {
-            // Vite keeps the module of a file that didn't change, and another file's edit may have changed what it's bound to
-            const was = before.get(pathKey(file));
-            if (!was || JSON.stringify(was) === JSON.stringify(list)) continue;
+        for (const file of server && before ? new Set([...before.keys(), ...lowered.files.keys()]) : []) {
+            // Vite keeps the module of a file that didn't change, and another file's edit may have changed what it's bound to, or what of it is locked
+            if (JSON.stringify(before!.get(file)) === JSON.stringify(lowered.files.get(file))) continue;
             for (const mod of server!.moduleGraph.getModulesByFile(file.replace(/\\/g, "/")) ?? []) server!.moduleGraph.invalidateModule(mod);
         }
         texts = new Map([...lowered.texts].map(([file, text]) => [pathKey(file), text]));
-        const names = [...lowered.files.values()].flat().filter(b => b.kind === "simulated").map(b => b.name);
+        const names = [...lowered.files.values()].flat().filter(b => b.name && (b.kind === "simulated" || b.kind === "packet")).map(b => b.name);
         extendsKnown = names.length ? new RegExp(`\\bextends\\s+(${names.join("|")})\\b`) : null;
         if (lowered.problems.length) {
             fail(lowered.problems.map(p => saidAt(config.root, "error", p.file, p.line, p.column, p.message, p.code)));
             return { ok: false, rebuilt: false };
         }
-        if (lowered.empty) {
+        if (lowered.empty && !shared.file) {
             fail([{ kind: "error", text: "the project has no simulated classes. Add one, like export class Player extends Simulated { ... }, " +
-                "in a file that tsconfig.json includes." }]);
+                "in a file that tsconfig.json includes, or write the game in .purr files." }]);
             return { ok: false, rebuilt: false };
         }
         writePurr(generated, lowered, settingOrigins(config.configFile));
@@ -349,7 +370,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
         try {
             const { word, why } = await register(await findPurr(options.purr, config.root),
                 [build, "--players", String(players), "--project", project, "--platform", "web"], config.root);
-            if (word !== "sign-in") return word && why;
+            if (word !== "sign-in") return why;
             const link = await signIn.open(problem => {
                 if (problem) logger.error(prefixed(problem), { timestamp: true });
                 else logger.info(prefixed("signed in to PurrNet. Open the room again."), { timestamp: true });
@@ -385,8 +406,8 @@ export default function purr(options: PurrOptions = {}): Plugin {
         const game = ["--platform", "web", "--replay", generated, ...(shared?.packageArgs ?? []), ...(modeFor("build") === "debug" ? ["--dev"] : [])];
         for (const project of projects) {
             const { word, why } = await register(await findPurr(options.purr, config.root), [out, "--project", project, ...game], config.root, publisher);
-            if (why) registeredBuild = null; // The next build of a `--watch` asks again
-            if (why && (word === "" || word === "replay")) logger.warn(prefixed(why), { timestamp: true }); // Its rooms open
+            if (word) registeredBuild = null; // The next build of a `--watch` asks again
+            if (word === "replay") logger.warn(prefixed(why), { timestamp: true });
             else if (word === "sign-in") {
                 unregistered("Nobody is signed in to PurrNet on this machine. Start the dev server and call Session.open() in the page once, " +
                     `which gives a link to sign in, then build again. On a build machine, set ${PUBLISHER} to the project's publisher token.`);
@@ -465,12 +486,34 @@ export default function purr(options: PurrOptions = {}): Plugin {
         }, 50); // An editor's save that writes several files is one build
     }
 
+    /** Where the module `id` imports the built game's from. */
+    function gameFrom(id: string): string {
+        const module = relative(dirname(id.split("?")[0]!), join(out, "game.js")).split(sep).join("/");
+        return module.startsWith(".") ? module : `./${module}`;
+    }
+
+    /** A file of the project's TypeScript as the page runs it, or null for one it runs as it is. */
+    async function transformed(code: string, id: string): Promise<{ code: string; map: ReturnType<MagicString["generateMap"]> } | null> {
+        const key = pathKey(id);
+        // A file saved since the last lowering (or a new one with a simulated class) is lowered again first, so
+        // its classes are where its code has them
+        const known = texts.get(key);
+        if (known === undefined ? maySimulate(code) : known !== code) await build();
+        const classes = bindings.get(key);
+        if (!classes?.length) return boundPackage(code, id, config.root); // One tsconfig.json leaves out
+        if (texts.get(key) !== code) {
+            throw new Error(prefixed(`${shown(id.split("?")[0]!, config.root)} changed during the build. Save it again.`));
+        }
+        return bound(code, id, classes);
+    }
+
     /**
      * A file's code as the bundle has it: the match's parts left out, each method with Views made into a method of the
      * page's for each lambda (handed what it reads of the match as `__purrV`), and each class bound to the game.
      */
     function bound(code: string, id: string, classes: readonly Binding[]): { code: string; map: ReturnType<MagicString["generateMap"]> } {
         const s = new MagicString(code);
+        for (const { start, end, text } of classes.flatMap(c => c.renamed ?? [])) s.overwrite(start, end, text);
         for (const { start, end } of classes.flatMap(c => c.blank)) if (end > start) s.remove(start, end);
         for (const c of classes) {
             const byMethod = new Map<number, Binding["shown"][number][]>();
@@ -491,17 +534,16 @@ export default function purr(options: PurrOptions = {}): Plugin {
                 s.overwrite(at, list[0]!.in.end, ")(); }");
             }
         }
-        let module = relative(dirname(id.split("?")[0]!), join(out, "game.js")).split(sep).join("/");
-        if (!module.startsWith(".")) module = `./${module}`;
         const lines = [
             "",
-            `import { bindWorkers as __purrBindWorkers, workerHost as __purrWorkerHost, bindNative as __purrNative, bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindPlain as __purrBindPlain, bindInput as __purrBindInput, bindSimulated as __purrBind } from "@purrnet/cheetah/binding";`,
-            ...classes.every(c => c.kind === "plain") ? [] : [`import * as __purrGame from ${JSON.stringify(module)};`],
+            `import { bindWorkers as __purrBindWorkers, workerHost as __purrWorkerHost, bindNative as __purrNative, bindEntity as __purrBindEntity, bindEvent as __purrBindEvent, bindPlain as __purrBindPlain, bindInput as __purrBindInput, bindSimulated as __purrBind, lockConstant as __purrLock } from "@purrnet/cheetah/binding";`,
+            ...classes.every(c => ["plain", "packet", "constant"].includes(c.kind)) ? [] : [`import * as __purrGame from ${JSON.stringify(gameFrom(id))};`],
         ];
         for (const file of new Set(classes.flatMap(c => c.plain ?? []))) {
             const from = relative(dirname(id.split("?")[0]!), file).split(sep).join("/");
             lines.push(`import ${JSON.stringify(from.startsWith(".") ? from : `./${from}`)};`);
         }
+        bindPacket(s, classes.flatMap(c => c.packet ?? []), line => lines.push(line));
         const debug = modeFor(config.command) === "debug";
         if (debug && classes.some(c => c.locals?.length))
             s.prepend('import { bindLocal as __purrLocal, trackLocal as __purrTrack } from "@purrnet/cheetah/binding";\n');
@@ -540,6 +582,11 @@ export default function purr(options: PurrOptions = {}): Plugin {
                     `component: __purrGame[${JSON.stringify(c.name)}], slots: [${slots.join(", ")}], views: [${views.join(", ")}] });`);
                 continue;
             }
+            if (c.lock) {
+                const { start, end, of, parts } = c.lock, rest = `, ${JSON.stringify(parts)}, ${JSON.stringify(of)})`;
+                if (start === undefined) s.appendLeft(end, `\n__purrLock(${of}${rest};`);
+                else s.appendRight(start, "/* @__PURE__ */ __purrLock(").appendLeft(end, rest); // (One that only the match reads is no part of the page)
+            }
             if (c.kind !== "simulated") continue;
             if (c.natives?.length) {
                 s.appendLeft(c.end, `\nawait __purrNative(${c.name}, __purrGame.game, ${JSON.stringify(c.natives)});\n`);
@@ -558,6 +605,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
                 `commands: { ${commands.join(", ")} }, views: ${JSON.stringify(c.views)}, staticViews: ${JSON.stringify(c.staticViews)}, ` +
                 `heard: ${JSON.stringify(c.heard)}, shown: ${JSON.stringify(shown)}` +
                 `${c.waits.length ? `, waits: ${JSON.stringify(c.waits)}` : ""}` +
+                `${c.hidden ? `, hidden: ${JSON.stringify(c.hidden)}` : ""}` +
                 `${c.workers.length ? `, workerHost: __purrWorkerHost(__purrGame.game), workers: ${JSON.stringify(c.workers)}` : ""} });`);
         }
         s.append(lines.join("\n") + "\n");
@@ -573,14 +621,17 @@ export default function purr(options: PurrOptions = {}): Plugin {
             const output = resolve(user.root ?? process.cwd(), options.out ?? "src/game");
             const deny = [...(user.server?.fs?.deny ? [] : VITE_DENIES), PUBLISHED_GAME]; // Vite adds these to the project's own
             return {
-                define: { __PURR_CONSOLE__: modeFor(env.command) === "debug" },
+                define: { __PURR_CONSOLE__: modeFor(env.command) === "debug", __PURR_TELEMETRY__: telemetry.page(env.command) },
                 // What purr writes is the plugin's to tell the page of, once (notifyReload). Vite watching it would put the
                 // same build in a second time, and load the page again for the last build's program, gone from the folder.
                 server: { fs: { deny }, ...(user.server?.watch === null ? {} : { watch: { ignored: [(path: string) => inside(resolve(path), output)] } }) },
                 // The import is injected after Vite's initial scan. Discovering it later reloads the page mid-fetch.
                 // The package with it: of a linked one (a workspace's) Vite bundles only what is named here, and the page would
                 // have the classes bound in one copy and read in another.
-                optimizeDeps: { include: ["@purrnet/cheetah", "@purrnet/cheetah/binding"] },
+                optimizeDeps: {
+                    include: ["@purrnet/cheetah", "@purrnet/cheetah/binding"],
+                    ...packagesAhead(resolve(user.root ?? process.cwd()), "rolldownVersion" in (this?.meta ?? {})),
+                },
                 // Three.js alone is ~610 kB minified and Phaser ~1500 kB, so Vite's 500 kB warned on every game's page:
                 // one with ~500 kB beside Phaser is still warned of
                 ...(user.build?.chunkSizeWarningLimit === undefined ? { build: { chunkSizeWarningLimit: 2048 } } : {}),
@@ -624,23 +675,21 @@ export default function purr(options: PurrOptions = {}): Plugin {
             if (id.startsWith("\0")) return null;
             if (pathKey(id) === pathKey(join(out, "game.js"))) {
                 if (building) await building;
-                const families = Object.keys(lowered?.families ?? {}).length ? 'import { bindFamilies as __purrBindFamilies } from "@purrnet/cheetah/binding";\n' +
-                    `__purrBindFamilies(game, ${JSON.stringify(lowered!.families)});\n` : "";
-                return authenticator || families ? `${code}\n${families}${authenticator}` : null;
+                const { families = {}, unset = {} } = lowered ?? {};
+                const structs = Object.keys(families).length || Object.keys(unset).length ? 'import { bindStructs as __purrBindStructs } from "@purrnet/cheetah/binding";\n' +
+                    `__purrBindStructs(game, ${JSON.stringify(families)}, ${JSON.stringify(unset)});\n` : "";
+                const added = `${structs}${shared?.page() ?? ""}${authenticator}`;
+                return added ? `${code}\n${added}` : null;
             }
-            if (!/\.(m|c)?tsx?(\?|$)/.test(id)) return null;
+            if (/[\\/]node_modules[\\/]/.test(id) || !/\.(m|c)?[jt]sx?(\?|$)/.test(id)) return boundPackage(code, id, config.root);
             if (building) await building;
-            const key = pathKey(id);
-            // A file saved since the last lowering (or a new one with a simulated class) is lowered again first, so
-            // its classes are where its code has them
-            const known = texts.get(key);
-            if (known === undefined ? maySimulate(code) : known !== code) await build();
-            const classes = bindings.get(key);
-            if (!classes?.length) return null;
-            if (texts.get(key) !== code) {
-                throw new Error(prefixed(`${shown(id.split("?")[0]!, config.root)} changed during the build. Save it again.`));
-            }
-            return bound(code, id, classes);
+            const own = /\.(m|c)?tsx?(\?|$)/.test(id) || bindings.has(pathKey(id)) ? await transformed(code, id) : boundPackage(code, id, config.root);
+            // A module that names what the .purr files have runs after the one that gives the page them: imports go first
+            if (!shared?.named(code) || /[?&](raw|url)\b/.test(id)) return own;
+            // That one runs after Cheetah's own, which may only say such a name in a comment
+            library ??= (await this.resolve("@purrnet/cheetah/binding", join(out, "game.js")))?.id ?? "";
+            if (library && inside(id.split("?")[0]!, dirname(library))) return own;
+            return { map: null, ...own, code: `${own?.code ?? code}\nimport ${JSON.stringify(gameFrom(id))};\n` };
         },
 
         async handleHotUpdate(ctx) {
@@ -648,7 +697,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
             if (inside(ctx.file, resolve(config.root, "node_modules"))) return;
             const key = pathKey(ctx.file);
             if (!assetSources.has(key) && !/\.(m|c)?tsx?$/.test(ctx.file)) return;
-            const isSimulated = assetSources.has(key) || bindings.has(key) || maySimulate(await ctx.read());
+            const isSimulated = assetSources.has(key) || bindings.get(key)?.some(b => b.kind !== "constant") || maySimulate(await ctx.read());
             if (!isSimulated) return;
             if (timer) {
                 clearTimeout(timer);
@@ -665,6 +714,7 @@ export default function purr(options: PurrOptions = {}): Plugin {
 
         configureServer(dev) {
             server = dev;
+            sayStarted(telemetry, dev.config.logger);
             if (modeFor("serve") === "debug") {
                 edits = new Edits(dirname(generated), text => logger.warn(prefixed(text), { timestamp: true }));
                 edits.serve(dev, notifyReload);
@@ -770,6 +820,14 @@ export default function purr(options: PurrOptions = {}): Plugin {
     };
 }
 
+// Once a process: a change of the Vite config starts its server again
+let saidStarted = false;
+function sayStarted(telemetry: Telemetry, logger: Logger | undefined): void {
+    if (saidStarted) return;
+    saidStarted = true;
+    void telemetry.started(text => logger?.info(text));
+}
+
 function check(options: PurrOptions): void {
     if (!options || typeof options !== "object") {
         throw new Error(prefixed(`purr() needs an options object, like purr({ title: "My game" }), not ${String(options)}`));
@@ -810,11 +868,20 @@ function check(options: PurrOptions): void {
     if (options.predictionRange !== undefined && !isRange(options.predictionRange)) {
         throw new Error(prefixed(`purr({ predictionRange }) must be a number above 0, in world units, not ${JSON.stringify(options.predictionRange)}`));
     }
+    if (options.earlyInputs !== undefined && typeof options.earlyInputs !== "boolean") {
+        throw new Error(prefixed(`purr({ earlyInputs }) must be true or false, not ${JSON.stringify(options.earlyInputs)}`));
+    }
     if (options.hostMigration !== undefined && typeof options.hostMigration !== "boolean") {
         throw new Error(prefixed(`purr({ hostMigration }) must be true or false, not ${JSON.stringify(options.hostMigration)}`));
     }
     if (options.propagateOwnership !== undefined && typeof options.propagateOwnership !== "boolean") {
         throw new Error(prefixed(`purr({ propagateOwnership }) must be true or false, not ${JSON.stringify(options.propagateOwnership)}`));
+    }
+    if (options.pixels !== undefined && typeof options.pixels !== "boolean") {
+        throw new Error(prefixed(`purr({ pixels }) must be true or false, not ${JSON.stringify(options.pixels)}`));
+    }
+    if (options.telemetry !== undefined && typeof options.telemetry !== "boolean") {
+        throw new Error(prefixed(`purr({ telemetry }) must be true or false, not ${JSON.stringify(options.telemetry)}`));
     }
     if (options.title !== undefined && (typeof options.title !== "string" || !options.title.trim())) {
         throw new Error(prefixed(`purr({ title }) must be a non-empty string, not ${JSON.stringify(options.title)}`));

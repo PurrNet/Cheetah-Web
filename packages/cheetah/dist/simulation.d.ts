@@ -1,11 +1,13 @@
-import { Input, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type PlayerID, type Simulated, type SimulatedHost, type WorkerHost } from "./authoring.js";
+import { Input, type DefinedEntity, type DefinedEntityInfo, type EntityDefinition, type EntityInstance, type MatchEvent, type PlayerID, SharedComponent, type Simulated, type SimulatedHost, type WorkerHost } from "./authoring.js";
 import { PurrError } from "./errors.js";
 import { DISCONNECT_REASONS } from "./embed.g.js";
 import { Quat, Vec3 } from "./math.js";
+import { KEYS } from "./input.js";
 import { FramePacket, PacketEntity } from "./packet.js";
+import { type MatchPacket, type PacketClass } from "./packets.js";
 import { type PageHost } from "./page.js";
 import { ComponentRows } from "./rows.js";
-import type { Command, Component, Entity, Game, Singleton } from "./types.js";
+import type { Command, Component, Entity, Game, GameEvent, Singleton } from "./types.js";
 import { type FieldAt, type SchemaEnum, type SchemaShape, type SchemaType } from "./values.js";
 /** Time travel options for `Simulation.load`. */
 export interface TimeTravelOptions {
@@ -24,26 +26,47 @@ export interface TravelInfo {
     readonly last: number;
     /** The tick on screen. */
     readonly shown: number;
+    /** Ticks a second. */
     readonly tickRate: number;
+    /** Whether the match is paused, with a kept tick on screen. */
     readonly paused: boolean;
+    /** Whether a recording is on screen, not a match. */
     readonly replaying: boolean;
+    /** Whether the recording goes on by itself. */
     readonly playing: boolean;
     /** Replayed ticks checked against the recording. */
     readonly checked: number;
     /** The first replayed tick this build gives another result for than the recording has, 0 for none. */
     readonly differs: number;
+    /** The first tick of the recording this build couldn't replay, 0 for none. */
     readonly unreadable: number;
+    /**
+     * Which build made the recording. 0: this one. 1: another, with the same fields. 2: another, with other fields, so
+     * its hashes no longer apply.
+     */
     readonly otherBuild: number;
+    /** Whether the match goes on behind what's shown, since others play in it. */
     readonly background: boolean;
+    /**
+     * 0 for a match this machine runs alone. Else it's followed: 1 for another machine's or a Consensus room's, 2 for a
+     * sharded one, 3 for another machine's that can still be recorded here.
+     */
     readonly followed: number;
     /** Hash of the world at `shown`, in hex. Set when paused, replaying or after a check. */
     readonly hash: string;
+    /** The hash the recording has for the tick at `differs`, in hex. */
     readonly expected: string;
+    /** The hash this build got there, in hex. */
     readonly got: string;
+    /** Why the match can't be paused now, or "". */
     readonly why: string;
+    /** Why the last recording wasn't replayed, or "". */
     readonly refused: string;
+    /** For a recording of another build: how many fields changed type, and start at their defaults. */
     readonly fieldsReset: number;
+    /** For a recording of another build: how many entities this one has no place for. */
     readonly entitiesDropped: number;
+    /** For a recording of another build: how many waiting tasks were dropped, as their code changed. */
     readonly tasksDropped: number;
 }
 /** Who runs a match: see `LoadOptions.hosting`. */
@@ -55,6 +78,8 @@ export type HostingMode = "single-player" | "consensus" | "player-hosted" | "ded
  * fastest joins.
  */
 export type LateJoiners = "checked" | "always-checked" | "never-checked";
+/** A key that can open the dev console (`Simulation.load({ consoleKey })`), as `KeyboardEvent.code` names it. */
+export type ConsoleKey = (typeof KEYS)[number];
 /** Options for `Simulation.load`. Use `Session` to start, open, join or leave a match. */
 export interface LoadOptions {
     /**
@@ -116,6 +141,11 @@ export interface LoadOptions {
     readonly correctionSmoothing?: number;
     /** Runs every tick twice and reports fields that differ, to find nondeterministic code. */
     readonly desyncCheck?: boolean;
+    /**
+     * The key that opens the dev console, as `KeyboardEvent.code` names it, like "F10". null for no key. A release build
+     * has no console. Default: "Backquote".
+     */
+    readonly consoleKey?: ConsoleKey | null;
     /** Keeps recent ticks and records the match for time travel (`sim.pause()`, `sim.showTick(...)`, `sim.recording()`). */
     readonly timeTravel?: TimeTravelOptions;
     /** Checkpoint from `sim.saveCheckpoint()` to restore at startup. */
@@ -123,9 +153,13 @@ export interface LoadOptions {
 }
 /** Payload of the `purr:reload` custom event dispatched during Vite live hot reload. */
 export interface HotReloadDetail {
+    /** The address of the game module that was built again. */
     readonly module?: string;
+    /** The new build of the game. */
     readonly game?: Game;
+    /** Identifies the new build. */
     readonly typesHash?: string;
+    /** Counts the builds since the dev server started. */
     readonly revision?: number;
 }
 /** The session as of the last frame. */
@@ -136,6 +170,11 @@ export interface Status {
     readonly player: number;
     /** Code for others to join with `Session.join`, or "". */
     readonly room: string;
+    /**
+     * Where the match's Consensus room is, like "france", for everyone in it. "" in any other match, and in none. After a
+     * join it can take a moment to be known.
+     */
+    readonly region: string;
     /** True if this machine runs the match's server. */
     readonly server: boolean;
     /** Round trip to the server in milliseconds. */
@@ -158,7 +197,9 @@ export interface Status {
 export type DisconnectReason = typeof DISCONNECT_REASONS[number];
 /** What `Session.onDisconnected` gets. `message` is "" if there is nothing to add. */
 export interface Disconnected {
+    /** Why, for code to test. */
     readonly reason: DisconnectReason;
+    /** Why, in words to show the player, or "". */
     readonly message: string;
 }
 /** How a call of `Session.join` or `Session.open` went. */
@@ -212,18 +253,25 @@ export interface Schema {
     readonly input?: number;
     readonly inputs?: readonly number[];
 }
+/** How `sim.on` hears an event. */
+export interface ListenOptions {
+    /** Hears each event once the server confirmed its tick, and not as this machine predicts it. Default: false. */
+    readonly verified?: boolean;
+}
 /** The arguments `send` takes after the command: its values, which may be left out when all have defaults, then the
  * entity it's for, when its code takes an entity's components. */
 type SendArguments<V> = {} extends V ? [values?: V, target?: Entity] : [values: V, target?: Entity];
-/** What `entities`, `get` and a binding's `models` take: one of the module's components, a simulated class, or a defined entity. */
-export type ComponentOf<V> = Component<V> | (abstract new () => Simulated & V) | DefinedEntity;
+/** What `entities`, `get` and a binding's `models` take: one of the module's components, a simulated class, a .purr component, or a defined entity. */
+export type ComponentOf<V> = Component<V> | (abstract new (...args: never[]) => (Simulated | SharedComponent) & V) | DefinedEntity;
+/** The names of `V`'s fields, without its methods and what every `Base` has. */
+type OwnFields<V, Base> = {
+    [K in Exclude<keyof V, keyof Base>]: V[K] extends (...given: never[]) => unknown ? never : K;
+}[Exclude<keyof V, keyof Base>] & string;
 /**
  * The names `get` takes for one field of `V`: a component's fields, or a simulated class's own and those of the classes
  * above it. Not its methods, nor what every object has (`position`, `owner`), which are read from the object itself.
  */
-export type FieldOf<V> = V extends Simulated ? {
-    [K in Exclude<keyof V, keyof Simulated>]: V[K] extends (...given: never[]) => unknown ? never : K;
-}[Exclude<keyof V, keyof Simulated>] & string : keyof V & string;
+export type FieldOf<V> = V extends Simulated ? OwnFields<V, Simulated> : V extends SharedComponent ? OwnFields<V, SharedComponent> : keyof V & string;
 /** A listener of each frame's packet: a binding (`@purrnet/three`) reads what it shows from it. */
 export type FrameListener = (packet: FramePacket) => void;
 /** @internal What Simulation.load makes: Simulation, or a binding's class that extends it (`@purrnet/three`'s). */
@@ -231,12 +279,17 @@ export interface SimulationKind<T extends Simulation, O extends LoadOptions> {
     /** The options its load takes, which it says by name when one isn't. */
     readonly optionNames: readonly string[];
     /** Checks a binding's own options before anything loads: throws what's wrong. */
-    checkOwnOptions(options: O): void;
+    checkOwnOptions(options: O, game: Game): void;
     create(game: Game, page: PurrPage, schema: Schema, options: O): T;
 }
+/**
+ * A running game: reads what the match shows this frame, hears its events and sends it commands. `Simulation.load`
+ * starts one.
+ */
 export declare class Simulation implements SimulatedHost {
     /** The game this runs. */
     private _game;
+    /** The game it runs. */
     get game(): Game;
     /** Each simulated class's objects, one an entity, made as the page first asks for it. */
     private readonly objects;
@@ -285,7 +338,7 @@ export declare class Simulation implements SimulatedHost {
     private lateLimit;
     private timeTravelKeepSeconds;
     private readonly devices;
-    private readonly detachConsole?;
+    private readonly devConsole?;
     private readonly packet;
     private readonly typeOf;
     /** Each local part's component: the packet has the part where it has the component, and is asked for that. */
@@ -297,6 +350,8 @@ export declare class Simulation implements SimulatedHost {
     /** Those that hear it once the server confirmed its tick (@verified). */
     private verifiedHearers;
     private hearersOf;
+    /** What the page asked to hear with `on`, for as long as it does. */
+    private readonly askedToHear;
     private readonly staticViews;
     /** Each static `@view async` method's waits, by `Class.method`: kept when the hearers are bound again. */
     private readonly viewWaits;
@@ -341,6 +396,8 @@ export declare class Simulation implements SimulatedHost {
     private here;
     /** The next build goes on with the last one's match: what it tells of that was told before. */
     private goesOn;
+    /** The match this page is in was told to the telemetry. */
+    private matchCounted;
     private readonly awaited;
     private invited;
     private framedAt;
@@ -433,7 +490,7 @@ export declare class Simulation implements SimulatedHost {
     /** @internal The options load takes. */
     static readonly optionNames: readonly string[];
     /** @internal A binding's options, checked by its class. */
-    static checkOwnOptions(_options: LoadOptions): void;
+    static checkOwnOptions(_options: LoadOptions, _game?: Game): void;
     /** @internal */
     static create(game: Game, page: PurrPage, schema: Schema, _options: LoadOptions): Simulation;
     /**
@@ -504,6 +561,12 @@ export declare class Simulation implements SimulatedHost {
     private syncPacket;
     /** What became of the page's session since the last frame, each thing once and in order. */
     private hearSession;
+    /** Tells the telemetry of a match once, from when it has a room or others in it. */
+    private countMatch;
+    /** A packet's entity, as the object of `type` where it names a class. */
+    private readonly entityAt;
+    /** @internal Session's `sendPacket`. */
+    sendPacket(packet: MatchPacket, to: readonly unknown[]): boolean;
     /** @internal Session's: who is in the match, as its events told. */
     get players(): readonly PlayerID[];
     /** @internal Session's `join` and `open`: a request, and how it went once that's known. It never rejects. */
@@ -524,6 +587,14 @@ export declare class Simulation implements SimulatedHost {
     private meet;
     /** The frame's heard events, to the page's methods that hear them: before the views, as Purr's local handlers. */
     private hear;
+    /**
+     * Calls `hear` with each `event` of the match, and the entity it was sent to, or null for one sent to the match. This
+     * machine's prediction sends them; `{ verified: true }` waits until the server confirmed their tick. Returns a function
+     * that stops it.
+     */
+    on<E extends MatchEvent>(event: abstract new () => E, hear: (event: E, target: Entity | null) => void, options?: ListenOptions): () => void;
+    on<V>(event: GameEvent<V>, hear: (event: V, target: Entity | null) => void, options?: ListenOptions): () => void;
+    private addHearer;
     /** What `event` carries, a record of its fields made once for all who hear it. */
     private valuesHeard;
     private lastHeard;
@@ -557,11 +628,12 @@ export declare class Simulation implements SimulatedHost {
     /** The session as of the last frame. */
     get status(): Status;
     /**
-     * Entities with `component` in the last frame, as a new array. For a simulated class (`sim.entities(Runner)`) or
-     * defined entity (`sim.entities(Crate)`), gives its live objects, the same one per entity each frame.
+     * Entities with `component` in the last frame, as a new array. For a simulated class (`sim.entities(Runner)`), a .purr
+     * component (`sim.entities(Duel.Player)`) or a defined entity (`sim.entities(Crate)`), gives its live objects, the same
+     * one per entity each frame.
      */
     entities<D extends EntityDefinition>(def: DefinedEntity<D>): EntityInstance<D>[];
-    entities<T extends Simulated>(type: abstract new () => T): T[];
+    entities<T extends Simulated | SharedComponent>(type: abstract new (...args: never[]) => T): T[];
     entities<V>(component: Component<V>): Entity[];
     /** This frame's component rows, including entities without a model. */
     findAll<V>(component: ComponentOf<V>): ComponentRows<V>;
@@ -604,7 +676,7 @@ export declare class Simulation implements SimulatedHost {
      * @internal A binding's: the packet's number for one of the game's types, or a refusal that says what to do.
      * `kind`, where given, is the one it must be.
      */
-    typeNumber(type: ComponentOf<unknown> | Singleton | Command | string, asking: string, kind?: "component" | "singleton" | "command"): number;
+    typeNumber(type: ComponentOf<unknown> | Singleton | Command | GameEvent | (abstract new () => MatchEvent) | string, asking: string, kind?: "component" | "singleton" | "command" | "event"): number;
     /** @internal SimulatedHost's. */
     fieldAt(component: Component, name: string): FieldAt | null;
     private classField;
@@ -614,10 +686,12 @@ export declare class Simulation implements SimulatedHost {
     valuesByName(entity: object, componentName: string): Record<string, unknown> | undefined;
     /** @internal SimulatedHost's. */
     componentField(entity: object, componentName: string, name: string): unknown;
+    /** @internal SimulatedHost's. */
+    entitiesOf(componentName: string): object[];
     /** @internal SimulatedHost's: one of an entity's built-in components, with the members TypeScript has of it. */
     componentOf(entity: object, componentName: string, part?: string | null): object | undefined;
     /** @internal SimulatedHost's: live Simulated object for an entity. */
-    simulatedFor<T extends Simulated>(type: abstract new () => T, entity: object): T;
+    simulatedFor<T extends Simulated>(type: abstract new (...args: never[]) => T, entity: object): T;
     /** @internal SimulatedHost's. */
     singleValues(singleton: Singleton): Record<string, unknown> | undefined;
     /** @internal Resolve the link on demand, preserving the page object's identity. */
@@ -657,8 +731,11 @@ export declare class Simulation implements SimulatedHost {
     private reread;
     /** Records what bitset the packet currently in hand was written with. */
     private takeSent;
+    /** @internal */
     startWork(...args: Parameters<WorkerHost["startWork"]>): object;
+    /** @internal */
     endWork(work: object): void;
+    /** @internal */
     workPriority(work: object, priority: number): void;
     /** @internal SimulatedHost's: whether `game` is this simulation's current or pre-HMR game. */
     matchesGame(game: Game): boolean;
@@ -730,6 +807,11 @@ export declare const Session: {
     start(): void;
     /** The code others join this match with, or "" when it isn't open. */
     readonly room: string;
+    /**
+     * Where the match's Consensus room is, like "france", for everyone in it. "" in any other match, and in none. After a
+     * join it can take a moment to be known.
+     */
+    readonly region: string;
     /** Every player in the match, this machine's included. Empty when this machine is in no match. */
     readonly players: readonly PlayerID[];
     /**
@@ -763,6 +845,27 @@ export declare const Session: {
      *     Session.onDisconnected(({ reason, message }) => { if (reason === "denied") login.showError(message); });
      */
     onDisconnected(listener: (gone: Disconnected) => void): () => void;
+    /**
+     * Sends `packet` to other players' pages at once, outside the match: voice, a cursor, a ping on a map. It may not
+     * arrive, or arrive after a later one. Give a player or a list of them, or leave it out for everyone else. An empty
+     * list is nobody. A page only gets the classes it hears with `onPacket`.
+     *
+     *     Session.sendPacket(frame);
+     *     Session.sendPacket(frame, teammates);
+     *
+     * False when it can't go, with a warning in the console: this page is in no match, the packet is larger than 512
+     * bytes, or more than 60 of its class went out in a second.
+     */
+    sendPacket(packet: MatchPacket): boolean;
+    sendPacket(packet: MatchPacket, to: PlayerID | Iterable<PlayerID>): boolean;
+    /**
+     * Calls `listener` for each packet of the class `type` that another player's page sends this one. Don't trust what's
+     * in it: a player can send anything. You can call this before the game loads. Returns a function that removes the
+     * listener.
+     *
+     *     const stop = Session.onPacket(VoiceFrame, (sender, frame) => { play(sender, frame.data); });
+     */
+    onPacket<T extends MatchPacket>(type: PacketClass<T>, listener: (sender: PlayerID, packet: T) => void): () => void;
 };
 declare global {
     var Purr: Record<string, unknown> | undefined;

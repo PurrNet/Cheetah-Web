@@ -6,6 +6,9 @@ import { PurrError } from "./errors.js";
 import { Quat, Vec3 } from "./math.js";
 import { AGENT, agentView } from "./page-agent.js";
 import { ANIMATED, animatorView } from "./page-animator.js";
+import { LINK, linkView } from "./page-link.js";
+import { OBSTACLE, obstacleView } from "./page-obstacle.js";
+import { Physics2D } from "./physics2d.js";
 import { Physics3D } from "./physics3d.js";
 const FILTER = { layer: ["category", 1], mask: ["mask", -1], group: ["group", 0] };
 const SETTINGS = {
@@ -20,6 +23,7 @@ const BESIDE = {
     "Box3D.CharacterController": [{
             component: "Box3D.Capsule", members: { radius: ["radius", 0.5], height: ["height", 2], offset: ["offset", Vec3.zero] },
         }],
+    PurrTiles: [{ component: "Tiles.Tilemap", members: {} }],
 };
 /** The components the page's view of `componentName` is read of. */
 export function componentsRead(componentName) {
@@ -33,6 +37,10 @@ export function componentView(host, entity, componentName) {
         return animatorView(host, entity);
     if (componentName === AGENT)
         return agentView(host, entity);
+    if (componentName === OBSTACLE)
+        return obstacleView(host, entity);
+    if (componentName === LINK)
+        return linkView(host, entity);
     const row = host.valuesByName(entity, componentName);
     if (!row)
         return componentName.endsWith("D.Body") ? Object.freeze({}) : undefined;
@@ -51,6 +59,8 @@ export function componentView(host, entity, componentName) {
         out.trigger = row.sensor;
     if ("off" in row)
         out.enabled = !row.off; // A collider's
+    if (componentName === "Box3D.Body")
+        out.maxAngularVelocity ??= -1; // A row has it only where the match's code says one
     if ("collisionFlags" in row)
         out.isGrounded = (Number(row.collisionFlags) & 4) !== 0;
     for (const { component, members } of besides ?? []) {
@@ -72,6 +82,8 @@ export function partView(host, car, kept, componentName) {
     const part = host.valuesByName(car, kept)?.of;
     if (!part)
         return undefined;
+    if (componentName === TILES)
+        return tilesView(host, car, part, kept);
     if (componentName !== WHEEL)
         return componentView(host, part, componentName);
     let wheel = wheels.get(part);
@@ -80,6 +92,56 @@ export function partView(host, car, kept, componentName) {
         wheels.set(part, wheel);
     }
     return wheel;
+}
+/** What defineEntity has at the collider that `owner` keeps in `kept`. */
+function defined(host, owner, kept) {
+    for (const { def, info } of boundEntities) {
+        const slot = info.slots.find(s => s.part === kept);
+        if (slot && host.matchesGame(info.game) && host.valuesByName(owner, info.component.name))
+            return def.components[slot.key];
+    }
+    return undefined;
+}
+// ------------------------------------------------------------------------------------------------------------- tiles
+const TILES = "PurrTiles", TILEMAP = "Tiles.Tilemap", CHUNK = 16;
+const MAP = Symbol("purr.tiles");
+const tilemaps = new WeakMap();
+const chunkOf = (col, row) => Math.floor(row / CHUNK) * 0x100000 + Math.floor(col / CHUNK);
+/** A TilemapCollider as the page has it: the same object for as long as it's there, its grid defineEntity's and its tiles the last frame's. */
+function tilesView(host, owner, part, kept) {
+    const row = host.valuesByName(part, TILES);
+    if (!row)
+        return undefined;
+    let tiles = tilemaps.get(part);
+    if (!tiles) {
+        const its = defined(host, owner, kept);
+        if (!its)
+            return undefined;
+        tiles = Object.create(its, {
+            [MAP]: { value: { host, part, seen: undefined, changed: new Map() } },
+            enabled: { enumerable: true, get: () => { const now = host.valuesByName(part, TILES); return now && !now.off; } },
+            isSolid: { value: isSolidNow },
+        });
+        tilemaps.set(part, tiles);
+    }
+    return tiles;
+}
+/** A cell of the chunks the match changed, or as defineEntity has it. */
+function isSolidNow(col, row) {
+    const its = this[MAP], { host, part, changed } = its;
+    if (!(col >= 0 && row >= 0 && col < this.columns && row < this.rows))
+        return false;
+    col = Math.floor(col), row = Math.floor(row);
+    const hash = host.componentField(part, TILEMAP, "hash"); // What's in all of them
+    if (hash !== its.seen) {
+        its.seen = hash;
+        changed.clear();
+        const chunks = (host.componentField(part, TILEMAP, "chunks") ?? []);
+        const cells = (host.componentField(part, TILEMAP, "cells") ?? []);
+        chunks.forEach(({ at }, i) => changed.set(at.y * 0x100000 + at.x, cells.slice(i * CHUNK * CHUNK, (i + 1) * CHUNK * CHUNK)));
+    }
+    const chunk = changed.get(chunkOf(col, row));
+    return chunk ? chunk[(row % CHUNK) * CHUNK + col % CHUNK] !== 0 : !!this.solid[row * this.columns + col];
 }
 // ------------------------------------------------------------------------------------------------------------ wheels
 const WHEEL = "Box3D.Wheel";
@@ -127,15 +189,8 @@ const PAGE_WHEEL = Object.create(Physics3D.WheelCollider.prototype, {
     mesh: {
         enumerable: true,
         get() {
-            // defineEntity's, whose entity the car is
             const { host, car, kept } = this[PLACE];
-            for (const { def, info } of boundEntities) {
-                const slot = info.slots.find(s => s.part === kept);
-                if (slot && host.matchesGame(info.game) && host.valuesByName(car, info.component.name)) {
-                    return def.components[slot.key].mesh;
-                }
-            }
-            return undefined;
+            return defined(host, car, kept)?.mesh;
         },
     },
     groundHit: {

@@ -1,4 +1,5 @@
 import { Vec2, Vec3 } from "./math.js";
+import { ConsoleMode } from "./embed.g.js";
 const entries = new Map();
 let revision = 0;
 // The Vite transform calls these only in development builds. A page object can be garbage collected.
@@ -55,7 +56,7 @@ function invoke(sim, request) {
 export function localConsole(sim, run) {
     let registered = -1;
     return (line, mode) => {
-        if (revision !== registered) {
+        if (revision !== registered || mode === ConsoleMode.Keys) { // What each program is told first (attachConsole)
             run("", 12);
             for (const [key, entry] of entries) {
                 const error = run([key, ...entry.args.flatMap(a => [a.type, a.name])].join(" "), 11);
