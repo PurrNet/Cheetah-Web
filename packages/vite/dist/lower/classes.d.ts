@@ -279,6 +279,9 @@ export declare class Classes {
     enumValue(node: ts.Expression): number | string | undefined;
     /** The number an enum's member (`Walk.Run`) is. */
     enumNumber(node: ts.Expression): number | undefined;
+    private readonly entitiesBy;
+    /** The entities that have `cls` itself, and not just a class under it, among their parts: `new` and `spawn` of it make the one, where it's one (Code.wholeOf). */
+    entitiesOf(cls: SimClass): readonly SimEntity[];
     /** The defined entity of a variable symbol's declaration. */
     entityOf(symbol: ts.Symbol | undefined): SimEntity | undefined;
     /** The defined AnimatorController of a variable symbol's declaration. */
@@ -295,7 +298,7 @@ export declare class Classes {
     private spawnedAlone;
     /** The bodies of `cls`'s objects, those of the classes under it too: `some` where other objects of it have none. */
     private bodiesOf;
-    /** The classes the game spawns by themselves, `Spin.spawn()` or `new Spin()`: an entity with a Transform and no body. */
+    /** The classes the game spawns by themselves, `Spin.spawn()` or `new Spin()` of one that no entity has: an entity with a Transform and no body. */
     private alone;
     /** The dimension of the physics body that objects of `cls` have, of it or of a class under it: null where none has one. */
     bodyDimFor(cls: SimClass): PhysicsDim | null;

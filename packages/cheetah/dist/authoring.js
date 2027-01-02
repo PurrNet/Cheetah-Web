@@ -465,7 +465,7 @@ export class Simulated {
     }
     /** Destroys it at the end of the tick. Only in simulated code. */
     destroy() { throw simulatedOnly(`${nameOf(this.constructor)}.destroy()`); }
-    /** Spawns one at the end of the tick with these fields. Only in simulated code. */
+    /** Spawns one at the end of the tick with these fields: the whole entity, where a `defineEntity` has the class. Only in simulated code. */
     static spawn(_values) {
         throw simulatedOnly(`${nameOf(this)}.spawn(...)`);
     }
@@ -594,6 +594,9 @@ export function entityOfObject(value) {
  *       body: new Physics3D.Body({ type: "dynamic" }),
  *       box: new Physics3D.BoxCollider({ size: new Vec3(1, 1, 1) }),
  *   });
+ *
+ * `Crate.spawn({ ... })`, `new CrateBehavior()` and `CrateBehavior.spawn({ ... })` make one in simulated code. Where two or
+ * more entities have the class, spawn the one you mean by its name.
  */
 export function defineEntity(components) {
     const def = {

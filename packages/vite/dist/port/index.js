@@ -1,20 +1,22 @@
 // `purr port` for TypeScript: ordinary scripts made simulated, as texts. Nothing is written here (cli.ts writes): a port is
 // each script as it would be, what was done and why, and what is left.
 //
-// Which classes become the match's is classes.ts's, and their tick ticks.ts's. What they still need is the front end's own answer:
+// A class that extends Phaser's own object is parted first (split.ts), and the rest is done to the scripts as that leaves them. Which
+// classes become the match's is classes.ts's, and their tick ticks.ts's. What they still need is the front end's own answer:
 // the scripts are lowered as they would be, a problem with one certain fix is fixed, and they are lowered again until nothing
 // changes. What has no certain fix is left, in the front end's words. A script that can't be read whole is never touched.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "@typescript/typescript6";
 import { Frontend } from "../lower/index.js";
 import { oneEach } from "../lower/symbols.js";
 import { callsOf } from "./calls.js";
-import { a, choose, linesOf } from "./classes.js";
+import { a, choose, keyOf, linesOf } from "./classes.js";
 import { Edits } from "./edits.js";
 import { Inputs } from "./inputs.js";
 import { Paces, takes } from "./pace.js";
 import { renamed } from "./rename.js";
+import { split } from "./split.js";
 import { simulate, ticksOf } from "./ticks.js";
 import { isSupers, Units } from "./units.js";
 import { Views, wrap } from "./views.js";
@@ -23,6 +25,8 @@ export class PortError extends Error {
 }
 /** How a page asks for its frames. */
 const ASKS = /requestAnimationFrame|setInterval|setTimeout|setAnimationLoop/;
+/** Where the front end says what a method that is called uses of the page's: "it uses sprite (ship.ts:45), which belongs to the page". */
+const USED = /\bit uses \w+ \(([^\s():]+):(\d+)\)/;
 const ROUNDS = 40; // More than any script needs: each fixes something, or the port is done
 const TRIES = 8; // Declarations tried one by one where they don't compile together
 const AGAIN = 6; // Ports without the Views that the front end takes none of, until all that are left are right
@@ -32,7 +36,9 @@ export function port(root, chosen) {
     const frontend = new Frontend(root), read = frontend.read();
     if ("code" in read)
         throw new PortError(read.message);
-    const { program } = read, checker = oneEach(program.getTypeChecker()), sources = program.getSourceFiles().filter(f => !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName));
+    /** The project as it's on the disk, and then as it is with its classes parted. */
+    const disks = read.program, own = (of) => of.getSourceFiles().filter(f => !f.isDeclarationFile && !/[\\/]node_modules[\\/]/.test(f.fileName));
+    let program = disks, checker = oneEach(program.getTypeChecker()), sources = own(program);
     const at = (file) => file.startsWith(`${root}/`) ? file.slice(root.length + 1) : file, byName = new Map(sources.map(f => [f.fileName, f]));
     const left = [], stays = [], picked = new Map();
     for (const [path, how] of chosen) {
@@ -45,48 +51,73 @@ export function port(root, chosen) {
     /** Files that can't be read whole, with TypeScript's word on the first place. */
     const broken = new Map(sources.flatMap(f => {
         const wrong = program.getSyntacticDiagnostics(f)[0];
-        return wrong ? [[f, wrong]] : [];
+        return wrong ? [[f.fileName, wrong]] : [];
     }));
     const unread = new Set(), sayBroken = (file) => {
-        if (unread.has(file))
+        if (unread.has(file.fileName))
             return;
-        unread.add(file);
-        const wrong = broken.get(file);
+        unread.add(file.fileName);
+        const wrong = broken.get(file.fileName);
         left.push({ path: at(file.fileName), lines: [lineAt(file, wrong.start)], code: "", message: `TypeScript can't read this file: ${ts.flattenDiagnosticMessageText(wrong.messageText, " ")} Fix it, then port again.` });
     };
     for (const name of picked.keys())
-        if (broken.has(byName.get(name)))
+        if (broken.has(name))
             sayBroken(byName.get(name));
     /** What a script has on the disk. Null for one that isn't in UTF-8, which would be written as another. */
     const onDisk = new Map(), textOf = (file) => {
-        if (onDisk.has(file))
-            return onDisk.get(file) ?? null;
+        if (onDisk.has(file.fileName))
+            return onDisk.get(file.fileName) ?? null;
         const bytes = readFileSync(file.fileName), text = bytes.toString("utf8"), is = Buffer.from(text).equals(bytes) ? text : null;
         if (is === null)
             left.push({ path: at(file.fileName), lines: [1], code: "", message: "This file isn't written in UTF-8. Save it as UTF-8, then port again." });
-        onDisk.set(file, is);
+        onDisk.set(file.fileName, is);
         return is;
     };
-    const lines = linesOf(checker, sources), calls = callsOf(checker, sources), { ported, already, stays: kept, loops } = choose(checker, lines, calls, picked, at);
+    const isWhole = (file) => !broken.has(file.fileName) && textOf(file) !== null, imports = sources.flatMap(f => f.statements.filter(ts.isImportDeclaration).slice(0, 1)), singles = imports.filter(i => i.moduleSpecifier.getText().startsWith("'")).length;
+    const edited = () => {
+        const edits = new Map();
+        return { edits, editsOf: (file) => edits.get(file) ?? edits.set(file, new Edits(file, file.text, singles * 2 > imports.length ? "'" : '"')).get(file) };
+    };
+    let lines = linesOf(checker, sources), calls = callsOf(checker, sources), chose = choose(checker, lines, calls, picked, at);
+    /** The scripts with their classes parted, and what is said of that, each at its place there. */
+    const base = new Map(), parting = chose.things.length ? part(chose, lines, { checker, calls, isWhole, ...edited() }) : null;
+    if (parting) {
+        for (const [file, by] of parting.edits)
+            if (by.any)
+                base.set(file.fileName, by.done());
+        for (const [name, text] of base)
+            frontend.instead.set(name, text);
+        const again = base.size ? frontend.read() : read;
+        if ("code" in again)
+            throw new PortError(again.message);
+        if (base.size)
+            program = again.program, checker = oneEach(program.getTypeChecker()), sources = own(program), lines = linesOf(checker, sources), calls = callsOf(checker, sources);
+        chose = choose(checker, lines, calls, picked, at, parting.parted);
+    }
+    const { ported, already, stays: kept, loops } = chose, isParted = (line) => parting?.parted.done.has(keyOf(line.top)) === true;
+    const there = (of, pos = of.at) => {
+        const file = program.getSourceFile(of.file.fileName), line = parting.edits.get(of.file)?.line(pos) ?? lineAt(of.file, pos), start = file.getPositionOfLineAndCharacter(line - 1, 0);
+        return { ...of, file, at: start + /^[ \t]*/.exec(file.text.slice(start))[0].length };
+    };
     for (const { made, why, todo } of kept)
         (todo ? left : stays).push(todo ? { path: at(made.file.fileName), lines: [lineAt(made.file, made.node.name.getStart(made.file))], code: "", message: why }
             : { path: at(made.file.fileName), line: lineAt(made.file, made.node.name.getStart(made.file)), name: made.name, why });
-    const imports = sources.flatMap(f => f.statements.filter(ts.isImportDeclaration).slice(0, 1)), singles = imports.filter(i => i.moduleSpecifier.getText().startsWith("'")).length;
-    const units = new Units(checker, calls), isWhole = (file) => !broken.has(file) && textOf(file) !== null, made = ported.filter(line => {
-        const bad = line.all.find(one => broken.has(one.file));
+    const units = new Units(checker, calls), made = ported.filter(line => {
+        const bad = line.all.find(one => broken.has(one.file.fileName));
         if (bad)
             sayBroken(bad.file);
         return !bad && line.all.every(one => textOf(one.file) !== null);
     });
     const places = renamed(program, checker, sources, calls, [...made, ...already].flatMap(line => line.all.map(one => one.node))).filter(r => r.places.every(p => isWhole(p.at.getSourceFile())));
-    const errors = new Map(), errorsOf = (file) => errors.get(file) ?? errors.set(file, program.getSemanticDiagnostics(file).filter(d => d.category === ts.DiagnosticCategory.Error)
-        .map(d => `${file.fileName}|${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`)).get(file);
-    const say = () => frontend.lower({ title: "Game" }).problems;
+    const errors = new Map(), errorsOf = (name) => errors.get(name) ?? errors.set(name, disks.getSemanticDiagnostics(byName.get(name)).filter(d => d.category === ts.DiagnosticCategory.Error)
+        .map(d => `${name}|${ts.flattenDiagnosticMessageText(d.messageText, "\n")}`)).get(name);
+    // (What was Phaser's goes on counting as Phaser does)
+    const config = ["ts", "js", "mts", "mjs"].map(end => `vite.config.${end}`).find(name => existsSync(`${root}/${name}`)), isPixels = !!config && /\bpixels\s*:\s*true\b/.test(readFileSync(`${root}/${config}`, "utf8")), options = { title: "Game", ...isPixels || parting?.done.length ? { pixels: true } : {} };
+    const say = () => frontend.lower(options).problems;
     /** The port with no View for the lines of `plain`, and with each `if` of `whole` in one, what it asks too. */
     const write = (plain, whole) => {
-        const edits = new Map(), editsOf = (file) => edits.get(file) ?? edits.set(file, new Edits(file, file.text, singles * 2 > imports.length ? "'" : '"')).get(file);
-        const done = made.map(line => ({ line, ...simulate(line, units, calls, loops, editsOf, checker) }));
-        const before = new Map(), why = new Map(), names = [], views = [];
+        const { edits, editsOf } = edited(), done = made.map(line => ({ line, ...simulate(line, units, calls, loops, editsOf, checker, isParted(line)) }));
+        const before = new Map(), why = new Map([...parting?.why ?? []].filter(([name]) => !picked.has(name))), names = [], views = [];
         for (const { from, to, places: all } of places)
             for (const { at, by } of all) {
                 const file = at.getSourceFile(), start = at.getStart(file);
@@ -95,16 +126,18 @@ export function port(root, chosen) {
                 if (!picked.has(file.fileName))
                     why.set(file.fileName, `it uses ${from}, which is ${to} now`);
             }
-        const drawn = new Views(checker, calls, new Set([...done.flatMap(({ line, names }) => line.ticks.filter(m => names.has(m.name.getText()))), ...already.flatMap(line => line.all.flatMap(one => one.node.members.filter(isRun)))]), new Set([...made, ...already].flatMap(line => line.all.filter(one => isWhole(one.file)).map(one => one.node))), plain, whole).plan();
+        const drawn = new Views(checker, calls, new Set([...done.flatMap(({ line, names }) => line.ticks.filter(m => names.has(m.name.getText()))), ...already.flatMap(line => line.all.flatMap(one => one.node.members.filter(isRun)))]), new Set([...made, ...already].flatMap(line => line.all.filter(one => isWhole(one.file)).map(one => one.node))), plain, whole, new Map(made.filter(isParted).flatMap(line => line.all.map(one => [one.node, parting.parted.sprites.get(keyOf(line.top))])))).plan();
         for (const view of drawn.views) {
             const file = view.lines[0].getSourceFile();
             views.push({ view, file, what: wrap(view, editsOf(file)) });
         }
         frontend.instead.clear();
+        for (const [name, text] of base)
+            before.set(name, byName.get(name).text), frontend.instead.set(name, text);
         for (const [file, own] of edits) {
             if (!own.any)
                 continue;
-            before.set(file.fileName, file.text);
+            before.set(file.fileName, byName.get(file.fileName).text);
             frontend.instead.set(file.fileName, own.done());
         }
         for (const line of made)
@@ -113,10 +146,10 @@ export function port(root, chosen) {
                     why.set(file.fileName, `it's in one line of classes with ${line.all.find(one => picked.has(one.file.fileName)).name}`);
             }
         // What the front end says of them, and its own fixes
-        const known = new Set(sources.filter(f => before.has(f.fileName)).flatMap(errorsOf)), fixes = [];
+        const known = new Set([...before.keys()].flatMap(errorsOf)), fixes = [];
         let problems = made.length || already.length ? say() : [];
         for (let round = 0; round < ROUNDS; round++) {
-            const next = fix(problems, before, frontend.instead, fixes) ? say() : declare(frontend, problems, before, fixes);
+            const next = fix(problems, before, frontend.instead, fixes) ? say() : declare(say, frontend.instead, problems, before, fixes);
             if (!next)
                 break;
             problems = next;
@@ -155,22 +188,43 @@ export function port(root, chosen) {
             throw new PortError(`the porter broke ${at(name)}, so nothing is written. Please report it, with that script.`);
     }
     const lineNow = (file, pos) => edits.get(file)?.line(pos) ?? lineAt(file, pos);
+    const splitsIn = listed(parting?.changes ?? [], c => c.file.fileName), changesIn = listed(done.flatMap(one => one.changes), c => c.file.fileName), namesIn = listed(names, n => n.file.fileName), viewsIn = listed(views, v => v.file.fileName), fixesIn = listed(fixes, f => f.file);
     const files = [...before].filter(([name, text]) => frontend.instead.get(name) !== text).map(([name]) => ({
         path: at(name), ...disk(textOf(byName.get(name)), frontend.instead.get(name)), ...why.has(name) ? { broughtIn: why.get(name) } : {},
-        changes: [...done.flatMap(one => one.changes).filter(c => c.file.fileName === name).map(c => ({ line: lineNow(c.file, c.at), step: c.step, what: c.what, why: c.why })),
-            ...[...new Map(names.filter(n => n.file.fileName === name).sort((x, y) => y.at - x.at).map(n => [n.message, n])).values()].map(n => ({ line: lineNow(n.file, n.at), step: "fix", what: n.message, why: "Simulated has one already" })),
-            ...views.filter(v => v.file.fileName === name).map(({ view, file, what }) => ({ line: lineNow(file, view.lines[0].getStart(file) - 1), step: "view", what, why: view.always ? "It runs every tick. A @view method shows it every frame." : "It only draws." })),
-            ...fixes.filter(f => f.file === name).map(f => ({ line: f.at, step: "fix", what: f.what, why: "" }))].sort((x, y) => x.line - y.line),
+        changes: [...splitsIn(name).map(c => ({ line: lineNow(there(c).file, there(c).at), step: "split", what: c.what, why: c.why })),
+            ...changesIn(name).map(c => ({ line: lineNow(c.file, c.at), step: c.step, what: c.what, why: c.why })),
+            ...[...new Map([...namesIn(name)].sort((x, y) => y.at - x.at).map(n => [n.message, n])).values()].map(n => ({ line: lineNow(n.file, n.at), step: "fix", what: n.message, why: "Simulated has one already" })),
+            ...viewsIn(name).map(({ view, file, what }) => ({ line: lineNow(file, view.lines[0].getStart(file) - 1), step: "view", what, why: view.always ? "It runs every tick. A @view method shows it every frame." : "It only draws." })),
+            ...fixesIn(name).map(f => ({ line: f.at, step: "fix", what: f.what, why: "" }))].sort((x, y) => x.line - y.line),
     }));
     const notes = (all) => gathered(all.map(n => ({ path: at(n.file.fileName), lines: [lineNow(n.file, n.at)], code: "", message: n.message })));
-    const asked = done.flatMap(one => one.left);
+    const asked = done.flatMap(one => one.left), placed = (all) => all.map(n => ({ note: there(n), to: there(n, n.to), drawn: n.drawn && { note: there(n, n.drawn.getStart()), to: there(n, n.drawn.end) } })), isOn = (p, { note, to }) => {
+        // (Or at a call of what has the line)
+        const [, name, line] = USED.exec(p.message) ?? [], { fileName } = note.file;
+        return [[p.file, p.line], ...name ? [[fileName.endsWith(`/${name}`) ? fileName : "", Number(line)]] : []].some(([file, line]) => file === fileName && line >= lineNow(note.file, note.at) && line <= lineNow(to.file, to.at));
+    };
+    const inView = (at) => viewsIn(at.file.fileName).some(({ view, file }) => lineNow(at.file, at.at) >= lineNow(file, view.lines[0].getStart(file)) && lineNow(at.file, at.at) <= lineNow(file, view.lines.at(-1).end));
+    const problemsIn = listed(problems, p => p.file), callsOfIn = listed(problems.filter(p => USED.test(p.message)), p => USED.exec(p.message)[1]), baseOf = (file) => file.slice(file.lastIndexOf("/") + 1);
+    const leftOf = placed(parting?.left ?? []).filter(({ note, drawn }) => !drawn || !inView(note) && [...problemsIn(drawn.note.file.fileName), ...callsOfIn(baseOf(drawn.note.file.fileName))].some(p => isOn(p, drawn))), covered = placed(parting?.covered ?? []), pictures = parting?.done.length ? noPictures(parting, disks, program, calls) : [], isShown = new Set(pictures.map(n => `${n.file.fileName}|${lineNow(n.file, n.at)}|TypeScript says: ${n.said}`));
+    /** Where the porter says of a split class's line what is left: the front end's word on it is another of the same. */
+    const leftIn = listed(leftOf, n => n.note.file.fileName), coveredIn = listed(covered, n => n.note.file.fileName), leftAt = listed(leftOf, n => baseOf(n.note.file.fileName)), hidden = listed(parting?.hidden ?? [], h => h.one.file.fileName), isPictures = new Set(pictures.map(n => `${n.file.fileName}|${lineNow(n.file, n.at)}`));
+    const isSplits = (p) => [...leftIn(p.file), ...coveredIn(p.file), ...leftAt(USED.exec(p.message)?.[1] ?? "")].some(n => isOn(p, n))
+        || p.code === "PTS0002" && /has no simulated field/.test(p.message) && isPictures.has(`${p.file}|${p.line}`)
+        || p.code === "PTS0010" && isShown.has(`${p.file}|${p.line}|${p.message}`)
+        || hidden(p.file).some(({ name }) => new RegExp(`\\b(?:uses?|sets?|holds?|reads?|keeps?) ${name}\\b|^${name} (?:belongs to the page|is this machine's|changes while the game runs)`).test(p.message));
+    const toFirst = parting?.done[0]?.top, first = toFirst && there({ file: toFirst.file, at: toFirst.node.name.getStart() });
+    if (parting?.done.length && !isPixels)
+        left.push({ path: config ?? at(parting.done[0].top.file.fileName), lines: [config ? Math.max(1, readFileSync(`${root}/${config}`, "utf8").split("\n").findIndex(l => /\bpurr\(/.test(l)) + 1) : lineNow(first.file, first.at)], code: "",
+            message: `The match counts in meters, with y up. Write purr({ pixels: true }) in ${config ?? "your Vite config"}.` });
     const saidAt = new Set(problems.filter(p => p.code !== "PTS0010").map(p => `${p.file}|${p.line}`));
-    const page = pages([...done.map(({ line, names }) => ({ line, names })), ...already.map(line => ({ line, names: ticksOf(line, calls, loops) }))], calls, loops, new Paces(checker, calls, units))
+    const page = pages([...done.map(({ line, names }) => ({ line, names, isParted: isParted(line) })), ...already.map(line => ({ line, names: ticksOf(line, calls, loops) }))], calls, loops, new Paces(checker, calls, units))
         .filter(n => !n.ifUnsaid || !saidAt.has(`${n.file.fileName}|${lineNow(n.file, n.at)}`));
     const inputs = new Inputs(checker, calls), devices = devicesOf([...made, ...already, ...kept.filter(k => k.isMatchs).map(k => lines.find(line => line.all.includes(k.made)))], inputs);
-    const frames = framesOf([...done.map(({ line, names }) => ({ line, names })), ...already.map(line => ({ line, names: ticksOf(line, calls, loops) }))], calls, loops), isFrames = new Set(frames.map(n => `${n.file.fileName}|${lineNow(n.file, n.at)}`));
+    /** Whether the porter has said of the line with `n` that it's a timer or the like, in a class that it split. */
+    const isSaid = (n) => leftIn(n.getSourceFile().fileName).some(({ note, to }) => lineAt(note.file, note.at) <= lineAt(note.file, n.getStart()) && lineAt(to.file, to.at) >= lineAt(note.file, n.getStart()));
+    const frames = framesOf([...done.map(({ line, names }) => ({ line, names })), ...already.map(line => ({ line, names: ticksOf(line, calls, loops) }))], calls, loops, isSaid), isFrames = new Set(frames.map(n => `${n.file.fileName}|${lineNow(n.file, n.at)}`));
     const handed = handedOf([...done.map(({ line, names }) => ({ line, names })), ...already.map(line => ({ line, names: ticksOf(line, calls, loops) }))], checker, sources);
-    left.push(...notes(asked), ...notes(wrote.kept), ...notes(page), ...notes(devices.map(d => d.note)), ...notes(frames), ...notes(handed));
+    left.push(...notes(leftOf.map(l => l.note)), ...notes(pictures.filter(n => n.message)), ...notes(asked), ...notes(wrote.kept), ...notes(page), ...notes(devices.map(d => d.note)), ...notes(frames), ...notes(handed));
     for (const { by } of devices) {
         const i = by ? stays.findIndex(s => s.path === at(by.getSourceFile().fileName) && s.name === by.name?.text) : -1;
         if (i >= 0)
@@ -179,7 +233,7 @@ export function port(root, chosen) {
     /** Whether the front end's word on a place says less than that what's there is a player's input. */
     const isDevices = (p) => devices.some(({ note, name, type, by, cls }) => by && p.file === by.getSourceFile().fileName && p.line >= lineAt(by.getSourceFile(), by.getStart()) && p.line <= lineAt(by.getSourceFile(), by.end)
         || p.file === note.file.fileName && (p.line === lineNow(note.file, note.at) && (p.message.includes(`take ${name}`) || p.message.startsWith(`${type} isn't supported`) || type.startsWith("{") && p.message.startsWith("The match can't have this type."))
-            || p.line >= lineNow(note.file, cls.getStart()) && p.line <= lineNow(note.file, cls.end) && new RegExp(`(?:\\b(?:use|set|hold|read) ${name}\\b|^${name} (?:belongs to the page|is this machine's|changes while the game runs))`).test(p.message)));
+            || p.line >= lineNow(note.file, cls.getStart()) && p.line <= lineNow(note.file, cls.end) && new RegExp(`(?:\\b(?:uses?|set|hold|read) ${name}\\b|^${name} (?:belongs to the page|is this machine's|changes while the game runs))`).test(p.message)));
     const isKept = new Set(wrote.kept.map(n => `${n.file.fileName}|${lineNow(n.file, n.at)}`)), isCalls = new Set(page.map(n => `${n.file.fileName}|${lineNow(n.file, n.at)}`));
     const typescript = [], ofOurs = new Set([...made, ...already].flatMap(line => line.all.map(one => one.file.fileName)));
     for (const p of problems) {
@@ -188,7 +242,7 @@ export function port(root, chosen) {
             continue;
         if (p.code === "PTS0004" && asked.some(n => n.file.fileName === p.file && lineNow(n.file, n.at) === p.line && p.message.startsWith(`@simulate can't take ${n.name}:`)))
             continue; // (Said in the porter's words)
-        if (isDevices(p))
+        if (isDevices(p) || isSplits(p))
             continue;
         if (isKept.has(`${p.file}|${p.line}`) && /@view|View\(/.test(p.message))
             continue; // (Which a View would be wrong for)
@@ -200,10 +254,36 @@ export function port(root, chosen) {
             continue; // (All of it is the page's)
         if (p.code === "PTS0010" && /^TypeScript says: Expected \d+ arguments?, but got/.test(p.message) && isCalls.has(`${p.file}|${p.line}`))
             continue; // (Of a call that goes)
-        (p.code === "PTS0010" && known.has(`${p.file}|${p.message.replace(/^TypeScript says: /, "")}`) ? typescript : left).push(said);
+        if (p.code === "PTS0010" && /^TypeScript says: Cannot assign to '\w+' because it is a read-only/.test(p.message) && problemsIn(p.file).some(q => q.line === p.line && q.message.startsWith("Can't set a field of")))
+            continue; // (The same, and how to)
+        const was = `${p.file}|${p.message.replace(/^TypeScript says: /, "")}`;
+        (p.code === "PTS0010" && (known.has(was) || byName.has(p.file) && errorsOf(p.file).includes(was)) ? typescript : left).push(said);
     }
     const steps = gathered(done.flatMap(one => one.steps).map(n => ({ path: at(n.file.fileName), lines: [lineNow(n.file, n.at)], code: "", message: "These lines run once a tick now. Check their speed." })));
     return { root, files, stays, check: steps, left: gathered(left), typescript: gathered(typescript) };
+}
+/** Parts each of `chose`'s things that can be. */
+function part(chose, lines, given) {
+    const isMatchs = new Set(chose.stays.filter(s => s.isMatchs).map(s => s.made)), others = [...chose.ported, ...chose.already, ...lines.filter(line => line.all.some(one => isMatchs.has(one)))].flatMap(line => [...line.all]).filter(one => given.isWhole(one.file));
+    const made = split(chose.things, { ...given, others });
+    return { ...made, edits: given.edits, parted: { done: new Set(made.done.map(line => keyOf(line.top))), whole: new Map([...made.whole].map(([top, why]) => [keyOf(top), why])), sprites: new Map([...made.sprites].map(([top, name]) => [keyOf(top), name])) },
+        why: new Map([...given.edits].filter(([, own]) => own.any).map(([file]) => [file.fileName, made.why.get(file) ?? `it uses ${made.done.map(line => line.top.name).join(", ")}`])) };
+}
+/** Where the page asks a class that was split for what its sprite has now: what TypeScript says of `program` and didn't of `disks`. */
+function noPictures(parting, disks, program, calls) {
+    const names = new Map(parting.done.flatMap(line => line.all.map(one => [one.name, line.top]))), files = new Set([...names.keys()].flatMap(name => calls.named(name).map(n => n.getSourceFile()))), all = [];
+    const errors = (of, name) => of.getSemanticDiagnostics(of.getSourceFile(name)).map(d => ({ d, text: ts.flattenDiagnosticMessageText(d.messageText, "\n") }));
+    for (const file of files) {
+        const had = new Set(errors(disks, file.fileName).map(e => e.text));
+        for (const { d, text } of errors(program, file.fileName)) {
+            const name = had.has(text) ? undefined : text.match(/[\w$]+/g)?.find(word => names.has(word));
+            // (The page can't make one either, which is said of it)
+            const isMade = name && ts.forEachChild(file, function look(n) { return n.pos <= d.start && n.end >= d.start + d.length ? ts.isNewExpression(n) && n.getStart() === d.start ? true : ts.forEachChild(n, look) : undefined; });
+            if (name)
+                all.push({ file, at: d.start, said: text, message: isMade ? "" : `${name} isn't a Phaser object any more. Use its sprite or its position.` });
+        }
+    }
+    return all;
 }
 /** Whether the match runs `m` of a class that is simulated already: marked, and not as the page's. */
 function isRun(m) {
@@ -213,15 +293,22 @@ function isRun(m) {
 function disk(before, after) {
     return { before, after: before.startsWith("\uFEFF") ? `\uFEFF${after}` : after };
 }
+/** `all` by the file that each is in. */
+function listed(all, fileOf) {
+    const by = new Map();
+    for (const one of all)
+        (by.get(fileOf(one)) ?? by.set(fileOf(one), []).get(fileOf(one))).push(one);
+    return name => by.get(name) ?? [];
+}
 /** The page's loop that one of `lines`' classes has in a field, `loop = () => { ...; requestAnimationFrame(this.loop); }`, and where it's started. */
-function framesOf(lines, calls, loops) {
+function framesOf(lines, calls, loops, isSaid) {
     return lines.flatMap(({ line, names }) => line.all.flatMap(({ node, name, file }) => node.members.flatMap(m => {
         const own = ts.isPropertyDeclaration(m) ? m.initializer : ts.isMethodDeclaration(m) && !names.has(m.name.getText(file)) ? m : undefined;
         if (!own || !ts.isFunctionLike(own) || !loops.isLoop(own))
             return [];
         const message = `${m.name.getText(file)} asks for the page's frames. Move it out of ${name}.`;
         const starts = calls.handed(own).filter(use => takes(use) && ts.findAncestor(use, n => n === node) && !ts.findAncestor(use, n => n === own));
-        return [{ file, at: m.name.getStart(file), message, loop: m }, ...starts.map(at => ({ file, at: at.getStart(file), message }))];
+        return starts.some(isSaid) ? [] : [{ file, at: m.name.getStart(file), message, loop: m }, ...starts.map(at => ({ file, at: at.getStart(file), message }))];
     })));
 }
 /** What a tick of `lines` is handed by the page and gets no more: another of the match's objects, which no object of its own class has in it too (defineEntity). */
@@ -268,11 +355,12 @@ function pages(lines, calls, loops, paces) {
     const ours = new Set(lines.flatMap(({ line }) => line.all.map(one => one.node))), isPage = (n) => !ts.findAncestor(n, p => ours.has(p)) || loops.of(n) === "page", all = [];
     // (Once for a call of several, `thing.update(dt)`: by the first that has the tick)
     const said = new Set();
-    for (const { line, names } of lines) {
+    for (const { line, names, isParted } of lines) {
         const first = line.ticks.filter(m => names.has(m.name.getText())).sort((x, y) => depth(line, x) - depth(line, y));
         for (const m of first)
             for (const call of [...calls.of(m), ...calls.handed(m).filter(takes)]) {
-                const isCall = ts.isCallExpression(call), isSure = isCall ? isPage(call) : true;
+                // (One that was split is an object of the match's by itself, and no part of what calls it)
+                const isCall = ts.isCallExpression(call), isSure = !isCall || isPage(call) || !!isParted && !ts.findAncestor(call, n => line.all.some(one => one.node === n));
                 if (said.has(call) || isCall && isSupers(call) || !isSure && loops.of(call))
                     continue;
                 said.add(call);
@@ -319,20 +407,20 @@ function gathered(all) {
  * Writes what the front end says a declaration has to be, `hp?: i32` for `hp!: i32`, where the scripts still compile with it: a line
  * that reads `hp` as if it were always there is for the developer. What is said then, or null where nothing was written.
  */
-function declare(frontend, problems, ours, fixes) {
+function declare(say, texts, problems, ours, fixes) {
     const all = [...new Map(problems.flatMap(p => p.declare && ours.has(p.declare.file) ? [[`${p.declare.file}|${p.declare.line}|${p.declare.column}`, p.declare]] : [])).values()];
     const errors = (of) => new Set(of.filter(p => p.code === "PTS0010").map(p => `${p.file}|${p.line}|${p.message}`)), had = errors(problems);
     const tries = (some) => {
-        const before = new Map(frontend.instead), mine = [];
-        if (!fix(some.map(d => ({ code: "", message: "", file: d.file, line: d.line, column: d.column, fix: d })), ours, frontend.instead, mine))
+        const before = new Map(texts), mine = [];
+        if (!fix(some.map(d => ({ code: "", message: "", file: d.file, line: d.line, column: d.column, fix: d })), ours, texts, mine))
             return null;
-        const now = frontend.lower({ title: "Game" }).problems;
+        const now = say();
         if (now.length < problems.length && [...errors(now)].every(e => had.has(e))) {
             fixes.push(...mine);
             return now;
         }
         for (const [name, text] of before)
-            frontend.instead.set(name, text);
+            texts.set(name, text);
         return null;
     };
     if (!all.length)

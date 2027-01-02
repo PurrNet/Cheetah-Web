@@ -15,6 +15,7 @@ export declare class Views {
     private readonly ours;
     private readonly without;
     private readonly whole;
+    private readonly parted;
     private readonly draws;
     /** What the match runs: the ticks, and what they call. */
     private readonly runs;
@@ -26,13 +27,14 @@ export declare class Views {
     private readonly names;
     /** The page's objects that are a part of another: `this.body.add(this.wheel)`. */
     private parts;
-    /** How many methods the project has by each name. */
+    /** By each name of a method: the classes that have one, and those that one of these extends. */
     private readonly methods;
     /**
      * `ticks`: what the match calls of the classes that it has, `ours`, whose methods may have a View.
      * `without`: lines that the front end took no View of. `whole`: each `if` that goes in a View with what it asks.
+     * `parted`: the classes that split.ts has parted from their picture, so that none of the page's objects says where one is, each with the field that has its picture.
      */
-    constructor(checker: ts.TypeChecker, calls: Calls, ticks: ReadonlySet<ts.Node>, ours: ReadonlySet<ts.Node>, without: ReadonlySet<ts.Node>, whole: ReadonlySet<ts.Node>);
+    constructor(checker: ts.TypeChecker, calls: Calls, ticks: ReadonlySet<ts.Node>, ours: ReadonlySet<ts.Node>, without: ReadonlySet<ts.Node>, whole: ReadonlySet<ts.Node>, parted?: ReadonlyMap<ts.Node, string>);
     private note;
     /** Every View to write, and what is said of a line that draws what the match reads. */
     plan(): {
@@ -53,8 +55,13 @@ export declare class Views {
     private line;
     /** What the function `f` draws, where it does nothing else. */
     private function;
-    /** Whether no class has another method for `f`: which of them runs isn't known. */
+    /** Whether `f` reads a number of the match's that a frame has between two ticks: drawn once by that, it stays wrong, so its View is in there, where the number is the tick's. */
+    private isBetween;
+    private readonly between;
+    /** Whether no class under or above `f`'s has another method for it: which of them runs isn't known. */
     private isAlone;
+    /** The classes that `one` extends, from the next on. */
+    private above;
     /** Whether the match runs the line with `n`, and not in a View. */
     private isInMatch;
     /** Whether `n` is a function that only draws, which has no View of its own. */
@@ -65,6 +72,10 @@ export declare class Views {
     private each;
     /** What `e` is read of, `this.mesh` of `this.mesh.material`, and the first name on the way: `material`. */
     private start;
+    /** Whether the thing is a field of a class that has where it is for itself: `this.lifeBar.x = this.position.x`. */
+    private isOnlyLook;
+    /** Whether the thing is the picture of such a class, which the match reads nothing of. */
+    private isPicture;
     /** Whether the thing is a part of another of the page's: `this.body.add(this.wheel)`. */
     private isPart;
     /** Whether working `n` out changes nothing, in the match or on the page. */

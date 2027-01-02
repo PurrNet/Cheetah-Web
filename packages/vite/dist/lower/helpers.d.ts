@@ -82,13 +82,15 @@ export declare class Helpers {
     matchOf(m: SimMethod): SimMethod | undefined;
     /** The method a name after a dot is, of a simulated class. */
     named(node: ts.Node): SimMethod | undefined;
+    /** The method declared as `node`. */
+    methodAt(node: ts.Node): SimMethod | undefined;
     /** One of the page's that calls or names the match's: its error is there, and not at its use of the page. */
     private crosses;
     private classify;
     private follow;
     private formCalls;
     /** The methods a call of `m` may run: its own, and each that overrides it. */
-    private family;
+    family(m: SimMethod): readonly SimMethod[];
     /** The declarations a call of `m` may run: of a constructor its fields' starts too, and the one above it where it has none written. */
     bodiesOf(m: SimMethod): readonly ts.Node[];
     private body;
@@ -254,6 +256,8 @@ export declare class Helpers {
     private goes;
     /** The game's own methods, or the constructor or the getter, that `call` may run: none for JavaScript's and the framework's. */
     callees(call: ts.CallExpression | ts.NewExpression | ts.PropertyAccessExpression): readonly ts.Node[];
+    /** ...and those of them that are handed its values: of `new Bullet(3)`, Bullet's own constructor and none of its entity's other classes. */
+    takers(call: ts.CallExpression | ts.NewExpression): readonly ts.Node[];
     /** Whether `node` calls one of the game's own methods or waits: other code runs in it. */
     leaves(node: ts.Node): boolean;
     /**

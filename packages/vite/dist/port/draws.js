@@ -2,6 +2,23 @@
 // are put in a View for a developer, so a line that isn't here stays and is said. Where a mesh or a sprite is may be where the thing
 // is in the match, so its place, its turn and its size are none of them, but for a part of another (`this.mesh.add(this.wheel)`).
 import ts from "@typescript/typescript6";
+/** Where something is, in what a tween changes. */
+export const TWEENS = /^(?:x|y|z|angle|rotation|scale|scaleX|scaleY)$/;
+/** What a tween changes of its targets, and how: the names in what `add` is `given`. One that isn't written there is an `x`. */
+export function tweensOf(given) {
+    const all = [], look = (o) => {
+        o = o && AWAY(o);
+        if (!o || !ts.isObjectLiteralExpression(o))
+            return void all.push("x");
+        for (const p of o.properties) {
+            all.push(p.name?.getText() ?? "x");
+            if (p.name?.getText() === "props")
+                look(ts.isPropertyAssignment(p) ? p.initializer : undefined);
+        }
+    };
+    look(given);
+    return all;
+}
 const DOM = /[\\/]lib\.dom[^\\/]*\.d\.ts$/, THREE = /[\\/]three[\\/]/, PHASER = /[\\/]phaser[\\/]/i, PIXI = /[\\/]@?pixi(?:\.js)?[\\/]/, HOWLER = /[\\/]howler[\\/]/, PAGES = [DOM, THREE, PHASER, PIXI, HOWLER];
 const POSE = ["position", "rotation", "quaternion", "scale", "matrix", "matrixWorld"], PLACE = ["x", "y", "z", "scale", "scaleX", "scaleY", "displayWidth", "displayHeight", "width", "height", "rotation", "angle", "body", "position"];
 const TEXT = ["textContent", "innerText", "innerHTML"], LOOK = ["frame", "texture", "anims"];
@@ -32,11 +49,13 @@ const LIST = [
     { from: PHASER, on: /^GameObject$/, set: /^depth$/, call: /^setDepth$/, sets: ["depth"] },
     { from: PHASER, on: /^GameObject$/, call: /^(?:setBlendMode|setStrokeStyle|setFillStyle)$/, sets: ["blendMode"] },
     { from: PHASER, on: /^(?:Text|BitmapText)$/, set: /^text$/, call: /^(?:setText|setStyle|setColor|setFill|setFontSize|setFont|setStroke|setShadow)$/, sets: ["text"] },
+    { from: PHASER, on: /^Graphics$/, call: /^(?:clear|lineStyle|fillStyle|lineGradientStyle|fillGradientStyle|beginPath|closePath|moveTo|lineTo|arc|slice|lineBetween|(?:fill|stroke)(?:Path|Rect|RoundedRect|Circle|Ellipse|Triangle|Points|Shape|RectShape|CircleShape|LineShape)?|fillPoint)$/ },
     { from: PHASER, on: /^GameObject$/, call: /^(?:play|playReverse|setFrame|setTexture)$/, sets: LOOK },
     { from: PHASER, on: /^AnimationState$/, set: /^timeScale$/, call: /^(?:play|playReverse|chain|pause|resume|stop|restart)$/, sets: ["isPlaying", "currentAnim", "currentFrame"] },
     { from: PHASER, on: /^GameObject$/, set: /^(?:x|y|z|scale|scaleX|scaleY|rotation|angle|displayWidth|displayHeight)$/, call: /^(?:setPosition|setX|setY|setScale|setRotation|setAngle|setDisplaySize)$/, sets: PLACE, moves: true },
     { from: PHASER, on: /^(?:BaseSoundManager|BaseSound)$/, call: /^(?:play|playAudioSprite|stop|stopAll|stopByKey|pause|pauseAll|resume|resumeAll|setVolume|setRate|setDetune)$/, sets: ["isPlaying", "isPaused"], once: true },
     { from: PHASER, on: /^Camera$/, call: /^(?:shake|flash|fade|fadeIn|fadeOut)$/, once: true },
+    { from: PHASER, on: /^TweenManager$/, call: /^add$/, tweens: true, once: true },
     { from: PHASER, on: /^ParticleEmitter$/, call: /^(?:explode|start|stop|flow|emitParticle|emitParticleAt)$/, sets: ["emitting"], once: true },
     { from: PIXI, on: /^Container$/, set: /^(?:alpha|tint|visible|zIndex)$/ },
     { from: PIXI, on: /^(?:Text|BitmapText|HTMLText|AbstractText)$/, set: /^(?:text|style)$/ },
@@ -107,7 +126,7 @@ export class Draws {
             const own = this.listed(link), isLast = link === to;
             return own && (isLast && isCall ? own.call : own.set)?.test(link.name.text);
         }), own = way[at] && this.listed(way[at]);
-        if (!own)
+        if (!own || own.tweens && tweensOf(given[0]).some(n => TWEENS.test(n)))
             return null;
         const first = AWAY(way[0]), called = ts.isCallExpression(AWAY(first.expression));
         return { root, first: called ? null : first.name.text, sets: [...own.sets ?? [], way[at].name.text], once: !!own.once, moves: !!own.moves, given: handed };
@@ -145,6 +164,17 @@ export class Draws {
             return this.checker.getTypeArguments(type).every(t => this.isPages(t));
         return this.names(type).some(s => PAGES.some(from => isFrom(s, from)));
     }
+}
+/** Whether a frame shows `type` between two ticks: a number with a fraction, what is made of those, and not a list. A View copies it where the line is, and a method that the View calls reads the frame's. */
+export function isBlended(checker, type, deep = 2) {
+    type = checker.getNonNullableType(type);
+    const name = type.aliasSymbol?.name ?? type.getSymbol()?.name ?? "";
+    if (/^(?:i8|i16|i32|i64|u8|u16|u32|u64|PlayerID)$/.test(name))
+        return false;
+    if (/^(?:f32|f64|Vec[234]|Quat|Color)$/.test(name) || type.flags & ts.TypeFlags.Number)
+        return true;
+    return deep > 0 && !!(type.flags & ts.TypeFlags.Object) && !checker.isArrayType(type) && !!type.getSymbol()?.declarations?.some(d => !d.getSourceFile().isDeclarationFile && (ts.isInterfaceDeclaration(d) || ts.isTypeLiteralNode(d) || ts.isClassDeclaration(d)))
+        && type.getProperties().some(p => !!p.valueDeclaration && !ts.isMethodDeclaration(p.valueDeclaration) && isBlended(checker, checker.getTypeOfSymbol(p), deep - 1));
 }
 const isFrom = (s, from) => !!s.declarations?.some(d => from.test(d.getSourceFile().fileName));
 /** `() => {}` */

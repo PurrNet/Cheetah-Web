@@ -1310,6 +1310,18 @@ export class Classes {
         const value = this.enumValue(node);
         return typeof value === "number" ? value : undefined;
     }
+    entitiesBy = new Map();
+    /** The entities that have `cls` itself, and not just a class under it, among their parts: `new` and `spawn` of it make the one, where it's one (Code.wholeOf). */
+    entitiesOf(cls) {
+        if (!this.entitiesBy.size) {
+            for (const ent of this.entities)
+                for (const slot of ent.slots) {
+                    if (slot.kind === "simulated")
+                        this.entitiesBy.set(slot.cls, [...this.entitiesBy.get(slot.cls) ?? [], ent]);
+                }
+        }
+        return this.entitiesBy.get(cls) ?? [];
+    }
     /** The defined entity of a variable symbol's declaration. */
     entityOf(symbol) {
         if (!symbol)
@@ -1432,7 +1444,7 @@ export class Classes {
         this.bodies.set(cls, found);
         return found;
     }
-    /** The classes the game spawns by themselves, `Spin.spawn()` or `new Spin()`: an entity with a Transform and no body. */
+    /** The classes the game spawns by themselves, `Spin.spawn()` or `new Spin()` of one that no entity has: an entity with a Transform and no body. */
     alone() {
         if (this.spawnedAlone)
             return this.spawnedAlone;
@@ -1441,7 +1453,7 @@ export class Classes {
             const made = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "spawn" ? node.expression.expression
                 : ts.isNewExpression(node) ? node.expression : undefined;
             const cls = made && this.classOf(this.checker.getSymbolAtLocation(made));
-            if (cls)
+            if (cls && !this.entitiesOf(cls).length)
                 alone.add(cls);
             node.forEachChild(visit);
         };

@@ -486,12 +486,9 @@ export declare class Code {
      * its Body's where it has one, as a typed reference's is, else its Transform's.
      */
     private anyPose;
-    /**
-     * `this.position` / `this.rotation` of an object with a 2D body, which has no Transform, where its Body alone can say
-     * it. `of`: the class of another object it was asked of.
-     */
-    private body2dPose;
-    /** The place of an object of `of`, some of which have a body, to set. */
+    /** The function that gives the angle of a 2D body turned as a quaternion says: C#'s UnityAngle2D. */
+    private bodyAngle;
+    /** The place or the turn of an object, some of whose class have a body, to set. */
     private eitherPose;
     /** ...to read. */
     private eitherPoseRead;
@@ -972,8 +969,17 @@ export declare class Code {
     /** `new Set(items)`: each of them once. */
     private setOf;
     private construct;
-    /** `new Enemy(3)`: an entity of the class, which its constructor runs on where it has one. */
+    /** `new Enemy(3)`: an entity of the class, which its constructor runs on where it has one. Of a class that one defineEntity has, the whole of that. */
     private make;
+    /** The entity that `new` and `spawn` of `cls` make, where one defineEntity has the class: refused where more have. */
+    private wholeOf;
+    /**
+     * `new Bullet(at, 300)` of the class that `ent` has: a spawn of it, whose other classes' constructors have their defaults
+     * and run first. Bullet's own is handed the values, and nothing that the spawn gives is set again after it.
+     */
+    private makeWhole;
+    /** What a constructor that is handed nothing runs with, each its own default: refused where one has none, by what `made` it. `with`: whose `new` would do. */
+    private madeAlone;
     /** Refuses making one of `cls` where this code can't, or where the class can't be made. */
     private canSpawn;
     /** The components an entity of `cls` spawns with, its own first: each with its fields as `set` has them, and none yet in those that its constructor starts. */
@@ -981,22 +987,29 @@ export declare class Code {
     /**
      * The function that runs the constructors of `parts` on an entity just spawned, and then sets the fields a spawn gives,
      * which TypeScript has only once there is an object. Its place, which the spawn gives it from the start, is set again
-     * where they may have moved it. Handed what `params` are, the values, and the entity last, which it gives back.
+     * where they may have moved it. Handed what `params` are, the values, and the entity last, which it gives back: as an
+     * object of `gives`, where it's the `new` or the `spawn` of that class.
      */
     private makingFunction;
     /**
      * A spawn that runs the constructors of `parts`, whose parameters it can't give: `Enemy.spawn({ hp: 5, position: at })`.
-     * `spawned`: the entity with its place, `component` and its fields that `pose` gives, and what goes on it after.
+     * `spawned`: the entity with its place, `component` and its fields that `pose` gives, and what goes on it after: `whole`,
+     * where it's the spawn of a class that one has.
      */
     private spawnMade;
     private spawnPose;
     private parentSpawn;
     private spawn;
+    /** The field `name` that a spawn of `cls` gives. */
+    private spawnField;
     /** A field that a spawn sets once the constructor has run, by the name its function has it. */
     private spawnValue;
-    /** `Crate.spawn({ position: ..., crate: { hp: 50 } })` -> `Spawn(...)` (wrapped in `purrAttachParts_Crate` if compound). */
     /** A worker, or what one calls, spawning an entity: the match's alone to do. */
     private workerSpawn;
+    /**
+     * `Crate.spawn({ position: ..., crate: { hp: 50 } })` -> `Spawn(...)` (wrapped in `purrAttachParts_Crate` if compound).
+     * `of`: it's `CrateState.spawn({ position: ..., hp: 50 })`, or the `new` of that class, which one defineEntity has.
+     */
     private spawnEntity;
     /** The component that keeps a part, spawned with it as `made` says: the part's name is put in `names`, for purrAttachParts_. */
     private keptPart;

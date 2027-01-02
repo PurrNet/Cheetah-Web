@@ -33,5 +33,6 @@ export interface Simulated {
  * `this.tick(dt)` does, and for the page's loop where it's called so: `tick() { this.update(dt); requestAnimationFrame(() => this.tick()); }`.
  */
 export declare function ticksOf(line: Line, calls: Calls, loops: Loops): Set<string>;
-export declare function simulate(line: Line, units: Units, calls: Calls, loops: Loops, edits: (file: ts.SourceFile) => Edits, checker: ts.TypeChecker): Simulated;
+/** `isSplit`: it extends `Simulated` already, by split.ts. */
+export declare function simulate(line: Line, units: Units, calls: Calls, loops: Loops, edits: (file: ts.SourceFile) => Edits, checker: ts.TypeChecker, isSplit?: boolean): Simulated;
 //# sourceMappingURL=ticks.d.ts.map

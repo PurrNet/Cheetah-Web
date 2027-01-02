@@ -72,11 +72,12 @@ function engines(checker, line) {
     const engine = from && ENGINES.find(([is]) => is.test(from.getSourceFile().fileName))?.[1];
     return { is: `${engine ? `${engine} ` : ""}${name.split(".").at(-1)}`, isScreen: SCREENS.test(name) };
 }
+export const keyOf = (one) => `${one.file.fileName}|${one.name}`;
 /** `chosen`: the scripts named and those found in a folder, where one that shows things stays plain. `at`: a file's path in the project. */
-export function choose(checker, lines, calls, chosen, at) {
-    const stays = [], ported = [], already = [], lineOf = new Map(lines.flatMap(line => line.all.map(one => [one.node, line])));
+export function choose(checker, lines, calls, chosen, at, parted) {
+    const stays = [], ported = [], already = [], things = [], lineOf = new Map(lines.flatMap(line => line.all.map(one => [one.node, line])));
     const isNamed = (line) => line.all.some(one => chosen.get(one.file.fileName) === "named"), isChosen = (line) => line.all.some(one => chosen.has(one.file.fileName));
-    const hasTick = (line) => line.ticks.some(m => m.body);
+    const hasTick = (line) => line.ticks.some(m => m.body), isFramed = (line) => hasTick(line) || line.all.some(one => one.node.members.some(m => m.name?.getText() === "preUpdate"));
     const base = new Map(lines.map(line => [line, engineClass(checker, line.top.node)])), isOurs = (line) => !!base.get(line) && isSimulated(base.get(line));
     const engine = new Map(lines.map(line => [line, isOurs(line) ? null : engines(checker, line)])), page = new Map(lines.map(line => [line, hasTick(line) ? pages(checker, line, at) : null]));
     /** One that seems the page's is asked for by its file's name only where it's the one with a tick there. */
@@ -112,15 +113,28 @@ export function choose(checker, lines, calls, chosen, at) {
         }
         return undefined;
     };
+    /** Whether a thing with no tick is made, or kept in a field, by the match's own code: `private activeChest?: Chest`. */
+    const isKept = (line) => line.all.some(one => calls.made(one.node).some(n => inMatch(line)(n)));
     for (const line of lines.filter(isChosen)) {
         // (Said of the class that was chosen, where that isn't the first of its line: `class Goomba extends Enemy`)
         const { top } = line, made = chosen.has(top.file.fileName) ? top : line.all.find(one => chosen.has(one.file.fileName)), { name } = made, stay = (why, todo = false, isMatchs = false) => stays.push({ made, why, todo, isMatchs }), is = engine.get(line);
         if (isOurs(line))
-            already.push(line);
+            (parted?.done.has(keyOf(top)) ? ported : already).push(line);
         else if (is?.isScreen)
             stay(`${name} is ${a(is.is)}, so it stays the page's.`);
-        else if (is && (hasTick(line) || line.all.some(one => one.node.members.some(m => m.name?.getText() === "preUpdate"))))
-            stay(`${name} is ${a(is.is)}. Put its game part in a class that extends Simulated.`, true);
+        else if (is && (isFramed(line) || isKept(line))) {
+            const shown = hasTick(line) && !isAsked(line) ? page.get(line) : null;
+            if (shown)
+                stay(ticking.get(top.file) === 1 ? `${shown} Name its file to make it simulated.` : shown);
+            else {
+                things.push(line);
+                const whole = parted?.whole.get(keyOf(top)), one = whole && line.all.find(one => keyOf(one) === keyOf(whole.one));
+                if (whole && one)
+                    stays.push({ made: one, why: whole.why, todo: true });
+                else
+                    stay(`${name} is ${a(is.is)}. Put its game part in a class that extends Simulated.`, true);
+            }
+        }
         else if (!hasTick(line)) {
             const held = line.all.flatMap(one => one.node.members.filter(m => ts.isPropertyDeclaration(m) && TICKS.includes(m.name.getText()) && m.initializer && ts.isFunctionLike(m.initializer)).map(m => ({ one, tick: m.name.getText() })))[0];
             if (held && (isNamed(line) || !pages(checker, line, at)))
@@ -165,7 +179,7 @@ export function choose(checker, lines, calls, chosen, at) {
                 }
             }
     }
-    return { ported, already, stays, loops };
+    return { ported, already, stays, things, loops };
 }
 /** `type`, and what is in it where it's a list, a Map, a Set or one that may be missing. */
 function typesIn(checker, type) {

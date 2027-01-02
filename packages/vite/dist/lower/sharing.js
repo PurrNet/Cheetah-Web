@@ -456,7 +456,7 @@ export class Sharing {
                             found.push(...kept.map(to => ({ given: s.from.path, path: s.path, to })));
                 }
             if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
-                for (const on of this.helpers.callees(n))
+                for (const on of this.helpers.takers(n))
                     n.arguments?.forEach((a, i) => {
                         const given = own(a);
                         if (given.length)
@@ -590,7 +590,7 @@ export class Sharing {
                     add(n.initializer, s, { name, path: [], texts: [n.name.text], exact: n.name.text }, true);
             }
             if (ts.isCallExpression(n) || ts.isNewExpression(n)) {
-                for (const on of this.helpers.callees(n))
+                for (const on of this.helpers.takers(n))
                     n.arguments?.forEach((a, i) => {
                         if (this.classes.isKept(this.typeOf(a)))
                             for (const l of this.landings(on, i))

@@ -1,6 +1,7 @@
 import ts from "@typescript/typescript6";
 import type { Calls } from "./calls.js";
 import { Loops } from "./loops.js";
+import type { Whole } from "./split.js";
 export declare const TICKS: readonly string[];
 export interface Made {
     readonly name: string;
@@ -30,12 +31,22 @@ export interface Chosen {
     /** Those of the scripts chosen that are simulated already. */
     readonly already: readonly Line[];
     readonly stays: readonly Stays[];
+    /** Those that extend an engine's object and are a thing of the game's: what may be split (split.ts). */
+    readonly things: readonly Line[];
     /** Who calls a tick from inside the match's classes. */
     readonly loops: Loops;
 }
 export declare const a: (name: string) => string;
 /** Each class of `sources`, with those of its line. */
 export declare function linesOf(checker: ts.TypeChecker, sources: readonly ts.SourceFile[]): readonly Line[];
+/** What split.ts did, by each class's name in its file (`keyOf`): those it made the match's, and why another stays whole. */
+export interface Parted {
+    readonly done: ReadonlySet<string>;
+    readonly whole: ReadonlyMap<string, Whole>;
+    /** The name of the field that has the sprite. */
+    readonly sprites: ReadonlyMap<string, string>;
+}
+export declare const keyOf: (one: Made) => string;
 /** `chosen`: the scripts named and those found in a folder, where one that shows things stays plain. `at`: a file's path in the project. */
-export declare function choose(checker: ts.TypeChecker, lines: readonly Line[], calls: Calls, chosen: ReadonlyMap<string, "named" | "found">, at: (file: string) => string): Chosen;
+export declare function choose(checker: ts.TypeChecker, lines: readonly Line[], calls: Calls, chosen: ReadonlyMap<string, "named" | "found">, at: (file: string) => string, parted?: Parted): Chosen;
 //# sourceMappingURL=classes.d.ts.map

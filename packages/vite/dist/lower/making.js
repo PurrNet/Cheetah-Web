@@ -17,12 +17,16 @@ export function makerOf(cls) {
     }
     return undefined;
 }
-/** The constructors that a spawn of `entity` runs, one for each class it has, in the order defineEntity has them. */
-export function makersOf(entity) {
-    return entity.slots.flatMap(slot => {
+/**
+ * The constructors that a spawn of `entity` runs, one for each class it has, in the order defineEntity has them. `last`:
+ * the class whose `new` or `spawn` makes it, which comes after the others, so that what it sets is how the entity starts.
+ */
+export function makersOf(entity, last) {
+    const all = entity.slots.flatMap(slot => {
         const maker = slot.kind === "simulated" ? makerOf(slot.cls) : undefined;
         return maker && slot.kind === "simulated" ? [{ cls: slot.cls, maker }] : [];
     });
+    return last ? [...all.filter(m => m.cls !== last), ...all.filter(m => m.cls === last)] : all;
 }
 /** The constructor in the game's code whose parameters `maker`'s are: its own, or the one above that it hands its values to. */
 export function writtenOf(maker) {
@@ -96,12 +100,14 @@ export function addConstructors(classes) {
         }
     }
 }
-/** The constructors that `n` runs: `new Enemy(3)`, `Enemy.spawn({ ... })`, `Crate.spawn()`, and `super(speed)` in one. */
+/** The constructors that `n` runs: `new Enemy(3)` and `Enemy.spawn({ ... })`, with those of its entity's other classes, `Crate.spawn()`, and `super(speed)` in one. */
 export function begunBy(n, checker, classes) {
-    if (ts.isNewExpression(n)) {
-        const maker = makerOf(simulated(classes.classOf(checker.getSymbolAtLocation(n.expression))));
-        return maker ? [maker] : [];
-    }
+    const of = (cls) => {
+        const whole = cls ? classes.entitiesOf(cls) : [], maker = makerOf(cls);
+        return whole.length === 1 ? makersOf(whole[0], cls).map(m => m.maker) : maker ? [maker] : [];
+    };
+    if (ts.isNewExpression(n))
+        return of(simulated(classes.classOf(checker.getSymbolAtLocation(n.expression))));
     if (!ts.isCallExpression(n))
         return [];
     if (n.expression.kind === ts.SyntaxKind.SuperKeyword) {
@@ -114,10 +120,7 @@ export function begunBy(n, checker, classes) {
     if (!ts.isPropertyAccessExpression(n.expression) || n.expression.name.text !== "spawn")
         return [];
     const symbol = checker.getSymbolAtLocation(n.expression.expression), entity = classes.entityOf(symbol);
-    if (entity)
-        return makersOf(entity).map(m => m.maker);
-    const maker = makerOf(simulated(classes.classOf(symbol)));
-    return maker ? [maker] : [];
+    return entity ? makersOf(entity).map(m => m.maker) : of(simulated(classes.classOf(symbol)));
 }
 function simulated(cls) {
     return cls?.kind === "simulated" ? cls : null;

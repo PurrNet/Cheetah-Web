@@ -27,6 +27,8 @@ export declare class Inputs {
     private listens;
     /** What of Phaser's own `type` is, or has in it: `{ jump: Key }`. */
     private phasers;
+    /** Phaser's own that lines put in `symbol`, a field of no type: `private cursors: any`, with `this.scene.input.keyboard.createCursorKeys()` in it. */
+    private asked;
     /** The device of what `symbol` is given: itself, or what its calls hand it and its lines put in it. */
     private from;
     private listened;

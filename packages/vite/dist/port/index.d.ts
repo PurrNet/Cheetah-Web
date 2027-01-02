@@ -1,7 +1,7 @@
 export interface PortChange {
     /** In the script as it would be. */
     readonly line: number;
-    readonly step: "simulated" | "tick" | "view" | "fix";
+    readonly step: "split" | "simulated" | "tick" | "view" | "fix";
     readonly what: string;
     readonly why: string;
 }

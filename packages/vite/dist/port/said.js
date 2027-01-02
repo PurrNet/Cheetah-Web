@@ -1,7 +1,7 @@
 // A port said, in the words and the JSON of `purr port` for Unity's scripts (compiler/csharp/Porter/Porter.Say.cs): each script's
 // changes as a diff, what was done and why, what stays as it is, and what is left.
 import { createHash } from "node:crypto";
-const WORDS = { simulated: "simulated", tick: "tick", view: "wrapped", fix: "fixed" };
+const WORDS = { split: "split", simulated: "simulated", tick: "tick", view: "wrapped", fix: "fixed" };
 const isSimulated = (port) => !port.files.length && !port.left.length;
 /** 0 nothing to do, 3 all of it ported, 4 something left. */
 export function codeOf(port) {

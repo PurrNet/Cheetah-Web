@@ -795,7 +795,7 @@ export declare abstract class Simulated {
     snap(): void;
     /** Destroys it at the end of the tick. Only in simulated code. */
     destroy(): void;
-    /** Spawns one at the end of the tick with these fields. Only in simulated code. */
+    /** Spawns one at the end of the tick with these fields: the whole entity, where a `defineEntity` has the class. Only in simulated code. */
     static spawn<T extends Simulated>(this: abstract new (...args: never[]) => T, _values?: SpawnValues<T>): T;
     /** Every entity of this class. Only in simulated code. The page uses `sim.entities(Runner)`. */
     static findAll<T extends Simulated>(this: abstract new (...args: never[]) => T): T[];
@@ -849,6 +849,9 @@ export declare function entityOfObject(value: unknown): object | undefined;
  *       body: new Physics3D.Body({ type: "dynamic" }),
  *       box: new Physics3D.BoxCollider({ size: new Vec3(1, 1, 1) }),
  *   });
+ *
+ * `Crate.spawn({ ... })`, `new CrateBehavior()` and `CrateBehavior.spawn({ ... })` make one in simulated code. Where two or
+ * more entities have the class, spawn the one you mean by its name.
  */
 export declare function defineEntity<const D extends EntityDefinition>(components: D): DefinedEntity<D>;
 /** @internal The defined entities bound so far. */

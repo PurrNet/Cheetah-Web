@@ -5,8 +5,11 @@ import type { SimClass, SimEntity, SimField, SimMethod } from "./model.js";
 export declare const CONSTRUCTOR = "constructor";
 /** The constructor that an object of `cls` is made by: its own, or the nearest above it. */
 export declare function makerOf(cls: SimClass | null): SimMethod | undefined;
-/** The constructors that a spawn of `entity` runs, one for each class it has, in the order defineEntity has them. */
-export declare function makersOf(entity: SimEntity): {
+/**
+ * The constructors that a spawn of `entity` runs, one for each class it has, in the order defineEntity has them. `last`:
+ * the class whose `new` or `spawn` makes it, which comes after the others, so that what it sets is how the entity starts.
+ */
+export declare function makersOf(entity: SimEntity, last?: SimClass): {
     readonly cls: SimClass;
     readonly maker: SimMethod;
 }[];
@@ -25,7 +28,7 @@ export declare function definesFields({ useDefineForClassFields, target }: ts.Co
  * of it starts at what isn't known before the match (`shots = this.barrels * 2`), or a class above it has one.
  */
 export declare function addConstructors(classes: Classes): void;
-/** The constructors that `n` runs: `new Enemy(3)`, `Enemy.spawn({ ... })`, `Crate.spawn()`, and `super(speed)` in one. */
+/** The constructors that `n` runs: `new Enemy(3)` and `Enemy.spawn({ ... })`, with those of its entity's other classes, `Crate.spawn()`, and `super(speed)` in one. */
 export declare function begunBy(n: ts.Node, checker: ts.TypeChecker, classes: Classes): readonly SimMethod[];
 /** Whether `n` sets where something is, or how it's turned or how big it is. */
 export declare function setsPose(n: ts.Node): boolean;

@@ -14,6 +14,10 @@ export interface Drawn {
     /** What the line hands over. */
     readonly given: readonly ts.Expression[];
 }
+/** Where something is, in what a tween changes. */
+export declare const TWEENS: RegExp;
+/** What a tween changes of its targets, and how: the names in what `add` is `given`. One that isn't written there is an `x`. */
+export declare function tweensOf(given: ts.Expression | undefined): readonly string[];
 /** `e` without what only its type says: `(this.mesh.material as MeshBasicMaterial)`. */
 export declare const bare: (e: ts.Expression) => ts.Expression;
 export declare class Draws {
@@ -33,4 +37,6 @@ export declare class Draws {
     /** Whether `type` is one of the page's: of the browser or an engine, a class of the project's that extends one, or a list of those. */
     isPages(type: ts.Type): boolean;
 }
+/** Whether a frame shows `type` between two ticks: a number with a fraction, what is made of those, and not a list. A View copies it where the line is, and a method that the View calls reads the frame's. */
+export declare function isBlended(checker: ts.TypeChecker, type: ts.Type, deep?: number): boolean;
 //# sourceMappingURL=draws.d.ts.map
